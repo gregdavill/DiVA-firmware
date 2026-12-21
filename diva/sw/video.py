@@ -176,6 +176,7 @@ def main():
     on.add_argument("--scale", type=int, choices=[1, 2], default=1)
     on.add_argument("--window", help="x,y of the frame in the raster (default: centred)")
     sub.add_parser("off")
+    sub.add_parser("auto", help="hand the video and camera back to the firmware")
     st = sub.add_parser("status")
     st.add_argument("-f", "--follow", action="store_true")
     tn = sub.add_parser("tone")
@@ -191,7 +192,13 @@ def main():
     args = ap.parse_args()
 
     v = Video(Bridge())
-    if args.cmd == "on":
+    # Changing anything takes the video from the firmware (FwCtrl.host: it leaves the video,
+    # tone mapping and camera alone) until `auto` or a button press hands it back.
+    if args.cmd not in ("status", "auto"):
+        v.write("FwCtrl", v.read("FwCtrl") | 1)
+    if args.cmd == "auto":
+        v.write("FwCtrl", v.read("FwCtrl") & ~1)
+    elif args.cmd == "on":
         w, h = (int(x) for x in args.size.lower().split("x"))
         window = tuple(int(x) for x in args.window.split(",")) if args.window else None
         v.on(source=args.source == "boson", mode=args.mode == "ramp", size=(w, h),

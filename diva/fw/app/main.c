@@ -143,6 +143,7 @@ int main(void)
     }
     video_setup();
 
+    int was_host = 0;
     for (;;) {
         uint32_t ev = buttons_take();
         uint32_t injected = fw_ctrl_buttons_get();     /* from the host, for testing */
@@ -154,12 +155,15 @@ int main(void)
         if (ev && host) {                /* a press takes the video back from the host */
             fw_ctrl_host_set(0);
             host = 0;
+            ev = 0;
+        }
+        if (was_host && !host) {         /* back from the host (a press, or it let go) */
             video_setup();
             app_apply_palette();
             app_apply_agc();
             ui_toast("Local control", NO_NUM, 1500);
-            ev = 0;
         }
+        was_host = host;
         if (ev)
             ui_event(ev);
         if (!host && have_camera)
