@@ -184,6 +184,7 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
     int bad = 0;
     bad |= boson_set(DVO_SETDISPLAYMODE, 0);
     bad |= boson_set(TELEMETRY_SETSTATE, 1);   /* a row ahead of each frame (boson_telemetry) */
+    bad |= boson_set(TELEMETRY_SETLOCATION, 0); /* ahead, not after: some ship set to bottom */
     TELEM_CTRL = TELEM_CTRL_ROWS(1);
     bad |= boson_set(DVO_SETANALOGVIDEOSTATE, 0);
     bad |= boson_set(DVO_SETTYPE, DVO_MONO16);
