@@ -14,8 +14,17 @@ static uint32_t h_lo, h_shift = 8;      /* the histogram's setting */
 static int skip;                        /* the next histogram straddles a setting change */
 static int32_t lo_s = -1, hi_s;         /* smoothed range, x16 */
 static uint32_t bins[256];
-static uint16_t eq[256];                /* equalised level per bin, x256, smoothed */
 static struct agc_stats stats;
+
+/* The equalised curve, smoothed over frames in raw values (not histogram bins, whose meaning
+ * changes when the histogram's setting does, nor tone indices, which move with the range):
+ * level (x256) at N_PT + 1 points evenly over [c_lo, c_hi], the range it was made for. */
+#define N_PT 256
+static uint16_t curve[N_PT + 1], next[N_PT + 1];
+static uint16_t edge[257];              /* this frame's target, at the histogram's bin edges */
+static int32_t c_lo, c_hi;
+static int have_curve;
+#define SMOOTH 3                        /* each frame moves 1/2^SMOOTH of the way */
 
 /* The tone mapping changes a frame at a time: ToneRange and the LUT (written to the bank not
  * in use) are taken at the next frame's start after a ToneCtrl write, which sets
@@ -32,6 +41,7 @@ static int tone_wait(void)
 void agc_mode(uint32_t m)
 {
     mode = m;
+    have_curve = 0;                     /* a new mode shows at once; the scene's changes fade */
     if (m == AGC_LINEAR && tone_wait()) {
         for (uint32_t q = 0; q < 1024; q++)
             TONE_LUT = TONE_LUT_VALUE(q >> 2) | TONE_LUT_ADDR(q);
@@ -128,31 +138,69 @@ int agc_frame(void)
         return 1;
     }
     /* Equalised: the clipped histogram's CDF over the range (clipping at 3x the mean keeps
-     * flat scenes from turning to noise), a quarter linear, smoothed over frames. */
+     * flat scenes from turning to noise), a quarter linear, at the bins' edges: edge e is raw
+     * h_lo + e << h_shift. */
     uint32_t nb = b_hi - b_lo + 1, limit = 3 * total / nb + 1, sum = 0;
     for (uint32_t i = b_lo; i <= b_hi; i++)
         sum += bins[i] < limit ? bins[i] : limit;
     acc = 0;
-    for (uint32_t i = 0; i < 256; i++) {
+    for (uint32_t e = 0; e <= 256; e++) {
         uint32_t level;
-        if (i < b_lo) {
+        if (e <= b_lo) {
             level = 0;
-        } else if (i > b_hi) {
+        } else if (e > b_hi) {
             level = 255u << 8;
         } else {
+            uint32_t i = e - 1;
             acc += bins[i] < limit ? bins[i] : limit;
             uint32_t cdf = (acc << 12) / sum;           /* x4096 (acc < 2^19 pixels) */
             uint32_t lin = ((i - b_lo + 1) << 12) / nb;
             level = ((3 * cdf + lin) / 4 * 255u) >> 4;  /* x256 */
         }
-        eq[i] = (uint16_t)((eq[i] * 3u + level) / 4);
+        edge[e] = (uint16_t)level;
     }
-    /* The LUT: tone index q is raw lo + q * (hi - lo) / 1023, in bin (raw - h_lo) >> h_shift. */
-    int32_t step = (int32_t)(((r_hi - r_lo) << 12) / 1023);             /* raw per q, x4096 */
-    int32_t raw = ((int32_t)r_lo - (int32_t)h_lo) * 4096;
-    for (uint32_t q = 0; q < 1024; q++, raw += step) {
-        uint32_t b = raw < 0 ? 0 : ((uint32_t)raw >> 12) >> h_shift;
-        TONE_LUT = TONE_LUT_VALUE(eq[b > 255 ? 255 : b] >> 8) | TONE_LUT_ADDR(q);
+    /* The new curve over the new range: at each point, the target (between its bin's edges)
+     * blended with the last curve at the same raw value (beyond its range: its end). */
+    int32_t r_span = (int32_t)(r_hi - r_lo), c_span = c_hi - c_lo;
+    uint32_t bin_w = 1u << h_shift;
+    for (int32_t k = 0; k <= N_PT; k++) {
+        int32_t raw = (int32_t)r_lo + r_span * k / N_PT;
+        int32_t d = raw - (int32_t)h_lo;
+        uint32_t target;
+        if (d <= 0) {
+            target = edge[0];
+        } else if ((uint32_t)d >= (256u << h_shift)) {
+            target = edge[256];
+        } else {
+            uint32_t e = (uint32_t)d >> h_shift, f = (uint32_t)d & (bin_w - 1);
+            target = edge[e] + (uint32_t)(((int32_t)edge[e + 1] - (int32_t)edge[e]) * (int32_t)f
+                                          >> h_shift);
+        }
+        uint32_t level = target;
+        if (have_curve) {
+            int32_t x = (raw - c_lo) * 16 * N_PT / c_span;      /* the last curve's point, x16 */
+            uint32_t was;
+            if (x <= 0)
+                was = curve[0];
+            else if (x >= N_PT * 16)
+                was = curve[N_PT];
+            else
+                was = curve[x >> 4] + (uint32_t)(((int32_t)curve[(x >> 4) + 1]
+                                                  - (int32_t)curve[x >> 4]) * (x & 15) >> 4);
+            level = (uint32_t)((int32_t)was + (((int32_t)target - (int32_t)was) >> SMOOTH));
+        }
+        next[k] = (uint16_t)level;
+    }
+    for (int k = 0; k <= N_PT; k++)
+        curve[k] = next[k];
+    c_lo = (int32_t)r_lo;
+    c_hi = (int32_t)r_hi;
+    have_curve = 1;
+    /* The LUT over the tone range: tone index q is point q / 4 of the curve. */
+    for (uint32_t q = 0; q < 1024; q++) {
+        uint32_t k = q >> 2, f = q & 3;
+        uint32_t v = k < N_PT ? (curve[k] * (4 - f) + curve[k + 1] * f) >> 2 : curve[N_PT];
+        TONE_LUT = TONE_LUT_VALUE(v >> 8) | TONE_LUT_ADDR(q);
     }
     TONE_CTRL = TONE_CTRL_SWAP(1);
     return 1;

@@ -24,6 +24,15 @@ APP_SRC  := app/crt0.S $(wildcard app/*.c) $(COMMON)
 
 all: $(BUILD)/boot.bin $(BUILD)/app.bin
 
+# Host tests of firmware logic, built with the host's compiler against a model of the
+# registers: `make BUILD=... agc-test`.
+HOSTCC ?= cc
+agc-test: test/agc_sim.c app/agc.c $(HDR)
+	$(HOSTCC) -O2 -Wall -Wextra -std=c11 -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) \
+	    test/agc_sim.c app/agc.c -o $(BUILD)/agc_sim
+	$(BUILD)/agc_sim
+.PHONY: agc-test
+
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py
 	@mkdir -p $(BUILD)
