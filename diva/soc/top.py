@@ -1,8 +1,9 @@
 """DiVA SoC top level.
 
 The clocks, 720p60 DVI colour bars, full-speed USB with a DFU runtime interface and the LiteX-eptri
-Wishbone bridge on EP0 (`wishbone-tool` or `python -m diva.sw.wb` to peek and poke), and
-the system bus (`system.py`).
+Wishbone bridge on EP0 (`wishbone-tool` or `python -m diva.sw.wb` to peek and poke), the
+system bus (`system.py`), and the HyperRAM on that bus (calibrate it with
+`python -m diva.sw.hyperram`).
 """
 
 from amaranth import *
@@ -11,6 +12,7 @@ from amaranth.lib.cdc import FFSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
 
+from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, ColourBars, ECP5DVITransmitter
 from diva.blocks.reentry import BootloaderReentry
 from diva.platform import HDMI_INVERT
@@ -59,7 +61,7 @@ class DiVASoC(Elaboratable):
 
     def elaborate(self, platform):
         m = Module()
-        platform.create_clocks(m)
+        clocks = platform.create_clocks(m)
         sync_hz = int(platform.SYNC_HZ)
         usb_hz  = int(platform.USB_HZ)
 
@@ -104,6 +106,34 @@ class DiVASoC(Elaboratable):
         m.d.comb += [
             bars.i.eq(hdmi.core.timing),
             hdmi.core.pixels.eq(bars.o),
+        ]
+
+        # --- HyperRAM -------------------------------------------------------------------
+
+        # 144 MHz CK from the system PLL (`create_clocks`); the controller runs in `hr`, 72 MHz.
+        m.submodules.hr_clocking = hr_clk = HyperRAMClocking(
+            hr2x=clocks.hr2x, hr2x_90=clocks.hr2x_90, lock=clocks.lock, freq=platform.HR_HZ)
+        m.submodules.hr_cdc = hr_cdc = WishboneCDC(
+            addr_width=system.hyperram.adr.shape().width, i_domain="sync", o_domain="hr")
+        m.submodules.hr_core = hr_core = DomainRenamer("hr")(HyperRAMCore(
+            addr_width=system.hyperram.adr.shape().width))
+        m.submodules.hr_phy = hr_phy = ECP5HyperBusPHY(
+            platform.request("hyperram", 0, dir="-"), hr_clk)
+        wiring.connect(m, system.hyperram, hr_cdc.bus)
+        wiring.connect(m, hr_cdc.sub_bus, hr_core.bus)
+        wiring.connect(m, hr_core.phy, hr_phy.phy)
+
+        ctl = system.hr_phy
+        m.d.comb += [
+            hr_phy.io_delay.loadn.eq(ctl[0]), hr_phy.io_delay.move.eq(ctl[1]),
+            hr_phy.io_delay.direction.eq(ctl[2]),
+            hr_phy.clk_delay.loadn.eq(ctl[3]), hr_phy.clk_delay.move.eq(ctl[4]),
+            hr_phy.clk_delay.direction.eq(ctl[5]),
+            hr_clk.slip_hr2x.eq(ctl[6]), hr_clk.slip_hr2x90.eq(ctl[7]),
+            clocks.phase.sel.eq(ctl[8:10]), clocks.phase.dir.eq(ctl[10]),
+            clocks.phase.step.eq(ctl[11]), clocks.phase.load.eq(ctl[12]),
+            system.hr_locked.eq(clocks.lock),
+            system.hr_timeouts.eq(hr_core.timeouts),
         ]
 
         # --- Reconfiguration -----------------------------------------------------------

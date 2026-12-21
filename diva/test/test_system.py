@@ -8,7 +8,8 @@ from amaranth.lib import wiring
 from amaranth.sim import Simulator
 
 from diva.blocks.wishbone_cdc import WishboneCDC
-from diva.soc.system import (DiVASystem, CSR_BASE, BOARD_ID, REBOOT_KEY, BOOTLOADER_KEY)
+from diva.soc.system import (DiVASystem, CSR_BASE, BOARD_ID, REBOOT_KEY, BOOTLOADER_KEY,
+                             HYPERRAM_BASE)
 from diva.sw.wb import registers
 
 REG = registers()
@@ -48,11 +49,23 @@ async def access(ctx, bus, addr, *, write=None, max_cycles=1000):
 
 
 class SystemBusTest(unittest.TestCase):
-    def run_sim(self, testbench, pulses=None):
+    def run_sim(self, testbench, pulses=None, hyperram=None):
         dut = Harness()
         sim = Simulator(dut)
         sim.add_clock(1 / 60e6, domain="sync")
         sim.add_clock(1 / 12e6, domain="usb")
+        if hyperram is not None:
+            # A one-cycle-latency target on the HyperRAM port: a dict of word address -> word.
+            async def target(ctx):
+                hr = dut.system.hyperram
+                async for _, _, cyc, stb, we, adr, dat_w, ack in ctx.tick("sync").sample(
+                        hr.cyc, hr.stb, hr.we, hr.adr, hr.dat_w, hr.ack):
+                    go = cyc and stb and not ack
+                    if go and we:
+                        hyperram[adr] = dat_w
+                    ctx.set(hr.dat_r, hyperram.get(adr, 0) if go else 0)
+                    ctx.set(hr.ack, go)
+            sim.add_process(target)
         if pulses is not None:
             async def count(ctx):
                 async for _, _, reboot, bootloader in ctx.tick("sync").sample(
@@ -114,6 +127,17 @@ class SystemBusTest(unittest.TestCase):
         sim.add_clock(1 / 12e6, domain="usb")
         sim.add_testbench(tb)
         sim.run()
+
+
+    def test_hyperram_window(self):
+        mem = {}
+        async def tb(ctx, bus):
+            await access(ctx, bus, HYPERRAM_BASE + 0x40, write=0xDEADBEEF)
+            await access(ctx, bus, HYPERRAM_BASE + (8 << 20) - 4, write=0x5A5A5A5A)
+            self.assertEqual(await access(ctx, bus, HYPERRAM_BASE + 0x40), 0xDEADBEEF)
+            self.assertEqual(await access(ctx, bus, REG["BusErrors"]), 0)
+        self.run_sim(tb, hyperram=mem)
+        self.assertEqual(mem, {0x10: 0xDEADBEEF, (2 << 20) - 1: 0x5A5A5A5A})
 
 
 if __name__ == "__main__":
