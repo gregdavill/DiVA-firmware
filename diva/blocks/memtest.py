@@ -49,12 +49,16 @@ def _xorshift(x):
 
 
 class Memtest(wiring.Component):
-    def __init__(self, *, addr_width, domain="sync", ctrl_domain="sync"):
+    def __init__(self, *, addr_width, domain="sync", ctrl_domain="sync", burst=0):
+        """`burst`: words per Wishbone incrementing burst (CTI 010), the bus released between
+        bursts; 0 for single (classic) accesses."""
         self._domain = domain
         self._ctrl = ctrl_domain
+        self._burst = burst
+        features = {"cti", "bte"} if burst else set()
         super().__init__({
             "bus":         Out(wishbone.Signature(addr_width=addr_width, data_width=32,
-                                                  granularity=8)),
+                                                  granularity=8, features=features)),
             "ctrl":        In(MemtestControl(addr_width)),   # in ctrl_domain
         })
 
@@ -100,8 +104,18 @@ class Memtest(wiring.Component):
         m.d.comb += [bus.adr.eq(adr), bus.dat_w.eq(x), bus.sel.eq(0b1111)]
 
         def begin_pass(m, is_read):
-            m.d[d] += [x.eq(_xorshift(seed | (seed == 0))), adr.eq(base), left.eq(length),
+            m.d[d] += [count.eq(0),x.eq(_xorshift(seed | (seed == 0))), adr.eq(base), left.eq(length),
                        reading.eq(is_read)]
+
+        count = Signal(range(max(self._burst, 1)))
+        end_of_burst = Signal()
+        if self._burst:
+            m.d.comb += [
+                end_of_burst.eq((left == 1) | (count == self._burst - 1)),
+                bus.cti.eq(Mux(end_of_burst, 0b111, 0b010)),
+            ]
+        else:
+            m.d.comb += end_of_burst.eq(1)
 
         with m.FSM(domain=d):
             with m.State("IDLE"):
@@ -125,17 +139,20 @@ class Memtest(wiring.Component):
                         with m.If(errors == 0):
                             m.d[d] += first.eq(adr)
                     m.d[d] += [x.eq(_xorshift(x)), adr.eq(adr + 1), left.eq(left - 1)]
+                    if self._burst:
+                        m.d[d] += count.eq(Mux(end_of_burst, 0, count + 1))
                     with m.If(left == 1):
                         with m.If(~reading & read):
                             m.next = "TURN"
                         with m.Else():
                             m.next = "DONE"
-                    with m.Else():
+                    with m.Elif(end_of_burst):
                         m.next = "GAP"
-            with m.State("GAP"):        # drop the strobe between accesses (classic cycles)
+            with m.State("GAP"):        # release the bus between bursts (or classic cycles)
                 m.next = "ACCESS"
             with m.State("TURN"):
                 begin_pass(m, 1)
+                m.d[d] += count.eq(0)
                 m.next = "ACCESS"
             with m.State("DONE"):
                 m.d[d] += done.eq(req_seen)

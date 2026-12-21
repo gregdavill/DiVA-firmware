@@ -148,7 +148,8 @@ class DiVASoC(Elaboratable):
             platform.request("hyperram", 0, dir="-"), hr_clk)
         # The memory test shares the controller with the system bus, in `hr`.
         aw = system.hyperram.adr.shape().width
-        m.submodules.hr_test = hr_test = Memtest(addr_width=aw, domain="hr", ctrl_domain="sync")
+        m.submodules.hr_test = hr_test = Memtest(addr_width=aw, domain="hr", ctrl_domain="sync",
+                                                 burst=64)
         m.submodules.hr_arbiter = hr_arbiter = DomainRenamer("hr")(
             wishbone.Arbiter(addr_width=aw, data_width=32, granularity=8,
                              features={"cti", "bte"}))
