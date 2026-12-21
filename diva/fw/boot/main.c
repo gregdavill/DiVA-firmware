@@ -1,8 +1,9 @@
 /* The boot program: calibrate the HyperRAM, then run the application from flash.
  *
- * For each CK setting (DELAYF taps and the hr/hr_90 divider slips) step CK's PLL 
- * phase through 64 steps, testing a word at each, and stop at the first run of at
- * least 5 passing steps, backing up to its middle. */
+ * For each CK setting (DELAYF taps and the hr/hr_90 divider slips) step CK's PLL phase
+ * through 64 steps, testing a word at each, and stop at the first run of at least 5
+ * passing steps, backing up to its middle. Each step is tested with the hardware
+ * memory test over 32 words, rather than one word from the CPU. */
 #include "console.h"
 #include "diva.h"
 
@@ -40,14 +41,16 @@ static void phase_step(int dir)
     phy_set(PHASE_STEP, 1);
 }
 
-static int memtest_word(void)
+/* The memory test engine beside the HyperRAM controller: an xorshift32 sequence over `words`
+ * words from word `base`, written and read back. Returns the words that read back wrong. */
+static uint32_t hw_memtest(uint32_t base, uint32_t words, uint32_t seed)
 {
-    volatile uint32_t *ram = (volatile uint32_t *)HYPERRAM_BASE;
-    ram[0] = 0xFF55AACD;
-    if (ram[0] != 0xFF55AACD)
-        return 0;
-    ram[0] = 0xA3112233;
-    return ram[0] == 0xA3112233;
+    HR_TEST_BASE = base;
+    HR_TEST_LENGTH = words;
+    HR_TEST_SEED = seed;
+    HR_TEST_CTRL = 1u | 1u << 1 | 1u << 2;   /* start, write, read */
+    while (HR_TEST_STATUS & 1) {}
+    return HR_TEST_ERRORS;
 }
 
 static int hyperram_init(void)
@@ -58,7 +61,7 @@ static int hyperram_init(void)
         set_delay(CLK_LOADN, CLK_MOVE, CLK_DIR, clk_del >> 2);
         set_delay(IO_LOADN, IO_MOVE, IO_DIR, 0);
         for (int i = 0; i < 64; i++) {
-            int pass = memtest_word();
+            int pass = hw_memtest(0, 32, (uint32_t)(clk_del * 64 + i + 1)) == 0;
             phase_step(0);
             if (pass) {
                 window++;
@@ -89,23 +92,6 @@ static int hyperram_init(void)
     return 0;
 }
 
-static int hyperram_check(void)
-{
-    volatile uint32_t *ram = (volatile uint32_t *)HYPERRAM_BASE;
-    uint32_t x = 0x12345678;
-    for (int i = 0; i < 1024; i++) {
-        x = x * 1664525u + 1013904223u;
-        ram[i * 131] = x;
-    }
-    x = 0x12345678;
-    int errors = 0;
-    for (int i = 0; i < 1024; i++) {
-        x = x * 1664525u + 1013904223u;
-        errors += ram[i * 131] != x;
-    }
-    return errors;
-}
-
 int main(void)
 {
     console_init();
@@ -119,8 +105,8 @@ int main(void)
         LEDS = LED_MANUAL | LED_R;
         for (;;) {}
     }
-    int errors = hyperram_check();
-    puts_("hyperram: 1024-word check, ");
+    uint32_t errors = hw_memtest(0, 65536, 0x2545F491u);
+    puts_("hyperram: 65536-word test, ");
     putdec(errors);
     puts_(" errors\n");
 
