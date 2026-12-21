@@ -7,6 +7,8 @@
     python -m diva.sw.video status [-f]              # the pipeline's counters
     python -m diva.sw.video tone --lo 1000 --hi 9000 # range scaling (linear tone LUT)
     python -m diva.sw.video palette iron             # grey, iron, rainbow
+    python -m diva.sw.video hist                     # the last frame's histogram
+    python -m diva.sw.video agc [--equalise]         # range from the histogram's 1 %..99 %
 """
 
 import argparse
@@ -63,6 +65,60 @@ class Video:
         for n, (r, g, b) in enumerate(colours):
             self.write("Palette", b | g << 8 | r << 16 | n << 24)
 
+    def histogram(self, *, lo=None, shift=None):
+        """(bins, lo, shift, min, max) of the latest frame; sets the bins' range first if
+        given (then waits for a frame counted with it)."""
+        if lo is not None or shift is not None:
+            ctrl = self.read("HistCtrl")
+            lo = ctrl & 0xFFFF if lo is None else lo
+            shift = ctrl >> 16 & 0xF if shift is None else shift
+            self.write("HistCtrl", lo | shift << 16)
+            self._wait_frames(2)
+        ctrl = self.read("HistCtrl")
+        self._wait_frames(1)
+        bins = []
+        for n in range(256):
+            self.write("HistIndex", n)
+            bins.append(self.read("HistCount"))
+        mn, mx = _fields(self.read("HistRange"), 16, 16)
+        return bins, ctrl & 0xFFFF, ctrl >> 16 & 0xF, mn, mx
+
+    def _wait_frames(self, n, timeout=2.0):
+        start = self.read("HistFrames") & 0xFFFF
+        t0 = time.time()
+        while ((self.read("HistFrames") & 0xFFFF) - start) % 65536 < n:
+            if time.time() - t0 > timeout:
+                raise TimeoutError("no frames counted: is the video on?")
+            time.sleep(0.005)
+
+    def agc(self, *, low=0.01, high=0.99, equalise=False):
+        """Range scaling from the histogram's `low`..`high` points, with a linear tone LUT or
+        (`equalise`) one that equalises the histogram over that range."""
+        # A coarse histogram over the whole range finds the frame; a fine one over its
+        # min..max places the points.
+        _, _, _, mn, mx = self.histogram(lo=0, shift=8)
+        shift = max(0, (max(1, mx - mn)).bit_length() - 8)
+        bins, lo_h, shift, _, _ = self.histogram(lo=mn, shift=shift)
+        total = sum(bins) or 1
+        cdf, acc = [], 0
+        for b in bins:
+            acc += b
+            cdf.append(acc / total)
+        raw = lambda b: lo_h + (b << shift)
+        lo = raw(next(b for b, c in enumerate(cdf) if c >= low))
+        hi = raw(next(b for b, c in enumerate(cdf) if c >= high) + 1)
+        gain = self.tone(lo, hi)
+        if equalise:
+            lut = []
+            for q in range(1024):
+                r = lo + q * (hi - lo) / 1023
+                b = min(255, max(0, int(r - lo_h) >> shift))
+                lut.append(round(255 * cdf[b]))
+        else:
+            lut = [q >> 2 for q in range(1024)]
+        self.tone_lut(lut)
+        return lo, hi, gain
+
     def status(self):
         s = {}
         for name, fields in (("VideoIngest", ("ingest good", "ingest bad")),
@@ -71,7 +127,8 @@ class Video:
                              ("VideoShow", ("shown", "late")),
                              ("VideoRestarts", ("restarts", None)),
                              ("BosonStatus", ("boson frames", "boson overflow")),
-                             ("BosonErrors", ("boson short", "boson long"))):
+                             ("BosonErrors", ("boson short", "boson long")),
+                             ("HistFrames", ("hist frames", "hist missed"))):
             v = self.read(name)
             for f, x in zip(fields, _fields(v, 16, 16)):
                 if f:
@@ -116,6 +173,11 @@ def main():
     tn.add_argument("--hi", type=lambda v: int(v, 0), default=0xFFFF)
     pl = sub.add_parser("palette")
     pl.add_argument("name", choices=sorted(PALETTES))
+    hs = sub.add_parser("hist")
+    hs.add_argument("--lo", type=lambda v: int(v, 0))
+    hs.add_argument("--shift", type=int)
+    ag = sub.add_parser("agc")
+    ag.add_argument("--equalise", action="store_true")
     args = ap.parse_args()
 
     v = Video(Bridge())
@@ -130,6 +192,18 @@ def main():
         print(f"gain {v.tone(args.lo, args.hi)}")
     elif args.cmd == "palette":
         v.palette([PALETTES[args.name](n) for n in range(256)])
+    elif args.cmd == "hist":
+        bins, lo, shift, mn, mx = v.histogram(lo=args.lo, shift=args.shift)
+        print(f"min {mn}  max {mx}  bins of {1 << shift} from {lo}")
+        peak = max(bins) or 1
+        for n in range(0, 256, 8):
+            row = bins[n:n + 8]
+            if any(row):
+                c = sum(row)
+                print(f"{lo + (n << shift):6d} {c:7d} " + "#" * round(60 * max(row) / peak))
+    elif args.cmd == "agc":
+        lo, hi, gain = v.agc(equalise=args.equalise)
+        print(f"range {lo}..{hi}, gain {gain}" + (", equalised" if args.equalise else ""))
     elif args.cmd == "status":
         while True:
             print("  ".join(f"{k} {x}" for k, x in v.status().items()))
