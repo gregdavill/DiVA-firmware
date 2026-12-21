@@ -20,6 +20,7 @@ from amaranth.lib.wiring import In, Out
 
 from diva.blocks.display.timing import PixelLayout
 
+from .ecp5_ram import LineRAM
 from .stream import raw_stream, grey_stream, GreyPixel
 
 __all__ = ["ToneMap", "Compositor"]
@@ -142,9 +143,7 @@ class Compositor(wiring.Component):
 
         # The palette is applied as lines are filled, so the line buffer holds colours and the
         # fast side only reads it.
-        m.submodules.lines = lines = Memory(shape=24, depth=2 * self.MAX_WIDTH, init=[])
-        lw = lines.write_port(domain=fd)
-        lr = lines.read_port()
+        m.submodules.lines = lines = LineRAM(24, w_domain=fd, r_domain="sync")
         m.submodules.palette = pal = Memory(shape=24, depth=256,
                                             init=[n * 0x010101 for n in range(256)])
         pw = pal.write_port(domain=self._pal_domain)
@@ -225,11 +224,24 @@ class Compositor(wiring.Component):
                         m.d.sync += self.late.eq(self.late + 1)
 
         # Horizontally: `sx` is the source pixel of the next strobe once in the window, `half`
-        # set when that strobe repeats it (scale 2).
+        # set when that strobe repeats it (scale 2). The compares are registered between
+        # strobes (at least two cycles apart, the raster's fields holding): `next_x0` says the
+        # next pixel is the window's first, `sx_last` that `sx` is the line's last source pixel.
         half = Signal()
-        enter = ~h_in & (i.x == self.x0) & (self.width != 0)
+        x0_prev = Signal(12)
+        next_x0 = Signal()
+        sx_last = Signal()
+        width_1 = Signal()
+        m.d.sync += [
+            x0_prev.eq(Mux(self.x0 == 0, t.h_total - 1, self.x0 - 1)),
+            next_x0.eq((i.x == x0_prev) & (self.width != 0)),
+            sx_last.eq(sx == width_m1),
+            width_1.eq(self.width == 1),
+        ]
+        enter = ~h_in & next_x0
         cur_in = i.de & (h_in | enter)
         cur_sx = Mux(h_in, sx, 0)
+        cur_last = Mux(h_in, sx_last, width_1)
         with m.If(i.valid):
             with m.If(~i.de):
                 m.d.sync += [h_in.eq(0), half.eq(0)]
@@ -237,9 +249,8 @@ class Compositor(wiring.Component):
                 with m.If(scale_m1 & ~Mux(h_in, half, 0)):
                     m.d.sync += [h_in.eq(1), half.eq(1), sx.eq(cur_sx)]
                 with m.Else():
-                    m.d.sync += [h_in.eq(cur_sx != width_m1), half.eq(0),
-                                 sx.eq(cur_sx + 1)]
-        m.d.comb += lr.addr.eq(Cat(cur_sx[:10], disp_line[0]))
+                    m.d.sync += [h_in.eq(~cur_last), half.eq(0), sx.eq(cur_sx + 1)]
+        m.d.comb += lines.r_addr.eq(Cat(cur_sx[:10], disp_line[0]))
         in_win = cur_in & v_in
 
         # --- The fill side: source lines into the buffer, up to one ahead of the display.
@@ -256,7 +267,8 @@ class Compositor(wiring.Component):
         wr_addr_d = Signal(11)
         m.d.comb += pr.addr.eq(px.value)
         m.d[fd] += [wr_en_d.eq(wr_en), wr_addr_d.eq(wr_addr)]
-        m.d.comb += [lw.en.eq(wr_en_d), lw.addr.eq(wr_addr_d), lw.data.eq(pr.data)]
+        m.d.comb += [lines.w_en.eq(wr_en_d), lines.w_addr.eq(wr_addr_d),
+                     lines.w_data.eq(pr.data)]
         with m.If(self.fill_start):
             m.d[fd] += [fill_on.eq(0), filled.eq(0), room.eq(0)]
         # Before a frame's `first`, pixels are discarded; a `first` is taken at any time.
@@ -282,8 +294,7 @@ class Compositor(wiring.Component):
         late = [Signal(name=f"late{n}") for n in range(2)]
         m.d.sync += [pipe[0].eq(i), win[0].eq(in_win), late[0].eq(late_line),
                      pipe[1].eq(pipe[0]), win[1].eq(win[0]), late[1].eq(late[0])]
-        rgb = Signal(24)
-        m.d.sync += rgb.eq(lr.data)
+        rgb = lines.r_data                    # registered in the RAM: two cycles
         m.d.sync += self.o.eq(pipe[1])
         with m.If(win[1]):
             with m.If(late[1]):

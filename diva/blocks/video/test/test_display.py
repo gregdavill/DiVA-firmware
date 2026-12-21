@@ -81,8 +81,7 @@ class Raster(Elaboratable):
         phase = Signal(range(5))
         m.d.sync += phase.eq(Mux(phase == 4, 0, phase + 1))
         m.d.comb += self.gen.ce.eq((phase == 0) | (phase == 2))   # 2 pixels in 5 cycles
-        m.d.sync += self.comp.i.eq(self.gen.out)
-        m.d.sync += self.comp.i.valid.eq(self.gen.ce)
+        m.d.sync += self.comp.i.eq(self.gen.out)    # a stage, as ColourBars adds (valid too)
         c = self.comp
         m.d.comb += [c.fill_start.eq(c.request), c.fill_width.eq(c.width),
                      c.fill_height.eq(c.height)]
