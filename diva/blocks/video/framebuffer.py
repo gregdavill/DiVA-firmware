@@ -176,8 +176,8 @@ class FrameWord(data.Struct):
 
 class FrameReader(wiring.Component):
     """On `request` (a pulse: the display wants its next frame), takes the newest frame from the
-    BufferManager and reads `(total + 1) // 2` words of it in bursts into `o`, the first and
-    last words marked. A request while a frame is still being read abandons that frame (after
+    BufferManager and reads `(total + 1) // 2` words of it in bursts into `o`, from word `skip`
+    on (the lines above the picture shown), the first and last words marked. A request while a frame is still being read abandons that frame (after
     the burst in flight; `abandoned` counts these) and starts again from word 0: the consumer
     must start on `first`. Bursts are issued only when `space` (the free entries of the FIFO
     behind `o`) can take a whole burst, so `o` never holds the bus waiting."""
@@ -191,6 +191,7 @@ class FrameReader(wiring.Component):
             "request":   In(1),
             "bus":       Out(_bus(addr_width)),
             "total":     In(range(max_pixels + 1)),
+            "skip":      In(range(max_pixels // 2 + 1)),   # words not read at the start
             "take":      Out(1),          # to BufferManager
             "buffer":    In(2),           # BufferManager.display
             "current":   Out(2),          # the buffer of the frame being read (or last read)
@@ -214,6 +215,7 @@ class FrameReader(wiring.Component):
         pending = Signal()
         reading = Signal()
         buf = Signal(2)
+        start = Signal(self._aw)
 
         with m.If(self.request):
             m.d.sync += pending.eq(1)
@@ -223,7 +225,7 @@ class FrameReader(wiring.Component):
             bus.adr.eq(self._base + buf * self._stride + adr),
             self.current.eq(buf),
             o.payload.word.eq(bus.dat_r),
-            o.payload.first.eq(adr == 0),
+            o.payload.first.eq(adr == start),
             o.payload.last.eq(left == 1),
         ]
         with m.FSM():
@@ -239,8 +241,9 @@ class FrameReader(wiring.Component):
                     m.d.sync += beats.eq(Mux(left >= burst, burst, left))
                     m.next = "BURST"
             with m.State("START"):     # BufferManager.display has the new buffer now
-                m.d.sync += [buf.eq(self.buffer), adr.eq(0), left.eq(n_words),
-                             reading.eq(n_words != 0), pending.eq(0),
+                m.d.sync += [buf.eq(self.buffer), adr.eq(self.skip), start.eq(self.skip),
+                             left.eq(n_words - self.skip),
+                             reading.eq(n_words > self.skip), pending.eq(0),
                              self.frames.eq(self.frames + 1)]
                 m.next = "IDLE"
             with m.State("BURST"):
