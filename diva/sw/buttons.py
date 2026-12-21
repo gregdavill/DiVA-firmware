@@ -24,8 +24,13 @@ def main():
     for n, e in enumerate(args.events):
         if n:
             time.sleep(args.delay)
-        # The firmware takes the field and clears it; the host bit (and the rest) kept.
-        wb.write(r["FwCtrl"], (wb.read(r["FwCtrl"]) & ~0xF0) | EVENTS[e] << 4)
+        # The firmware takes the field and clears it: wait for that, so as not to overwrite
+        # an event it has not taken yet. The host bit (and the rest) kept.
+        t = time.monotonic()
+        while (v := wb.read(r["FwCtrl"])) & 0xF0:
+            if time.monotonic() - t > 1:
+                raise SystemExit("the firmware is not taking button events (is it running?)")
+        wb.write(r["FwCtrl"], (v & ~0xF0) | EVENTS[e] << 4)
 
 
 if __name__ == "__main__":
