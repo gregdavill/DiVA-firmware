@@ -1,0 +1,42 @@
+/* The FLIR Boson's control port: its framed command protocol over the UART. */
+#pragma once
+#include <stdint.h>
+
+#define BOSON_GETCAMERASN          0x00050002u
+#define BOSON_GETCAMERAPN          0x00050004u
+#define BOSON_RUNFFC               0x00050007u
+#define BOSON_GETSOFTWAREREV       0x00050022u
+#define TELEMETRY_SETSTATE         0x00040001u
+#define DVO_SETANALOGVIDEOSTATE    0x00060004u
+#define DVO_APPLYCUSTOMSETTINGS    0x0006000Cu
+#define DVO_SETDISPLAYMODE         0x0006000Du
+#define DVO_SETTYPE                0x0006000Fu
+#define GAO_SETAVERAGERSTATE       0x0000000Bu
+
+#define DVO_MONO16 0u
+
+/* A command and its reply. Returns the reply's data length, or a negative error: -1 no reply,
+ * -2 a bad reply, -3 the camera's status (not 0) in *status. */
+int boson_command(uint32_t fn, const uint8_t *args, uint32_t n_args,
+                  uint8_t *reply, uint32_t reply_max, uint32_t *status);
+int boson_set(uint32_t fn, uint32_t value);          /* one u32 argument; 0 or an error */
+int boson_run(uint32_t fn);                          /* no arguments */
+
+/* From the telemetry row (TelemCtrl.rows 1; word offsets on a Boson 320, revision 2):
+ * 38 FFC state, 42-43 frame counter, 44-45 the frame of the last FFC, 47 the FPA's
+ * temperature and 48 its temperature at the last FFC (both in 0.1 K). */
+struct boson_telem {
+    uint32_t frame, ffc_frame;
+    uint32_t ffc_state;         /* 2 in progress, 3 done (0 never) */
+    uint32_t fpa_dk, ffc_fpa_dk;
+};
+void boson_telemetry(struct boson_telem *t);
+
+struct boson_info {
+    uint32_t serial;
+    char part[21];
+    uint16_t width, height;
+};
+
+/* Find the camera (retrying for up to `timeout_ms`) and set it up for 16-bit output. */
+int boson_init(struct boson_info *info, uint32_t timeout_ms);
