@@ -165,6 +165,11 @@ PALETTES = {
 }
 
 
+def _raster_modes():
+    from diva.blocks.display.timing import VIDEO_MODES
+    return VIDEO_MODES
+
+
 def main():
     ap = argparse.ArgumentParser(prog="python -m diva.sw.video", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -189,11 +194,23 @@ def main():
     hs.add_argument("--shift", type=int)
     ag = sub.add_parser("agc")
     ag.add_argument("--equalise", action="store_true")
+    rs = sub.add_parser("raster", help="the output's timing, at the built pixel clock")
+    rs.add_argument("mode", help="one of: " + ", ".join(_raster_modes()))
     args = ap.parse_args()
 
     v = Video(Bridge())
     # Changing anything takes the video from the firmware (FwCtrl.host: it leaves the video,
     # tone mapping and camera alone) until `auto` or a button press hands it back.
+    if args.cmd == "raster":
+        t = _raster_modes()[args.mode]
+        v.write("RasterH0", t.h_active | t.h_front << 16)
+        v.write("RasterH1", t.h_sync | t.h_back << 16 | int(t.h_sync_pos) << 31)
+        v.write("RasterV0", t.v_active | t.v_front << 16)
+        v.write("RasterV1", t.v_sync | t.v_back << 16 | int(t.v_sync_pos) << 31)
+        v.write("RasterCommit", 1)
+        print(f"{t.name}: {t.h_total}x{t.v_total}, "
+              f"{t.pixel_clock / (t.h_total * t.v_total):.3f} Hz at {t.pixel_clock / 1e6} MHz")
+        return
     if args.cmd not in ("status", "auto"):
         v.write("FwCtrl", v.read("FwCtrl") | 1)
     if args.cmd == "auto":
