@@ -46,6 +46,11 @@ class BosonRx(wiring.Component):
             "overflow": Out(16),
             "short":    Out(16),
             "long":     Out(16),
+            # Frames the port sent again (the same core frame number in the telemetry): the
+            # core runs slower than the port's 60 Hz under external sync, and the port fills
+            # in with repeats. With the telemetry on they are dropped here, before any pixel.
+            "repeats":  Out(16),
+            "drop_repeats": In(1),
         })
 
     def elaborate(self, platform):
@@ -66,6 +71,11 @@ class BosonRx(wiring.Component):
         tele = Signal(range(3 * 1024 + 1))
         m.d.sync += tele.eq(self.telem_rows * self.width)
         tcount = Signal(range(3 * 1024 + 1))
+        # The core's frame number's low word (telemetry word 43).
+        FRAME_LO = 43
+        last_lo = Signal(16)
+        have_lo = Signal()
+        repeat = Signal()
 
         o = self.o
         with m.If(o.ready):
@@ -75,12 +85,18 @@ class BosonRx(wiring.Component):
             with m.If(in_frame & (count != total)):
                 with m.If(count < total):
                     m.d.sync += self.short.eq(self.short + 1)
-            m.d.sync += [count.eq(0), tcount.eq(0), in_frame.eq(1),
+            m.d.sync += [count.eq(0), tcount.eq(0), in_frame.eq(1), repeat.eq(0),
                          self.frames.eq(self.frames + 1)]
         with m.Elif(valid & in_frame & (tcount != tele)):
             m.d.comb += [self.telem_we.eq(tcount < 2048), self.telem_addr.eq(tcount[:11]),
                          self.telem_data.eq(d)]
             m.d.sync += tcount.eq(tcount + 1)
+            with m.If(tcount == FRAME_LO):
+                m.d.sync += [last_lo.eq(d), have_lo.eq(1)]
+                with m.If(self.drop_repeats & have_lo & (d == last_lo)):
+                    m.d.sync += [repeat.eq(1), self.repeats.eq(self.repeats + 1)]
+        with m.Elif(valid & in_frame & repeat):
+            pass                    # a repeat: its pixels are dropped
         with m.Elif(valid & in_frame):
             with m.If(count < total):
                 with m.If(o.valid & ~o.ready):

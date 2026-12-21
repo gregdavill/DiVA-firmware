@@ -159,3 +159,40 @@ def test_boson_rx_telemetry():
     assert tele == {n: 0x1000 + n for n in range(W * T)}
     picture = [(0x1000 + W * T + n, int(n == 0), int(n == W * H - 1)) for n in range(W * H)]
     assert got == picture * 2
+
+
+def test_boson_rx_drops_port_repeats():
+    """A frame whose core frame number (telemetry word 43) repeats the last is dropped."""
+    dut = BosonRx(max_pixels=4096)
+    sim = Simulator(dut)
+    sim.add_clock(1e-6)
+    got = []
+    sim.add_process(collect(None, dut.o, got))
+    W, H = 48, 2
+
+    async def tb(ctx):
+        ctx.set(dut.width, W)
+        ctx.set(dut.height, H)
+        ctx.set(dut.telem_rows, 1)
+        ctx.set(dut.o.ready, 1)
+        ctx.set(dut.drop_repeats, 1)
+        for number in (5, 5, 6, 6, 6, 7):
+            ctx.set(dut.vsync, 1)
+            await ctx.tick().repeat(3)
+            ctx.set(dut.vsync, 0)
+            await ctx.tick().repeat(3)
+            for n in range(W * (H + 1)):
+                ctx.set(dut.data, number if n == 43 else 0x100 * number + n)
+                ctx.set(dut.valid, 1)
+                await ctx.tick()
+            ctx.set(dut.valid, 0)
+            await ctx.tick().repeat(4)
+        ctx.set(dut.vsync, 1)
+        await ctx.tick().repeat(4)
+        assert ctx.get(dut.repeats) == 3
+        assert ctx.get(dut.frames) == 7
+    sim.add_testbench(tb)
+    sim.run()
+    firsts = [v for v, first, _ in got if first]
+    assert firsts == [0x100 * k + W for k in (5, 6, 7)]
+    assert len(got) == 3 * W * H
