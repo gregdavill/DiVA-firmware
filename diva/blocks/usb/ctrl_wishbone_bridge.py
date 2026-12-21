@@ -60,10 +60,25 @@ class VendorWishboneBridge(USBRequestHandler):
             self.wb.dat_w.eq(wdata),
         ]
 
+        # The bus access can take a while (the CDC, and the CPU holding the bus): an IN token
+        # for the data (read) or status (write) stage that comes while it is in flight is
+        # NAKed, so the host retries it. Unanswered, the host counts a bus error, gives up the
+        # transfer after three, and the next one finds this FSM a stage behind.
+        nak_in = interface.handshakes_out.nak.eq(
+            interface.data_requested | interface.status_requested)
+
+        # A new SETUP abandons the transfer under way (the host gave up on it). A bus cycle is
+        # never cut short (the CDC completes what it has started): a SETUP during one is
+        # noted, and taken once the cycle is done.
+        restart = Signal()
+        with m.If(setup.received):
+            m.d.usb += restart.eq(1)        # cleared by IDLE, which takes the SETUP
+
         with m.FSM(domain="usb"):
 
             with m.State("IDLE"):
-                with m.If(setup.received & is_vendor):
+                m.d.usb += restart.eq(0)
+                with m.If((setup.received | restart) & is_vendor):
                     with m.If(setup.is_in_request):
                         m.next = "READ"
                     with m.Else():
@@ -73,7 +88,7 @@ class VendorWishboneBridge(USBRequestHandler):
             # --- read: bus cycle, then stream the 4 bytes out --------------
             with m.State("READ"):
                 m.d.comb += interface.claim.eq(1)
-                m.d.comb += [self.wb.cyc.eq(1), self.wb.stb.eq(1), self.wb.we.eq(0)]
+                m.d.comb += [self.wb.cyc.eq(1), self.wb.stb.eq(1), self.wb.we.eq(0), nak_in]
                 with m.If(self.wb.ack):
                     m.d.usb += rdata.eq(self.wb.dat_r)
                     m.next = "READ_SEND"
@@ -88,6 +103,8 @@ class VendorWishboneBridge(USBRequestHandler):
                 with m.If(interface.status_requested):       # host's OUT ZLP
                     m.d.comb += interface.handshakes_out.ack.eq(1)
                     m.next = "IDLE"
+                with m.If(restart):
+                    m.next = "IDLE"
 
             # --- write: capture 4 OUT bytes, then one bus cycle -----------
             with m.State("WRITE_RX"):
@@ -98,10 +115,12 @@ class VendorWishboneBridge(USBRequestHandler):
                 with m.If(interface.rx_ready_for_response):
                     m.d.comb += interface.handshakes_out.ack.eq(1)
                     m.next = "WRITE_WB"
+                with m.If(setup.received):
+                    m.next = "IDLE"
 
             with m.State("WRITE_WB"):
                 m.d.comb += interface.claim.eq(1)
-                m.d.comb += [self.wb.cyc.eq(1), self.wb.stb.eq(1), self.wb.we.eq(1)]
+                m.d.comb += [self.wb.cyc.eq(1), self.wb.stb.eq(1), self.wb.we.eq(1), nak_in]
                 with m.If(self.wb.ack):
                     m.next = "WRITE_STATUS"
 
@@ -109,6 +128,8 @@ class VendorWishboneBridge(USBRequestHandler):
                 m.d.comb += interface.claim.eq(1)
                 with m.If(interface.status_requested):       # device IN ZLP
                     m.d.comb += self.send_zlp()
+                    m.next = "IDLE"
+                with m.If(restart):
                     m.next = "IDLE"
 
         return m
