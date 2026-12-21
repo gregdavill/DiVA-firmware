@@ -1,0 +1,120 @@
+"""The system bus as the USB bridge sees it: through the Wishbone CDC from `usb` (12 MHz)
+into `sync` (60 MHz)."""
+
+import unittest
+
+from amaranth import *
+from amaranth.lib import wiring
+from amaranth.sim import Simulator
+
+from diva.blocks.wishbone_cdc import WishboneCDC
+from diva.soc.system import (DiVASystem, CSR_BASE, BOARD_ID, REBOOT_KEY, BOOTLOADER_KEY)
+from diva.sw.wb import registers
+
+REG = registers()
+
+
+class Harness(Elaboratable):
+    def __init__(self):
+        self.cdc = WishboneCDC(addr_width=30, i_domain="usb", o_domain="sync")
+        self.system = DiVASystem(git_rev=0x1234567)
+
+    def elaborate(self, platform):
+        m = Module()
+        m.domains.usb = ClockDomain()
+        m.submodules.cdc = self.cdc
+        m.submodules.system = self.system
+        wiring.connect(m, self.cdc.sub_bus, self.system.bus)
+        return m
+
+
+async def access(ctx, bus, addr, *, write=None, max_cycles=1000):
+    ctx.set(bus.adr, addr >> 2)
+    ctx.set(bus.sel, 0xF)
+    ctx.set(bus.we, write is not None)
+    ctx.set(bus.dat_w, write or 0)
+    ctx.set(bus.cyc, 1)
+    ctx.set(bus.stb, 1)
+    for _ in range(max_cycles):
+        _, _, ack, dat_r = await ctx.tick("usb").sample(bus.ack, bus.dat_r)
+        if ack:
+            break
+    else:
+        raise AssertionError(f"no ack for {addr:#x}")
+    ctx.set(bus.cyc, 0)
+    ctx.set(bus.stb, 0)
+    await ctx.tick("usb")
+    return dat_r
+
+
+class SystemBusTest(unittest.TestCase):
+    def run_sim(self, testbench, pulses=None):
+        dut = Harness()
+        sim = Simulator(dut)
+        sim.add_clock(1 / 60e6, domain="sync")
+        sim.add_clock(1 / 12e6, domain="usb")
+        if pulses is not None:
+            async def count(ctx):
+                async for _, _, reboot, bootloader in ctx.tick("sync").sample(
+                        dut.system.reboot, dut.system.bootloader):
+                    pulses["reboot"] += reboot
+                    pulses["bootloader"] += bootloader
+            sim.add_process(count)
+        async def tb(ctx):
+            await testbench(ctx, dut.cdc.bus)
+        sim.add_testbench(tb)
+        sim.run()
+
+    def test_id_and_rev(self):
+        async def tb(ctx, bus):
+            self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
+            self.assertEqual(await access(ctx, bus, REG["GitRev"]), 0x1234567)
+        self.run_sim(tb)
+
+    def test_scratch(self):
+        async def tb(ctx, bus):
+            for value in (0xDEADBEEF, 0x00000000, 0x12345678):
+                await access(ctx, bus, REG["Scratch"], write=value)
+                self.assertEqual(await access(ctx, bus, REG["Scratch"]), value)
+        self.run_sim(tb)
+
+    def test_uptime_counts(self):
+        async def tb(ctx, bus):
+            a = await access(ctx, bus, REG["Uptime"])
+            b = await access(ctx, bus, REG["Uptime"])
+            self.assertGreater(b, a)
+        self.run_sim(tb)
+
+    def test_unmapped_reads_zero_and_counts(self):
+        async def tb(ctx, bus):
+            self.assertEqual(await access(ctx, bus, 0x1000_0000), 0)
+            await access(ctx, bus, 0x2000_0000, write=1)
+            self.assertEqual(await access(ctx, bus, REG["BusErrors"]), 2)
+            # The bus still works afterwards.
+            self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
+        self.run_sim(tb)
+
+    def test_reboot_keys(self):
+        pulses = {"reboot": 0, "bootloader": 0}
+        async def tb(ctx, bus):
+            await access(ctx, bus, REG["Reboot"], write=0x12)          # wrong key
+            await access(ctx, bus, REG["Reboot"], write=REBOOT_KEY)
+            await access(ctx, bus, REG["Reboot"], write=BOOTLOADER_KEY)
+            await access(ctx, bus, REG["Reboot"], write=BOOTLOADER_KEY)
+        self.run_sim(tb, pulses)
+        self.assertEqual(pulses, {"reboot": 1, "bootloader": 2})
+
+    def test_leds(self):
+        dut = Harness()
+        async def tb(ctx):
+            await access(ctx, dut.cdc.bus, REG["Leds"], write=0b1101)   # manual, R + B
+            self.assertEqual(ctx.get(dut.system.led), 0b101)
+        sim = Simulator(dut)
+        sim.add_clock(1 / 60e6, domain="sync")
+        sim.add_clock(1 / 12e6, domain="usb")
+        sim.add_testbench(tb)
+        sim.run()
+
+
+if __name__ == "__main__":
+    unittest.main()
