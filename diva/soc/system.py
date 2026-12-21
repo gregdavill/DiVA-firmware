@@ -53,7 +53,7 @@ class DiVASystem(wiring.Component):
     `bootloader` out (one-cycle pulses from the Reboot register).
 
     `hyperram` is the HyperRAM window, out to the controller (across a CDC). `hr_phy` is the
-    HrPhy register, out to the PHY and PLL; `hr_locked` and `hr_timeouts` are synchronised here.
+    HrPhy register, out to the PHY and PLL, and `hr_reg_space` HrCtrl's; `hr_locked` and `hr_timeouts` are synchronised here.
     """
 
     bus:         In(WB_SIGNATURE)
@@ -63,6 +63,7 @@ class DiVASystem(wiring.Component):
     bootloader:  Out(1)
     hyperram:    Out(HYPERRAM_SIGNATURE)
     hr_phy:      Out(13)
+    hr_reg_space: Out(1)
     hr_locked:   In(1)
     hr_timeouts: In(16)
 
@@ -130,6 +131,7 @@ class DiVASystem(wiring.Component):
             p.clk_loadn.data, p.clk_move.data, p.clk_dir.data,
             p.slip_hr.data, p.slip_hr90.data,
             p.phase_sel.data, p.phase_dir.data, p.phase_step.data, p.phase_load.data))
+        m.d.comb += self.hr_reg_space.eq(r.hr_ctrl.f.reg_space.data)
         locked = Signal()
         timeouts = Signal(16)
         m.submodules.hr_locked_sync = FFSynchronizer(self.hr_locked, locked)

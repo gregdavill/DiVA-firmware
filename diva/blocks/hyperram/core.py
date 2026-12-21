@@ -18,8 +18,13 @@ clock delay and divider slips are tuned for that at start-up (`diva/sw/hyperram.
 Writes use the device's default fixed latency (6, doubled): the data goes out a fixed number of
 cycles after the command.
 
-Differences from `HyperRAMX2`: no bursts (one access per chip select), no configuration
-register writes, and a read that sees no RWDS within `READ_TIMEOUT` cycles is acknowledged (with
+Register space: with `reg_space` set, accesses go to the device's ID and configuration
+registers instead, the Wishbone word address being the register's (halfword) address: ID0 0x0,
+ID1 0x1, CR0 0x800, CR1 0x801. A read returns the register in bits 15:0; a write writes bits
+15:0 straight after the command, with no latency, as register writes are made.
+
+Differences from `HyperRAMX2`: no bursts (one access per chip select), configuration register
+writes made from the bus rather than from presets at start-up, and a read that sees no RWDS within `READ_TIMEOUT` cycles is acknowledged (with
 whatever was on the bus) and counted in `timeouts` rather than left for the initiator to time
 out, since this sits behind a clock domain crossing that must not be abandoned mid-access.
 """
@@ -63,6 +68,7 @@ class HyperRAMCore(wiring.Component):
                                               granularity=8)),
             "phy":      Out(PHYSignature()),
             "timeouts": Out(16),
+            "reg_space": In(1),
         })
 
     def elaborate(self, platform):
@@ -94,19 +100,31 @@ class HyperRAMCore(wiring.Component):
             sr_in.eq(Cat(phy.dq_i, sr_in[:32])),
             sr_rwds_out.eq(Cat(C(0, 4), sr_rwds_out[:4])),
         ]
+        word = Cat(phy.dq_i[16:], sr_in[:16])   # halfwords 2n+1, 2n
         m.d.comb += [
-            bus.dat_r.eq(Cat(phy.dq_i[16:], sr_in[:16])),
+            # A register read's halfword is the first one.
+            bus.dat_r.eq(Mux(self.reg_space, Cat(word[16:], word[:16]), word)),
             phy.dq_o.eq(sr_out[32:]),
             phy.rwds_o.eq(sr_rwds_out[4:]),
         ]
 
-        # Command/address: linear burst, halfword address = word address * 2.
+        # Command/address: linear burst, halfword address = word address * 2 (memory), or the
+        # word address itself (registers).
         m.d.comb += [
             ca[47].eq(~bus.we),
+            ca[46].eq(self.reg_space),
             ca[45].eq(1),
-            ca[16:16 + self.addr_width - 2].eq(bus.adr[2:]),
-            ca[1:3].eq(bus.adr[:2]),
         ]
+        with m.If(self.reg_space):
+            m.d.comb += [
+                ca[16:16 + self.addr_width - 3].eq(bus.adr[3:]),
+                ca[0:3].eq(bus.adr[:3]),
+            ]
+        with m.Else():
+            m.d.comb += [
+                ca[16:16 + self.addr_width - 2].eq(bus.adr[2:]),
+                ca[1:3].eq(bus.adr[:2]),
+            ]
 
         with m.FSM():
             with m.State("IDLE"):
@@ -120,6 +138,13 @@ class HyperRAMCore(wiring.Component):
                     sr_out.eq(Cat(C(0, 16), ca)),
                 ]
                 m.next = "CA-WAIT"
+                with m.If(self.reg_space & bus.we):
+                    # Register write: the value follows the command with no latency.
+                    m.d.sync += sr_out.eq(Cat(bus.dat_w[:16], ca))
+                    m.next = "REG-WRITE"
+            with m.State("REG-WRITE"):
+                m.d.comb += bus.ack.eq(bus.cyc)
+                m.next = "CLK-OFF"
             with m.State("CA-WAIT"):
                 m.d.sync += timeout.eq(0)
                 m.next = "LATENCY"

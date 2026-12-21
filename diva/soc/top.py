@@ -123,6 +123,8 @@ class DiVASoC(Elaboratable):
         wiring.connect(m, hr_cdc.sub_bus, hr_core.bus)
         wiring.connect(m, hr_core.phy, hr_phy.phy)
 
+        m.submodules.hr_reg_space_sync = FFSynchronizer(system.hr_reg_space, hr_core.reg_space,
+                                                        o_domain="hr")
         ctl = system.hr_phy
         m.d.comb += [
             hr_phy.io_delay.loadn.eq(ctl[0]), hr_phy.io_delay.move.eq(ctl[1]),

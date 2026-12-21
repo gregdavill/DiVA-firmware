@@ -50,4 +50,10 @@ addrmap registers {
     } HrStatus @ 0x24;
     // Reads that saw no RWDS (acked with junk). Counted in `hr`: a read can tear while it changes.
     reg { default sw = r;  field {} count[16] = 0; } HrTimeouts @ 0x28;
+    reg {
+        default sw = rw;
+        // [0] 1: the HyperRAM window reaches the device's registers (word address = register
+        // address: ID0 0x0, ID1 0x1, CR0 0x800, CR1 0x801; value in bits 15:0)
+        field {} reg_space[1] = 0;
+    } HrCtrl @ 0x2C;
 };

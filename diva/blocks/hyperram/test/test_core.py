@@ -22,6 +22,7 @@ class HyperRAMModel:
         self.offset = offset
         self.respond = respond
         self.mem = {}
+        self.regs = {0x0: 0x0C81, 0x1: 0x0001, 0x800: 0x8F1F, 0x801: 0xFFC1}
         self.commands = []
 
     async def run(self, ctx):
@@ -41,14 +42,22 @@ class HyperRAMModel:
             if n == 1:
                 ca |= dq_o >> 16
                 read = bool(ca >> 47 & 1)
+                regs = bool(ca >> 46 & 1)
                 half = (ca >> 16 & ((1 << 29) - 1)) << 3 | (ca & 7)
                 self.commands.append((read, half, ca))
+                if regs and not read:
+                    self.regs[half] = dq_o & 0xFFFF   # no latency: straight after the command
                 if read and self.respond:
                     beats = [(0, 0)] * self.offset
                     for k in range(8):   # a few halfwords: the controller takes one word
-                        hi, lo = self.mem.get(half + k, (0xEE, 0xEE))
+                        if regs:
+                            v = self.regs.get(half + k, 0xEEEE)
+                            hi, lo = v >> 8, v & 0xFF
+                        else:
+                            hi, lo = self.mem.get(half + k, (0xEE, 0xEE))
                         beats += [(hi, 1), (lo, 0)]
-            if n == WRITE_DATA_CYCLE and not self.commands[-1][0]:
+            if n == WRITE_DATA_CYCLE and not self.commands[-1][0] \
+                    and not self.commands[-1][2] >> 46 & 1:
                 half = self.commands[-1][1]
                 b = [(dq_o >> s) & 0xFF for s in (24, 16, 8, 0)]
                 m = [(rwds_o >> s) & 1 for s in (3, 2, 1, 0)]
@@ -152,3 +161,25 @@ def test_read_timeout_acks_and_counts():
         results["timeouts"] = ctx.get(dut.timeouts)
     _, results = run({"respond": False}, body)
     assert results["timeouts"] == 2
+
+
+def test_register_space():
+    async def body(access, results, ctx, dut):
+        await access(0x800, 0x1234)              # memory: word 0x800
+        ctx.set(dut.reg_space, 1)
+        results["id0"] = await access(0x0)
+        results["cr0"] = await access(0x800)
+        await access(0x801, 0xABCD8F17)          # CR1: bits 15:0
+        results["cr1"] = await access(0x801)
+        ctx.set(dut.reg_space, 0)
+        results["mem"] = await access(0x800)
+    model, results = run({}, body)
+    assert results["id0"] & 0xFFFF == 0x0C81
+    assert results["cr0"] & 0xFFFF == 0x8F1F
+    assert model.regs[0x801] == 0x8F17
+    assert results["cr1"] & 0xFFFF == 0x8F17
+    assert results["mem"] == 0x1234               # memory untouched by register accesses
+    reg_cmds = [c for c in model.commands if c[2] >> 46 & 1]
+    assert [(r, h) for r, h, _ in reg_cmds] == [(True, 0), (True, 0x800), (False, 0x801),
+                                               (True, 0x801)]
+
