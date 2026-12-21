@@ -45,10 +45,22 @@
           pyusb             # host tools (diva/sw)
           pytest
         ]);
+
+        # wishbone-tool (litex-hub/wishbone-utils) serves GDB over the USB Wishbone bridge;
+        # nixpkgs only lists it for Linux, but it builds on macOS too.
+        wishbone-tool = pkgs.wishbone-tool.overrideAttrs (old: {
+          meta = old.meta // { platforms = pkgs.lib.platforms.unix; };
+        });
       in
       {
         devShells.default = pkgs.mkShell {
-          packages = [ python ] ++ (with pkgs; [ yosys nextpnr trellis dfu-util git gnumake ]);
+          # LLVM for the RV32IM firmware (clang --target=riscv32, ld.lld, llvm-objcopy); gdb
+          # (multi-target, RISC-V included) and wishbone-tool to debug it over USB.
+          packages = [ python wishbone-tool ] ++ (with pkgs; [
+            yosys nextpnr trellis dfu-util git gnumake
+            llvmPackages.clang-unwrapped llvmPackages.lld llvmPackages.llvm
+            gdb
+          ]);
 
           shellHook = ''
             root="$(git rev-parse --show-toplevel)"
