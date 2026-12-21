@@ -6,6 +6,10 @@ cannot be stalled: a pixel the output does not take is lost and counted in `over
 a frame that ends with the wrong number of pixels is counted in `short`/`long` -- the frame
 writer, counting too, drops such frames. Pixels past W×H are not sent.
 
+With the camera's telemetry on, its first `telem_rows` rows of `width` are telemetry, not
+picture: they are written out (`telem_we`, `telem_addr`, `telem_data`; the first 2048 words)
+and the counting above is of the pixels after them.
+
 All of this is in `domain` (the camera clock); `width`, `height` are expected to be held
 stable (they are synchronised in from the CPU's registers), and the counters are free-running
 for the CPU to sample.
@@ -31,6 +35,10 @@ class BosonRx(wiring.Component):
             # Configuration.
             "width":    In(range(1025)),
             "height":   In(range(1025)),
+            "telem_rows": In(2),
+            "telem_we":   Out(1),
+            "telem_addr": Out(11),
+            "telem_data": Out(16),
             "vsync_rising": In(1, init=1),
             # Out.
             "o":        Out(raw_stream()),
@@ -54,6 +62,10 @@ class BosonRx(wiring.Component):
         m.d.sync += total.eq(self.width * self.height)
         count = Signal(range(self._max + 2))
         in_frame = Signal()
+        # Telemetry first: `tcount` of its `tele` words.
+        tele = Signal(range(3 * 1024 + 1))
+        m.d.sync += tele.eq(self.telem_rows * self.width)
+        tcount = Signal(range(3 * 1024 + 1))
 
         o = self.o
         with m.If(o.ready):
@@ -63,7 +75,12 @@ class BosonRx(wiring.Component):
             with m.If(in_frame & (count != total)):
                 with m.If(count < total):
                     m.d.sync += self.short.eq(self.short + 1)
-            m.d.sync += [count.eq(0), in_frame.eq(1), self.frames.eq(self.frames + 1)]
+            m.d.sync += [count.eq(0), tcount.eq(0), in_frame.eq(1),
+                         self.frames.eq(self.frames + 1)]
+        with m.Elif(valid & in_frame & (tcount != tele)):
+            m.d.comb += [self.telem_we.eq(tcount < 2048), self.telem_addr.eq(tcount[:11]),
+                         self.telem_data.eq(d)]
+            m.d.sync += tcount.eq(tcount + 1)
         with m.Elif(valid & in_frame):
             with m.If(count < total):
                 with m.If(o.valid & ~o.ready):

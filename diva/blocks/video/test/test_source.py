@@ -115,3 +115,47 @@ def test_boson_rx():
     good = [(0x1000 + n, int(n == 0), int(n == W * H - 1)) for n in range(W * H)]
     assert got[:W * H] == good
     assert got[-W * H:] == good
+
+
+def test_boson_rx_telemetry():
+    """Two telemetry rows ahead of the picture: written out, and the picture counted after."""
+    dut = Watched(BosonRx(max_pixels=4096))
+    rx, mon = dut.source, dut.monitor
+    sim = Simulator(dut)
+    sim.add_clock(1e-6)
+    got, tele = [], {}
+    sim.add_process(collect(None, rx.o, got))
+    W, H, T = 6, 3, 2
+
+    async def telem(ctx):
+        async for _, _, we, adr, data in ctx.tick().sample(rx.telem_we, rx.telem_addr,
+                                                             rx.telem_data):
+            if we:
+                tele[adr] = data
+    sim.add_process(telem)
+
+    async def tb(ctx):
+        ctx.set(rx.width, W)
+        ctx.set(rx.height, H)
+        ctx.set(rx.telem_rows, T)
+        ctx.set(mon.total, W * H)
+        for _ in range(2):
+            ctx.set(rx.vsync, 1)
+            await ctx.tick().repeat(3)
+            ctx.set(rx.vsync, 0)
+            await ctx.tick().repeat(3)
+            for n in range(W * (H + T)):
+                ctx.set(rx.data, 0x1000 + n)
+                ctx.set(rx.valid, 1)
+                await ctx.tick()
+            ctx.set(rx.valid, 0)
+            await ctx.tick().repeat(4)
+        ctx.set(rx.vsync, 1)
+        await ctx.tick().repeat(4)
+        assert (ctx.get(rx.short), ctx.get(rx.long), ctx.get(rx.overflow)) == (0, 0, 0)
+        assert (ctx.get(mon.good), ctx.get(mon.bad)) == (2, 0)
+    sim.add_testbench(tb)
+    sim.run()
+    assert tele == {n: 0x1000 + n for n in range(W * T)}
+    picture = [(0x1000 + W * T + n, int(n == 0), int(n == W * H - 1)) for n in range(W * H)]
+    assert got == picture * 2
