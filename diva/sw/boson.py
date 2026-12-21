@@ -82,7 +82,7 @@ class Boson:
     def command(self, fn, args=b"", timeout=1.0):
         while self.wb.read(self.rx) & 0x100:          # drop anything stale
             pass
-        self.seq += 1
+        self.seq = (self.seq + 1) & 0x7FFFFFFF
         for b in frame(self.seq, fn, args):
             self.wb.write(self.tx, b)
         raw, t0 = bytearray(), time.time()
@@ -96,7 +96,7 @@ class Boson:
             raw.append(b)
             if b == END and len(raw) > 2:
                 seq, rfn, status, data = unframe(bytes(raw))
-                if seq != self.seq:
+                if seq != self.seq or rfn != fn:    # a late reply to an earlier command
                     raw.clear()
                     continue
                 if status != 0:
