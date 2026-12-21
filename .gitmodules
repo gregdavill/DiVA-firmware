@@ -25,3 +25,6 @@
 [submodule "gateware/deps/pythondata-cpu-vexriscv"]
 	path = gateware/deps/pythondata-cpu-vexriscv
 	url = https://github.com/litex-hub/pythondata-cpu-vexriscv.git
+[submodule "diva/vendor/luna"]
+	path = diva/vendor/luna
+	url = https://github.com/gregdavill/luna
