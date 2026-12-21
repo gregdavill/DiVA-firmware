@@ -72,7 +72,7 @@ TIMING = VideoTiming("small", 1e6, 24, 2, 2, 4, 16, 1, 1, 2)
 class Raster(Elaboratable):
     def __init__(self):
         self.gen = TimingGenerator(TIMING)
-        self.comp = Compositor(TIMING, palette_domain="sync")
+        self.comp = Compositor(TIMING, palette_domain="sync", fill_domain="sync")
 
     def elaborate(self, platform):
         m = Module()
@@ -83,6 +83,9 @@ class Raster(Elaboratable):
         m.d.comb += self.gen.ce.eq((phase == 0) | (phase == 2))   # 2 pixels in 5 cycles
         m.d.sync += self.comp.i.eq(self.gen.out)
         m.d.sync += self.comp.i.valid.eq(self.gen.ce)
+        c = self.comp
+        m.d.comb += [c.fill_start.eq(c.request), c.fill_width.eq(c.width),
+                     c.fill_height.eq(c.height)]
         return m
 
 
