@@ -16,7 +16,7 @@ from amaranth.lib.fifo import SyncFIFOBuffered
 from amaranth.lib.wiring import In, Out
 from amaranth_soc import wishbone
 
-from .stream import RawPixel, raw_stream
+from .stream import RawPixel, raw_stream, grey_stream
 
 __all__ = ["BufferManager", "FrameWriter", "FrameReader", "FrameWord", "Unpack"]
 
@@ -64,9 +64,10 @@ class FrameWriter(wiring.Component):
     and starts the new one, after the words already packed are written."""
 
     def __init__(self, *, addr_width=21, burst=64, base=0x100000, stride=0x40000,
-                 max_pixels=640 * 512):
+                 max_pixels=640 * 512, pixel_bits=16):
         self._aw, self._burst, self._base, self._stride = addr_width, burst, base, stride
         self._max = max_pixels
+        self._shift = (32 // pixel_bits).bit_length() - 1
         super().__init__({
             "i":         In(raw_stream()),
             "bus":       Out(_bus(addr_width)),
@@ -174,9 +175,10 @@ class FrameReader(wiring.Component):
     behind `o`) can take a whole burst, so `o` never holds the bus waiting."""
 
     def __init__(self, *, addr_width=21, burst=64, base=0x100000, stride=0x40000,
-                 max_pixels=640 * 512):
+                 max_pixels=640 * 512, pixel_bits=16):
         self._aw, self._burst, self._base, self._stride = addr_width, burst, base, stride
         self._max = max_pixels
+        self._shift = (32 // pixel_bits).bit_length() - 1
         super().__init__({
             "request":   In(1),
             "bus":       Out(_bus(addr_width)),
@@ -195,7 +197,7 @@ class FrameReader(wiring.Component):
         burst = self._burst
         bus, o = self.bus, self.o
         n_words = Signal(range(self._max // 2 + 2))
-        m.d.sync += n_words.eq((self.total + 1) >> 1)
+        m.d.sync += n_words.eq((self.total + (1 << self._shift) - 1) >> self._shift)
 
         adr = Signal(self._aw)
         left = Signal(range(self._max // 2 + 2))
@@ -245,33 +247,36 @@ class FrameReader(wiring.Component):
 
 
 class Unpack(wiring.Component):
-    """Frame words back into pixels: `total` pixels a frame, `first` on the first pixel and
-    `last` on pixel `total - 1` (an odd total's last word carries one pixel)."""
+    """Frame words back into pixels of `pixel_bits` (16: raw, 8: indexed), the lowest first:
+    `total` pixels a frame, `first` on the first pixel and `last` on pixel `total - 1` (the last
+    word may carry fewer than a word's worth)."""
 
-    def __init__(self, *, max_pixels=640 * 512):
+    def __init__(self, *, max_pixels=640 * 512, pixel_bits=16):
         self._max = max_pixels
+        self._bits = pixel_bits
         super().__init__({
             "i":     In(stream.Signature(FrameWord)),
-            "o":     Out(raw_stream()),
+            "o":     Out(raw_stream() if pixel_bits == 16 else grey_stream()),
             "total": In(range(max_pixels + 1)),
         })
 
     def elaborate(self, platform):
         m = Module()
         i, o = self.i, self.o
-        high = Signal()
+        per_word = 32 // self._bits
+        lane = Signal(range(per_word))
         count = Signal(range(self._max + 1))
         w = i.payload
-        first = w.first & ~high
+        first = w.first & (lane == 0)
         n = Mux(first, 0, count)
         m.d.comb += [
             o.valid.eq(i.valid),
-            o.payload.value.eq(Mux(high, w.word[16:], w.word[:16])),
+            o.payload.value.eq(w.word.word_select(lane, self._bits)),
             o.payload.first.eq(first),
             o.payload.last.eq(w.last & (n == self.total - 1)),
         ]
-        last_px_of_word = high | (w.last & (n == self.total - 1))
+        last_px_of_word = (lane == per_word - 1) | (w.last & (n == self.total - 1))
         m.d.comb += i.ready.eq(o.ready & last_px_of_word)
         with m.If(o.valid & o.ready):
-            m.d.sync += [count.eq(n + 1), high.eq(~last_px_of_word)]
+            m.d.sync += [count.eq(n + 1), lane.eq(Mux(last_px_of_word, 0, lane + 1))]
         return m
