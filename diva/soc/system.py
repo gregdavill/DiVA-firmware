@@ -20,6 +20,7 @@ from amaranth_soc import csr, wishbone
 from amaranth_soc.csr.wishbone import WishboneCSRBridge
 from amaranth_soc.memory import MemoryMap
 
+from diva.blocks.display.timing import RasterParams
 from diva.blocks.memtest import MemtestControl
 from diva.blocks.ram import WishboneRAM
 from diva.blocks.rdl import RdlRegisters
@@ -104,6 +105,8 @@ class DiVASystem(wiring.Component):
     cpu_reset:    Out(1)
     hr_test:      Out(MemtestControl(HYPERRAM_SIGNATURE.addr_width))
     video:        Out(VideoControl())
+    raster:       Out(RasterParams())   # held; `raster_commit` toggles after a change
+    raster_commit: Out(1)
     boson_tx:     Out(1, init=1)
     boson_rx:     In(1, init=1)
     i2c_scl_o:    Out(1, init=1)
@@ -309,6 +312,19 @@ class DiVASystem(wiring.Component):
             v.hist_addr.eq(r.hist_index.f.index.data),
             r.hist_count.f.count.r_data.eq(v.hist_count),
         ]
+
+        # The output raster.
+        h0, h1, v0, v1 = r.raster_h0.f, r.raster_h1.f, r.raster_v0.f, r.raster_v1.f
+        m.d.comb += [
+            self.raster.h_active.eq(h0.active.data), self.raster.h_front.eq(h0.front.data),
+            self.raster.h_sync.eq(h1.sync.data), self.raster.h_back.eq(h1.back.data),
+            self.raster.h_pos.eq(h1.positive.data),
+            self.raster.v_active.eq(v0.active.data), self.raster.v_front.eq(v0.front.data),
+            self.raster.v_sync.eq(v1.sync.data), self.raster.v_back.eq(v1.back.data),
+            self.raster.v_pos.eq(v1.positive.data),
+        ]
+        with m.If(r.raster_commit.f.commit.w_stb):
+            m.d.sync += self.raster_commit.eq(~self.raster_commit)
 
         # Interrupts: pending bits set by the events, cleared by IrqClear.
         pending = Signal(3)

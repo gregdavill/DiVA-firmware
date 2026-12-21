@@ -10,7 +10,8 @@
 """
 
 from diva.blocks.display.timing import (
-    VideoTiming, VIDEO_720P60, VIDEO_480P60, PixelLayout, TimingGenerator)
+    VideoTiming, VIDEO_720P60, VIDEO_480P60, VIDEO_800X600P60, VIDEO_MODES, PixelLayout,
+    RasterParams, RasterInfo, raster_params, TimingGenerator)
 from diva.blocks.display.tmds import TMDSEncoder, TMDSReferenceEncoder, tmds_decode
 from diva.blocks.display.gearbox import Gearbox10to4
 from diva.blocks.display.pattern import ColourBars, BAR_COLOURS

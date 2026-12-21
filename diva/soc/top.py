@@ -18,7 +18,7 @@ from diva.blocks.cpu import VexRiscv
 from diva.blocks.memtest import Memtest
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
-from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, ColourBars, ECP5DVITransmitter
+from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
 from diva.blocks.reentry import BootloaderReentry
 from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
@@ -42,7 +42,7 @@ class DiVASoC(Elaboratable):
     attach_delay = 0.5      # s off the bus after start-up, so the host sees a clean replug
     detach_delay = 0.1      # s off the bus after DFU_DETACH before reconfiguring
 
-    VIDEO_MODES = {"720p": VIDEO_720P60, "480p": VIDEO_480P60}
+    VIDEO_MODES = {"720p": VIDEO_720P60, "480p": VIDEO_480P60} | VIDEO_MODES
 
     def __init__(self, *, video="720p", boot_image=()):
         self.video = self.VIDEO_MODES[video]
@@ -132,6 +132,18 @@ class DiVASoC(Elaboratable):
             platform.request("hdmi", 0, dir="-"), self.video,
             clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT)
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
+        # The raster's timing from the registers, into `sclk`: the commit toggle crosses a
+        # stage behind the (held) values, so they have settled when it arrives.
+        raster_s = Signal(len(system.raster.as_value()))
+        commit_d = Signal()
+        commit_s = Signal()
+        m.submodules.raster_sync = FFSynchronizer(system.raster.as_value(), raster_s,
+                                                  o_domain="sclk")
+        m.d.sync += commit_d.eq(system.raster_commit)
+        m.submodules.raster_commit_sync = FFSynchronizer(commit_d, commit_s, o_domain="sclk",
+                                                         stages=3)
+        m.d.comb += [hdmi.core.params.eq(raster_s), hdmi.core.commit.eq(commit_s),
+                     bars.raster.eq(hdmi.core.raster)]
 
         # The camera's pixel clock (27 MHz while a Boson is attached; none otherwise).
         # The camera's reset and external sync are left undriven, as the LiteX design left
@@ -160,7 +172,7 @@ class DiVASoC(Elaboratable):
             video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),
             video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),
-            video.raster_i.eq(bars.o),
+            video.raster_i.eq(bars.o), video.raster.eq(hdmi.core.raster),
         ]
 
         m.d.comb += hdmi.core.pixels.eq(video.raster_o)

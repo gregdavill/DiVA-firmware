@@ -24,7 +24,7 @@ from amaranth.lib.cdc import FFSynchronizer
 from amaranth.lib.fifo import AsyncFIFO, SyncFIFOBuffered
 from amaranth.lib.wiring import In, Out
 
-from diva.blocks.display.timing import PixelLayout
+from diva.blocks.display.timing import PixelLayout, RasterInfo
 
 from .boson import BosonRx
 from .display import ToneMap, Compositor
@@ -105,6 +105,10 @@ class VideoPipeline(wiring.Component):
             # The raster (in `sclk`).
             "raster_i":   In(PixelLayout()),
             "raster_o":   Out(PixelLayout()),
+            "raster":     In(RasterInfo(), init={"h_active": timing.h_active,
+                                                 "v_active": timing.v_active,
+                                                 "h_total": timing.h_total,
+                                                 "v_total": timing.v_total}),
         })
 
     def elaborate(self, platform):
@@ -227,7 +231,7 @@ class VideoPipeline(wiring.Component):
         m.d.comb += [
             comp.g.valid.eq(grey.r_rdy), comp.g.payload.eq(grey.r_data),
             grey.r_en.eq(comp.g.ready),
-            comp.i.eq(self.raster_i),
+            comp.i.eq(self.raster_i), comp.raster.eq(self.raster),
             # Around the picture: the raster's colour (the bars), or black.
             comp.i.r.eq(Mux(px["bars"], self.raster_i.r, 0)),
             comp.i.g.eq(Mux(px["bars"], self.raster_i.g, 0)),
@@ -279,7 +283,7 @@ class VideoPipeline(wiring.Component):
         m.d.comb += [
             ov.g.valid.eq(ov_fifo.r_rdy), ov.g.payload.eq(ov_fifo.r_data),
             ov_fifo.r_en.eq(ov.g.ready),
-            ov.i.eq(comp.o), self.raster_o.eq(ov.o),
+            ov.i.eq(comp.o), self.raster_o.eq(ov.o), ov.raster.eq(self.raster),
             ov.enable.eq(px["ov_enable"]), ov.width.eq(px["ov_width"]),
             ov.height.eq(px["ov_height"]), ov.x0.eq(px["ov_x0"]), ov.y0.eq(px["ov_y0"]),
             ov.scale.eq(1),

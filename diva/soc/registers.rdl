@@ -276,6 +276,33 @@ addrmap registers {
     reg { default sw = rw; field {} rows[1:0] = 0; } TelemCtrl @ 0x104;
     reg { default sw = rw; field {} index[10:0] = 0; } TelemIndex @ 0x108;
     reg { default sw = r; field {} value[15:0] = 0; } TelemData @ 0x10C;
+    // The output raster (pixels and lines), changeable at run time at the pixel clock the
+    // gateware was built for: write all four, then RasterCommit; the change is taken at the
+    // end of the frame being sent. The values here are 720p60's. Not read back from the
+    // display: the values written are those in force once taken.
+    reg {
+        default sw = rw;
+        field {} active[12:0] = 1280;
+        field {} front[28:16] = 110;
+    } RasterH0 @ 0x110;
+    reg {
+        default sw = rw;
+        field {} sync[12:0] = 40;
+        field {} back[28:16] = 220;
+        field {} positive[31:31] = 1;  // the sync pulse's polarity
+    } RasterH1 @ 0x114;
+    reg {
+        default sw = rw;
+        field {} active[10:0] = 720;
+        field {} front[26:16] = 5;
+    } RasterV0 @ 0x118;
+    reg {
+        default sw = rw;
+        field {} sync[10:0] = 5;
+        field {} back[26:16] = 20;
+        field {} positive[31:31] = 1;
+    } RasterV1 @ 0x11C;
+    reg { default sw = w; field {} commit[0:0] = 0; } RasterCommit @ 0x120;
 };
 
 // The memory map.

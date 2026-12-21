@@ -4,7 +4,7 @@ from amaranth import *
 from amaranth.lib import wiring
 from amaranth.lib.wiring import In, Out
 
-from .timing import PixelLayout
+from .timing import PixelLayout, RasterInfo
 
 
 __all__ = ["BAR_COLOURS", "ColourBars"]
@@ -36,16 +36,28 @@ class ColourBars(wiring.Component):
         super().__init__({
             "i": In(PixelLayout()),
             "o": Out(PixelLayout()),
+            "raster": In(RasterInfo(), init={"h_active": timing.h_active,
+                                             "v_active": timing.v_active,
+                                             "h_total": timing.h_total,
+                                             "v_total": timing.v_total}),
         })
 
     def elaborate(self, platform):
         m = Module()
         t = self.timing
+        assert len(BAR_COLOURS) == 8
+        # The bar width (h_active / 8), and the compares' constants, registered from the
+        # raster in force (it changes between frames only).
         bar_width = t.h_active // len(BAR_COLOURS)
+        bw_m2 = Signal(10, init=bar_width - 2)
+        x_last = Signal(13, init=t.h_active - 1)
+        y_last = Signal(11, init=t.v_active - 1)
+        m.d.sync += [bw_m2.eq((self.raster.h_active >> 3) - 2),
+                     x_last.eq(self.raster.h_active - 1), y_last.eq(self.raster.v_active - 1)]
 
         # Stage 1: which bar, and border compares. The end-of-bar compare is done one pixel
         # ahead and registered.
-        col = Signal(range(bar_width))
+        col = Signal(10)
         col_last = Signal(init=bar_width == 1)
         bar = Signal(range(len(BAR_COLOURS)))
         s1 = Signal(PixelLayout())
@@ -54,14 +66,14 @@ class ColourBars(wiring.Component):
         m.d.sync += [
             s1.eq(self.i),
             s1_bar.eq(bar),
-            s1_edges.eq(Cat(self.i.x == 0, self.i.x == t.h_active - 1,
-                            self.i.y == 0, self.i.y == t.v_active - 1)),
+            s1_edges.eq(Cat(self.i.x == 0, self.i.x == x_last,
+                            self.i.y == 0, self.i.y == y_last)),
         ]
         with m.If(self.i.valid):
             with m.If(~self.i.de | col_last):
                 m.d.sync += [col.eq(0), col_last.eq(bar_width == 1)]
             with m.Else():
-                m.d.sync += [col.eq(col + 1), col_last.eq(col == bar_width - 2)]
+                m.d.sync += [col.eq(col + 1), col_last.eq(col == bw_m2)]
             with m.If(~self.i.de):
                 m.d.sync += bar.eq(0)
             with m.Elif(col_last & (bar != len(BAR_COLOURS) - 1)):

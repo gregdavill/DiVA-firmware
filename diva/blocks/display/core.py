@@ -5,7 +5,7 @@ from amaranth.lib import data, wiring
 from amaranth.lib.wiring import In, Out
 
 from .gearbox import Gearbox10to4
-from .timing import PixelLayout, TimingGenerator
+from .timing import PixelLayout, RasterInfo, RasterParams, TimingGenerator, raster_params
 from .tmds import TMDSEncoder
 
 
@@ -38,6 +38,13 @@ class DVICore(wiring.Component):
         self._timing = timing
         super().__init__({
             "timing": Out(PixelLayout()),
+            # The raster, changeable at run time (TimingGenerator): params, then flip commit.
+            "params": In(RasterParams(), init=raster_params(timing)),
+            "commit": In(1),
+            "raster": Out(RasterInfo(), init={"h_active": timing.h_active,
+                                              "v_active": timing.v_active,
+                                              "h_total": timing.h_total,
+                                              "v_total": timing.v_total}),
             "pixels": In(PixelLayout()),
             "lanes":  Out(data.ArrayLayout(4, 4)),
         })
@@ -49,7 +56,9 @@ class DVICore(wiring.Component):
         ring = Signal(5, init=0b00101)
         m.d.sync += ring.eq(ring.rotate_right(1))
         m.submodules.raster = raster = TimingGenerator(self._timing)
-        m.d.comb += [raster.ce.eq(ring[0]), self.timing.eq(raster.out)]
+        m.d.comb += [raster.ce.eq(ring[0]), self.timing.eq(raster.out),
+                     raster.params.eq(self.params), raster.commit.eq(self.commit),
+                     self.raster.eq(raster.raster)]
 
         pixels = self.pixels
         m.submodules.gearbox = gearbox = Gearbox10to4(4)

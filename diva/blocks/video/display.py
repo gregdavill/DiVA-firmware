@@ -18,7 +18,7 @@ from amaranth.lib.cdc import FFSynchronizer
 from amaranth.lib.memory import Memory
 from amaranth.lib.wiring import In, Out
 
-from diva.blocks.display.timing import PixelLayout
+from diva.blocks.display.timing import PixelLayout, RasterInfo
 
 from .ecp5_ram import BlockRAM
 from .ecp5_dsp import Multiplier
@@ -167,6 +167,11 @@ class Compositor(wiring.Component):
         self._fill = fill_domain
         super().__init__({
             "i":        In(PixelLayout()),      # the raster, with its background colour
+            # The raster in force (TimingGenerator.raster): it changes between frames only.
+            "raster":   In(RasterInfo(), init={"h_active": timing.h_active,
+                                               "v_active": timing.v_active,
+                                               "h_total": timing.h_total,
+                                               "v_total": timing.v_total}),
             "o":        Out(PixelLayout()),
             "g":        In(grey_stream()),       # the frame (in the fill domain)
             "request":  Out(1),                  # a pulse: send the next frame
@@ -239,7 +244,8 @@ class Compositor(wiring.Component):
         # cycle after the strobe of a line's first blanking pixel, when the compares below
         # (registered from that pixel, which holds for at least two cycles) are ready. It
         # prepares `v_in`/`disp_line` for the line that follows.
-        line_end = i.valid & (i.x == t.h_active)
+        rs = self.raster
+        line_end = i.valid & (i.x == rs.h_active)
         step = Signal()
         last_active = Signal()      # the line ending is the frame's last active line
         next_top = Signal()         # the line that follows is the window's first
@@ -248,10 +254,10 @@ class Compositor(wiring.Component):
         width_m1 = Signal(11)
         m.d.sync += [
             step.eq(line_end),
-            y0_prev.eq(Mux(self.y0 == 0, t.v_total - 1, self.y0 - 1)),
+            y0_prev.eq(Mux(self.y0 == 0, rs.v_total - 1, self.y0 - 1)),
             height_m1.eq(self.height - 1),
             width_m1.eq(self.width - 1),
-            last_active.eq(i.y == t.v_active - 1),
+            last_active.eq(i.y == rs.v_active - 1),
             next_top.eq((i.y == y0_prev) & self.enable & (self.height != 0)),
         ]
         m.d.comb += self.request.eq(step & last_active & self.enable)
@@ -305,7 +311,7 @@ class Compositor(wiring.Component):
         sx_last = Signal()
         width_1 = Signal()
         m.d.sync += [
-            x0_prev.eq(Mux(self.x0 == 0, t.h_total - 1, self.x0 - 1)),
+            x0_prev.eq(Mux(self.x0 == 0, rs.h_total - 1, self.x0 - 1)),
             next_x0.eq((i.x == x0_prev) & (self.width != 0)),
             sx_last.eq(sx == width_m1),
             width_1.eq(self.width == 1),

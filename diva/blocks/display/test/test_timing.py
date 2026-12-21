@@ -57,3 +57,31 @@ def test_geometry(t):
     assert sum(de[rises[0]:rises[0] + total]) == t.h_active * t.v_active
     # Line period.
     assert rises[1] - rises[0] == t.h_total
+
+
+def test_runtime_switch_at_frame_end():
+    """A commit mid-frame: that frame finishes as it began, the next is the new raster."""
+    from diva.blocks.display.timing import raster_params
+    old, new = TINY_POS, VideoTiming("tiny2", 1e6, 12, 2, 3, 7, 5, 1, 2, 3)
+    dut = TimingGenerator(old)
+    sim = Simulator(dut)
+    sim.add_clock(1e-6)
+    n_old, n_new = old.h_total * old.v_total, new.h_total * new.v_total
+    trace = []
+
+    async def tb(ctx):
+        ctx.set(dut.ce, 1)
+        await ctx.tick()
+        for i in range(n_old + 2 * n_new + 1):
+            if i == n_old // 2:
+                for f, v in raster_params(new).items():
+                    ctx.set(getattr(dut.params, f), v)
+                ctx.set(dut.commit, 1)
+            _, _, valid, de, hs, vs = await ctx.tick().sample(
+                dut.out.valid, dut.out.de, dut.out.hsync, dut.out.vsync)
+            if valid:
+                trace.append((de, hs, vs))
+    sim.add_testbench(tb)
+    sim.run()
+    expected = run(old, frames=1)[:n_old] + run(new, frames=2)[:2 * n_new]
+    assert trace[:len(expected)] == expected
