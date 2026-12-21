@@ -26,6 +26,7 @@ from amaranth_soc.memory import MemoryMap
 from diva.blocks.memtest import MemtestControl
 from diva.blocks.ram import WishboneRAM
 from diva.blocks.rdl import RdlRegisters
+from diva.blocks.video.pipeline import VideoControl
 
 __all__ = ["DiVASystem", "BOOTRAM_BASE", "BOOTRAM_SIZE", "CSR_BASE", "DEBUG_BASE",
            "FLASH_BASE", "FLASH_SIZE", "HYPERRAM_BASE", "HYPERRAM_SIZE", "HYPERRAM_SIGNATURE",
@@ -78,7 +79,8 @@ class DiVASystem(wiring.Component):
     controller) and `debug` (the CPU's debug port). `hr_phy` is the HrPhy register, out to the
     PHY and PLL, and `hr_reg_space` HrCtrl's; `hr_locked` and `hr_timeouts` are synchronised
     here. `flash_bb` (enable, cs, clk, mosi) and `flash_miso` are the flash bit-bang port;
-    `timer_irq` and `cpu_reset` go to the CPU. `hr_test` controls the HyperRAM memory test.
+    `timer_irq` and `cpu_reset` go to the CPU. `hr_test` controls the HyperRAM memory test,
+    `video` the video pipeline.
     """
 
     bus:          In(WB_SIGNATURE)
@@ -100,6 +102,7 @@ class DiVASystem(wiring.Component):
     timer_irq:    Out(1)
     cpu_reset:    Out(1)
     hr_test:      Out(MemtestControl(HYPERRAM_SIGNATURE.addr_width))
+    video:        Out(VideoControl())
 
     TIMEOUT = 256   # sync cycles before an access with no ack is ended
 
@@ -114,7 +117,7 @@ class DiVASystem(wiring.Component):
         # An 8-bit CSR bus, so the Wishbone side of the bridge has byte granularity; the
         # bridge splits each 32-bit access into four, and the CSR multiplexer makes a
         # register's read and write atomic.
-        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=7, data_width=8)
+        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=8, data_width=8)
         csr_dec = csr.Decoder(addr_width=8, data_width=8)
         csr_dec.add(regs.bus, name="sys", addr=0)
         m.submodules.csr_dec = csr_dec
@@ -228,5 +231,32 @@ class DiVASystem(wiring.Component):
             r.hr_test_errors.f.count.r_data.eq(t.errors),
             r.hr_test_first.f.value.r_data.eq(t.first_error),
         ]
+
+        # Video.
+        v = self.video
+        vc, vs, vw = r.video_ctrl.f, r.video_size.f, r.video_window.f
+        tr, tl, pal = r.tone_range.f, r.tone_lut.f, r.palette.f
+        m.d.comb += [
+            v.enable.eq(vc.enable.data), v.source.eq(vc.source.data),
+            v.pattern_mode.eq(vc.pattern_mode.data), v.scale.eq(vc.scale.data),
+            v.width.eq(vs.width.data), v.height.eq(vs.height.data),
+            v.x0.eq(vw.x0.data), v.y0.eq(vw.y0.data),
+            v.frame_cycles.eq(r.pattern_period.f.cycles.data),
+            v.lo.eq(tr.lo.data), v.gain.eq(tr.gain.data),
+            v.lut_we.eq(tl.value.w_stb), v.lut_addr.eq(tl.addr.w_data),
+            v.lut_data.eq(tl.value.w_data),
+            v.pal_we.eq(pal.rgb.w_stb), v.pal_addr.eq(pal.addr.w_data),
+            v.pal_data.eq(pal.rgb.w_data),
+        ]
+        for reg, fields in (
+                (r.video_ingest, (("good", "ingest_good"), ("bad", "ingest_bad"))),
+                (r.video_write, (("written", "written"), ("dropped", "dropped"))),
+                (r.video_read, (("frames", "read_frames"), ("abandoned", "abandoned"))),
+                (r.video_show, (("shown", "shown"), ("late", "late"))),
+                (r.video_restarts, (("restarts", "restarts"),)),
+                (r.boson_status, (("frames", "boson_frames"), ("overflow", "boson_overflow"))),
+                (r.boson_errors, (("short", "boson_short"), ("long", "boson_long")))):
+            for field, port in fields:
+                m.d.comb += getattr(reg.f, field).r_data.eq(getattr(v, port))
 
         return m

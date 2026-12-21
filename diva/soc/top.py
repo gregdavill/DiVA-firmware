@@ -8,7 +8,7 @@ system bus (`system.py`), and the HyperRAM on that bus (calibrate it with
 
 from amaranth import *
 from amaranth.lib import wiring
-from amaranth.lib.cdc import FFSynchronizer
+from amaranth.lib.cdc import FFSynchronizer, ResetSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
 
@@ -20,6 +20,7 @@ from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, ColourBars, ECP5DVITransmitter
 from diva.blocks.reentry import BootloaderReentry
+from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
 from diva.blocks.usb.dfu import DFURuntimeHandler
@@ -130,10 +131,25 @@ class DiVASoC(Elaboratable):
             platform.request("hdmi", 0, dir="-"), self.video,
             clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT)
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
+
+        # The camera's pixel clock (27 MHz while a Boson is attached; none otherwise).
+        boson = platform.request("boson", 0)
+        m.domains.boson = cd_boson = ClockDomain("boson")
+        m.d.comb += cd_boson.clk.eq(boson.clk.i)
+        m.submodules.boson_rst = ResetSynchronizer(C(0), domain="boson")
+        platform.add_clock_constraint(boson.clk.i, 27e6)
+
+        # Camera (or pattern) → HyperRAM frame buffers → tone map → a window in the raster,
+        # over the colour bars.
+        m.submodules.video = video = VideoPipeline(self.video)
         m.d.comb += [
+            video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),
+            video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),
-            hdmi.core.pixels.eq(bars.o),
+            video.raster_i.eq(bars.o),
+            hdmi.core.pixels.eq(video.raster_o),
         ]
+        wiring.connect(m, system.video, video.ctrl)
 
         # --- HyperRAM -------------------------------------------------------------------
 
@@ -155,6 +171,8 @@ class DiVASoC(Elaboratable):
                              features={"cti", "bte"}))
         hr_arbiter.add(hr_cdc.sub_bus)
         hr_arbiter.add(hr_test.bus)
+        hr_arbiter.add(video.write_bus)
+        hr_arbiter.add(video.read_bus)
         wiring.connect(m, system.hyperram, hr_cdc.bus)
         wiring.connect(m, hr_arbiter.bus, hr_core.bus)
         wiring.connect(m, system.hr_test, hr_test.ctrl)
