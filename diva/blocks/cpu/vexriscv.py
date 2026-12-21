@@ -1,5 +1,8 @@
-"""VexRiscv, the LiteX "lite+debug" variant with two hardware breakpoints
-(`verilog/VexRiscv_LiteDebugHwBP.v`: RV32IM, 2 KiB instruction cache, uncached data bus,
+"""VexRiscv
+(`verilog/VexRiscv_Debug.v`, LiteX's "standard+debug": RV32IM with a barrel shifter, a
+single-cycle multiplier (DSP) and an iterative divider, 4 KiB instruction cache, 4 KiB
+write-through data cache (from 0x8000_0000 uncached: the registers, the debug port), 2 hardware
+breakpoints,
 DebugPlugin), from pythondata-cpu-vexriscv `642ecfe` (VexRiscv `b6118e5c`), MIT licence.
 
 The DebugPlugin's bus is presented as a Wishbone target (`debug`, 64 words) the way LiteX does
@@ -16,7 +19,7 @@ from amaranth_soc import wishbone
 
 __all__ = ["VexRiscv", "DebugBridge", "DEBUG_SIGNATURE"]
 
-VERILOG = Path(__file__).parent / "verilog" / "VexRiscv_LiteDebugHwBP.v"
+VERILOG = Path(__file__).parent / "verilog" / "VexRiscv_Debug.v"
 BUS_SIGNATURE = wishbone.Signature(addr_width=30, data_width=32, granularity=8)
 DEBUG_SIGNATURE = wishbone.Signature(addr_width=6, data_width=32, granularity=8)
 
