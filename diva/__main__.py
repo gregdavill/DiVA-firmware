@@ -24,6 +24,8 @@ def main():
     ap.add_argument("--video", choices=sorted(DiVASoC.VIDEO_MODES), default="720p",
                     help="DVI output mode (default 720p)")
     ap.add_argument("--seed", type=int, help="nextpnr placement seed")
+    ap.add_argument("--allow-timing-fail", action="store_true",
+                    help="write the bitstream even if timing fails")
     ap.add_argument("--no-build", action="store_true",
                     help="elaborate and write the build files only")
     args = ap.parse_args()
@@ -38,7 +40,9 @@ def main():
     platform = DiVAR0_3Platform()
     platform.build(DiVASoC(video=args.video, boot_image=boot_image), name="top",
                    build_dir=args.build_dir, do_build=not args.no_build,
-                   **({"nextpnr_opts": f"--seed {args.seed}"} if args.seed is not None else {}))
+                   nextpnr_opts=" ".join(
+                       ([f"--seed {args.seed}"] if args.seed is not None else [])
+                       + (["--timing-allow-fail"] if args.allow_timing_fail else [])))
     if args.no_build:
         return
     dfu = make_dfu(f"{args.build_dir}/top.bit", app=fw / "app.bin")
