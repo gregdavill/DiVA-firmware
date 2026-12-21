@@ -93,6 +93,28 @@ static int hyperram_preset(void)
     return ok;
 }
 
+/* A heavier check than `phase_ok`: 4096 words near the top, so the command's high address bits
+ * are set (the 32 words at 0 leave them all clear). */
+static int phase_ok_wide(void)
+{
+    return hw_memtest(0x1C0000, 4096, 0x7F4A7C15u + (uint32_t)phase) == 0;
+}
+
+/* From a working phase, find the passing window's edges with `phase_ok_wide` and settle in
+ * its middle. The search and the preset, tested over 32 words, find it only roughly. */
+static void hyperram_centre(void)
+{
+    int start = phase, hi = 0, lo = 0;
+    while (hi < 40) { phase_step(0); if (!phase_ok_wide()) break; hi++; }
+    while (phase > start) phase_step(1);
+    while (lo < 40) { phase_step(1); if (!phase_ok_wide()) break; lo++; }
+    while (phase < start) phase_step(0);
+    int target = start + (hi - lo) / 2;
+    while (phase < target) phase_step(0);
+    while (phase > target) phase_step(1);
+    LOG("hyperram: window %d..%d around %d, centred at %d\n", start - lo, start + hi, start, phase);
+}
+
 static int hyperram_search(void)
 {
     int window = 0;
@@ -139,6 +161,8 @@ int main(void)
         LOG("hyperram: preset failed, searching\n");
         ok = hyperram_search();
     }
+    if (ok)
+        hyperram_centre();
     if (!ok) {
         LOG("hyperram: calibration failed\n");
         LEDS = LED_MANUAL | LED_R;
