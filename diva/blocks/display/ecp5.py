@@ -170,8 +170,14 @@ class DDRX2Clocking(Elaboratable):
     """
     STEP = 8  # init_domain cycles between sequence steps
 
-    def __init__(self, f_in, f_eclk, *, init_domain="sync", max_stages=2):
-        self.stages = ecp5_pll_config(f_in, f_eclk, max_stages=max_stages)
+    def __init__(self, f_in, f_eclk, *, init_domain="sync", max_stages=2, stages=None,
+                 clkin=None, step=None):
+        # `stages` and `clkin` (a fabric clock, e.g. an NCO's): a given PLL chain, fed from
+        # that rather than `init_domain`'s clock.
+        self.stages = stages or ecp5_pll_config(f_in, f_eclk, max_stages=max_stages)
+        self.clkin = clkin
+        if step is not None:
+            self.STEP = step
         self.f_eclk = self.stages[-1].f_out
         self.f_sclk = self.f_eclk / 2
         self.init_domain = init_domain
@@ -185,7 +191,8 @@ class DDRX2Clocking(Elaboratable):
     def elaborate(self, platform):
         m = Module()
 
-        clk, reset = ClockSignal(self.init_domain), C(0)
+        clk = self.clkin if self.clkin is not None else ClockSignal(self.init_domain)
+        reset = C(0)
         locks = []
         for n, stage in enumerate(self.stages):
             pll = m.submodules[f"pll{n}"] = ECP5PLLStage(stage, clk, reset=reset)
@@ -259,13 +266,22 @@ class ECP5DVITransmitter(Elaboratable):
     ``invert`` is per lane, in the order of ``DVICore.lanes`` (channels 0..2, then the clock):
     true for a pair whose P and N are swapped on the board.
     """
+    # With an NCO: one PLL at x16 (CLKOP / 2: the VCO at 32x), so a 12.5-25 MHz reference
+    # makes a 200-400 MHz ECLK, 40-80 MHz pixels.
+    NCO_FB = 16
+
     def __init__(self, pads, timing, *, clkin_freq, init_domain="sync", max_stages=2,
-                 invert=(False, False, False, False)):
+                 invert=(False, False, False, False), nco_clk=None):
         self.pads = pads
         self.timing = timing
         self.invert = tuple(invert)
-        self.clocking = DDRX2Clocking(clkin_freq, timing.pixel_clock * 5,
-                                      init_domain=init_domain, max_stages=max_stages)
+        if nco_clk is not None:
+            stage = PLLStage(timing.pixel_clock * 5 / self.NCO_FB, 1, self.NCO_FB, 2)
+            self.clocking = DDRX2Clocking(clkin_freq, stage.f_out, init_domain=init_domain,
+                                          stages=[stage], clkin=nco_clk, step=64)
+        else:
+            self.clocking = DDRX2Clocking(clkin_freq, timing.pixel_clock * 5,
+                                          init_domain=init_domain, max_stages=max_stages)
         self.core = DVICore(timing)
 
     @property

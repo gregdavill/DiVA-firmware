@@ -26,6 +26,8 @@ def main():
     ap.add_argument("--seed", type=int, help="nextpnr placement seed")
     ap.add_argument("--allow-timing-fail", action="store_true",
                     help="write the bitstream even if timing fails")
+    ap.add_argument("--nco", action="store_true",
+                    help="pixel clock from an NCO, set at run time (40-80 MHz; jitters)")
     ap.add_argument("--no-build", action="store_true",
                     help="elaborate and write the build files only")
     args = ap.parse_args()
@@ -37,8 +39,8 @@ def main():
     boot = (fw / "boot.bin").read_bytes()
     boot_image = [int.from_bytes(boot[i:i + 4], "little") for i in range(0, len(boot), 4)]
 
-    platform = DiVAR0_3Platform()
-    platform.build(DiVASoC(video=args.video, boot_image=boot_image), name="top",
+    platform = DiVAR0_3Platform(vref_div=4 if args.nco else 64)
+    platform.build(DiVASoC(video=args.video, boot_image=boot_image, nco=args.nco), name="top",
                    build_dir=args.build_dir, do_build=not args.no_build,
                    nextpnr_opts=" ".join(
                        ([f"--seed {args.seed}"] if args.seed is not None else [])

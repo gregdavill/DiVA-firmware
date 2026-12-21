@@ -246,6 +246,8 @@ def main():
         v.write("RasterH1", t.h_sync | t.h_back << 16 | int(t.h_sync_pos) << 31)
         v.write("RasterV0", t.v_active | t.v_front << 16)
         v.write("RasterV1", t.v_sync | t.v_back << 16 | int(t.v_sync_pos) << 31)
+        # NCO builds: the pixel clock (the PLL at x16 of inc / 2**32 x 180 MHz, pixels at / 5).
+        v.write("NcoInc", round(t.pixel_clock * 5 / 16 / 180e6 * 2**32))
         v.write("RasterCommit", 1)
         print(f"{t.name}: {t.h_total}x{t.v_total}, "
               f"{t.pixel_clock / (t.h_total * t.v_total):.3f} Hz at {t.pixel_clock / 1e6} MHz")

@@ -19,6 +19,7 @@ from diva.blocks.memtest import Memtest
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
+from diva.blocks.display.nco import NCO
 from diva.blocks.reentry import BootloaderReentry
 from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
@@ -44,7 +45,10 @@ class DiVASoC(Elaboratable):
 
     VIDEO_MODES = {"720p": VIDEO_720P60, "480p": VIDEO_480P60} | VIDEO_MODES
 
-    def __init__(self, *, video="720p", boot_image=()):
+    NCO_HZ = 180e6       # `vref` with an NCO: the system PLL's VCO / 4
+
+    def __init__(self, *, video="720p", boot_image=(), nco=False):
+        self.nco = nco
         self.video = self.VIDEO_MODES[video]
         self.boot_image = boot_image
 
@@ -128,9 +132,18 @@ class DiVASoC(Elaboratable):
         # DVI (720p60 by default): the second PLL makes the 5x bit clock (ECLK) from `vref`,
         # 11.25 MHz x 33 = 371.25 MHz for 720p (74.25 MHz pixels exactly); the pixel stream
         # runs in `sclk` (ECLK / 2 = 2.5x the pixel clock).
+        nco_clk = None
+        if self.nco:
+            # The pixel clock from an NCO in `vref` (180 MHz), at run time (NcoInc).
+            assert platform.VREF_HZ == self.NCO_HZ
+            m.submodules.nco = nco = DomainRenamer("vref")(NCO())
+            m.submodules.nco_inc = FFSynchronizer(system.nco_inc, nco.inc, o_domain="vref")
+            m.d.comb += system.has_nco.eq(1)
+            nco_clk = nco.out
         m.submodules.hdmi = hdmi = ECP5DVITransmitter(
             platform.request("hdmi", 0, dir="-"), self.video,
-            clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT)
+            clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT,
+            nco_clk=nco_clk)
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
         # The raster's timing from the registers, into `sclk`: the commit toggle crosses a
         # stage behind the (held) values, so they have settled when it arrives.

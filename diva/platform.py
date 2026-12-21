@@ -132,6 +132,12 @@ class DiVAR0_3Platform(LatticeECP5Platform):
 
     connectors = []
 
+    def __init__(self, *, vref_div=64, **kwargs):
+        # `vref`: 11.25 MHz (the exact video PLL reference), or faster to clock an NCO.
+        self.vref_div = vref_div
+        self.VREF_HZ = self.VCO_HZ / vref_div
+        super().__init__(**kwargs)
+
     def create_clocks(self, m):
         """Add the `usb_io`, `usb`, `sync` and `vref` domains to `m`, and return the HyperRAM's
         2x clocks (a `SimpleNamespace`: `hr2x`, `hr2x_90`, the PLL's `lock`, and `phase`, its
@@ -184,7 +190,7 @@ class DiVAR0_3Platform(LatticeECP5Platform):
             ("OP",  5,  clocks.hr2x),       # 144 MHz, also the feedback
             ("OS",  5,  clocks.hr2x_90),    # 144 MHz, stepped at run time (PHASESEL 0)
             ("OS2", 12, None),              # 60 MHz, `sync`
-            ("OS3", 64, None),              # 11.25 MHz, `vref`
+            ("OS3", self.vref_div, None),   # `vref`: 11.25 MHz, or an NCO's clock
         )
         domains = {"OS2": "sync", "OS3": "vref"}
         params = dict(
