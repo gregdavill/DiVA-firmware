@@ -52,7 +52,7 @@ async def access(ctx, bus, addr, *, write=None, max_cycles=1000, sel=0xF):
 
 
 class SystemBusTest(unittest.TestCase):
-    def run_sim(self, testbench, pulses=None, hyperram=None, extra=None):
+    def run_sim(self, testbench, pulses=None, hyperram=None, extra=None, background_extra=False):
         dut = self.dut = Harness()
         sim = Simulator(dut)
         sim.add_clock(1 / 60e6, domain="sync")
@@ -79,7 +79,10 @@ class SystemBusTest(unittest.TestCase):
         if extra is not None:
             async def extra_tb(ctx):
                 await extra(ctx, dut)
-            sim.add_testbench(extra_tb)
+            if background_extra:
+                sim.add_process(extra_tb)
+            else:
+                sim.add_testbench(extra_tb)
 
         async def tb(ctx):
             await testbench(ctx, dut.cdc.bus)
@@ -195,6 +198,36 @@ class SystemBusTest(unittest.TestCase):
                 self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
         self.run_sim(tb, extra=cpu)
         self.assertEqual(got, BOOT_IMAGE)
+
+
+    def test_hyperram_test_registers(self):
+        seen = []
+        async def engine(ctx, dut):
+            # Stands in for the engine: busy for a while after each start.
+            t = dut.system.hr_test
+            while True:
+                _, _, start, write, read, base, length, seed = await ctx.tick("sync").sample(
+                    t.start, t.write, t.read, t.base, t.length, t.seed)
+                if start:
+                    seen.append((write, read, base, length, seed))
+                    ctx.set(t.busy, 1)
+                    await ctx.tick("sync").repeat(100)
+                    ctx.set(t.errors, 3)
+                    ctx.set(t.first_error, 0x1234)
+                    ctx.set(t.busy, 0)
+        async def tb(ctx, bus):
+            await access(ctx, bus, REG["HrTestBase"], write=0x100)
+            await access(ctx, bus, REG["HrTestLength"], write=0x2000)
+            await access(ctx, bus, REG["HrTestSeed"], write=0xC0FFEE)
+            await access(ctx, bus, REG["HrTestCtrl"], write=0b101)   # start, read only
+            self.assertEqual(await access(ctx, bus, REG["HrTestStatus"]), 1)
+            for _ in range(20):
+                await ctx.tick("usb")
+            self.assertEqual(await access(ctx, bus, REG["HrTestStatus"]), 0)
+            self.assertEqual(await access(ctx, bus, REG["HrTestErrors"]), 3)
+            self.assertEqual(await access(ctx, bus, REG["HrTestFirst"]), 0x1234)
+        self.run_sim(tb, extra=engine, background_extra=True)
+        self.assertEqual(seen, [(0, 1, 0x100, 0x2000, 0xC0FFEE)])
 
 
 if __name__ == "__main__":

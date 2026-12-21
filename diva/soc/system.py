@@ -23,6 +23,7 @@ from amaranth_soc import csr, wishbone
 from amaranth_soc.csr.wishbone import WishboneCSRBridge
 from amaranth_soc.memory import MemoryMap
 
+from diva.blocks.memtest import MemtestControl
 from diva.blocks.ram import WishboneRAM
 from diva.blocks.rdl import RdlRegisters
 
@@ -77,7 +78,7 @@ class DiVASystem(wiring.Component):
     controller) and `debug` (the CPU's debug port). `hr_phy` is the HrPhy register, out to the
     PHY and PLL, and `hr_reg_space` HrCtrl's; `hr_locked` and `hr_timeouts` are synchronised
     here. `flash_bb` (enable, cs, clk, mosi) and `flash_miso` are the flash bit-bang port;
-    `timer_irq` and `cpu_reset` go to the CPU.
+    `timer_irq` and `cpu_reset` go to the CPU. `hr_test` controls the HyperRAM memory test.
     """
 
     bus:          In(WB_SIGNATURE)
@@ -98,6 +99,7 @@ class DiVASystem(wiring.Component):
     flash_miso:   In(1)
     timer_irq:    Out(1)
     cpu_reset:    Out(1)
+    hr_test:      Out(MemtestControl(HYPERRAM_SIGNATURE.addr_width))
 
     TIMEOUT = 256   # sync cycles before an access with no ack is ended
 
@@ -207,6 +209,24 @@ class DiVASystem(wiring.Component):
             self.flash_bb.eq(Cat(f.enable.data, f.cs.data, f.clk.data, f.mosi.data)),
             r.flash_in.f.miso.r_data.eq(self.flash_miso),
             self.cpu_reset.eq(r.cpu_ctrl.f.reset.data),
+        ]
+
+        # HyperRAM memory test. The parameters are latched with the start, so a test runs
+        # with what was asked even if the registers are written while it is busy.
+        t, tc = self.hr_test, r.hr_test_ctrl.f
+        start = tc.start.w_stb & tc.start.w_data
+        with m.If(start & ~t.busy):
+            m.d.sync += [
+                t.write.eq(tc.write.w_data), t.read.eq(tc.read.w_data),
+                t.base.eq(r.hr_test_base.f.value.data),
+                t.length.eq(r.hr_test_length.f.value.data),
+                t.seed.eq(r.hr_test_seed.f.value.data),
+            ]
+        m.d.sync += t.start.eq(start)
+        m.d.comb += [
+            r.hr_test_status.f.busy.r_data.eq(t.busy | t.start),
+            r.hr_test_errors.f.count.r_data.eq(t.errors),
+            r.hr_test_first.f.value.r_data.eq(t.first_error),
         ]
 
         return m

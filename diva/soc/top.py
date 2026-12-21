@@ -12,7 +12,10 @@ from amaranth.lib.cdc import FFSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
 
+from amaranth_soc import wishbone
+
 from diva.blocks.cpu import VexRiscv
+from diva.blocks.memtest import Memtest
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, ColourBars, ECP5DVITransmitter
@@ -143,8 +146,16 @@ class DiVASoC(Elaboratable):
             addr_width=system.hyperram.adr.shape().width))
         m.submodules.hr_phy = hr_phy = ECP5HyperBusPHY(
             platform.request("hyperram", 0, dir="-"), hr_clk)
+        # The memory test shares the controller with the system bus, in `hr`.
+        aw = system.hyperram.adr.shape().width
+        m.submodules.hr_test = hr_test = Memtest(addr_width=aw, domain="hr", ctrl_domain="sync")
+        m.submodules.hr_arbiter = hr_arbiter = DomainRenamer("hr")(
+            wishbone.Arbiter(addr_width=aw, data_width=32, granularity=8))
+        hr_arbiter.add(hr_cdc.sub_bus)
+        hr_arbiter.add(hr_test.bus)
         wiring.connect(m, system.hyperram, hr_cdc.bus)
-        wiring.connect(m, hr_cdc.sub_bus, hr_core.bus)
+        wiring.connect(m, hr_arbiter.bus, hr_core.bus)
+        wiring.connect(m, system.hr_test, hr_test.ctrl)
         wiring.connect(m, hr_core.phy, hr_phy.phy)
 
         m.submodules.hr_reg_space_sync = FFSynchronizer(system.hr_reg_space, hr_core.reg_space,

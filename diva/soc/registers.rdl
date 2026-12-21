@@ -73,4 +73,20 @@ addrmap registers {
         default sw = rw;
         field {} reset[1] = 0;    // [0] 1: hold the CPU in reset (e.g. to load the boot RAM)
     } CpuCtrl @ 0x40;
+    // HyperRAM memory test, run beside the controller: an xorshift32 sequence from HrTestSeed
+    // over HrTestLength words from word HrTestBase, written and/or read back. Writing
+    // HrTestCtrl with start set begins a test; HrTestStatus.busy is set until it ends, then
+    // HrTestErrors counts the words that read back wrong, HrTestFirst the first of them.
+    reg {
+        default sw = w;
+        field {} start[1] = 0;    // [0]
+        field {} write[1] = 0;    // [1] write the sequence
+        field {} read[1] = 0;     // [2] read it back and compare
+    } HrTestCtrl @ 0x44;
+    reg { default sw = rw; field {} value[21] = 0; } HrTestBase @ 0x48;
+    reg { default sw = rw; field {} value[22] = 0; } HrTestLength @ 0x4C;
+    reg { default sw = rw; field {} value[32] = 1; } HrTestSeed @ 0x50;
+    reg { default sw = r; field {} busy[1] = 0; } HrTestStatus @ 0x54;
+    reg { default sw = r; field {} count[32] = 0; } HrTestErrors @ 0x58;
+    reg { default sw = r; field {} value[21] = 0; } HrTestFirst @ 0x5C;
 };
