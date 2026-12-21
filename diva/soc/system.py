@@ -99,6 +99,7 @@ class DiVASystem(wiring.Component):
     flash_bb:     Out(4)
     flash_miso:   In(1)
     timer_irq:    Out(1)
+    irq:          Out(1)
     cpu_reset:    Out(1)
     hr_test:      Out(MemtestControl(HYPERRAM_SIGNATURE.addr_width))
     video:        Out(VideoControl())
@@ -123,9 +124,9 @@ class DiVASystem(wiring.Component):
         # An 8-bit CSR bus, so the Wishbone side of the bridge has byte granularity; the
         # bridge splits each 32-bit access into four, and the CSR multiplexer makes a
         # register's read and write atomic.
-        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=8, data_width=8,
+        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=9, data_width=8,
                                                 top="registers")
-        csr_dec = csr.Decoder(addr_width=8, data_width=8)
+        csr_dec = csr.Decoder(addr_width=9, data_width=8)
         csr_dec.add(regs.bus, name="sys", addr=0)
         m.submodules.csr_dec = csr_dec
         m.submodules.wb_csr = wb_csr = WishboneCSRBridge(csr_dec.bus, data_width=32)
@@ -290,11 +291,35 @@ class DiVASystem(wiring.Component):
             v.ov_pal_we.eq(r.overlay_pal_data.f.argb.w_stb),
             v.ov_pal_data.eq(r.overlay_pal_data.f.argb.w_data),
             r.overlay_status.f.frames.r_data.eq(v.ov_frames),
+            v.blit_start.eq(r.blit_head.f.addr.w_stb),
+            v.blit_head.eq(r.blit_head.f.addr.w_data),
+            r.blit_status.f.busy.r_data.eq(v.blit_busy),
+            r.blit_status.f.error.r_data.eq(v.blit_error),
+            r.blit_status.f.count.r_data.eq(v.blit_count),
+            r.overlay_shown.f.buffer.r_data.eq(v.ov_shown),
+            v.telem_rows.eq(r.telem_ctrl.f.rows.data),
+            v.telem_addr.eq(r.telem_index.f.index.data),
+            r.telem_data.f.value.r_data.eq(v.telem_data),
             r.overlay_status.f.late.r_data.eq(v.ov_late),
             v.hist_lo.eq(r.hist_ctrl.f.lo.data), v.hist_shift.eq(r.hist_ctrl.f.shift.data),
             v.hist_addr.eq(r.hist_index.f.index.data),
             r.hist_count.f.count.r_data.eq(v.hist_count),
         ]
+
+        # Interrupts: pending bits set by the events, cleared by IrqClear.
+        pending = Signal(3)
+        events = Cat(v.frame_event, v.blit_event, v.hist_event)
+        cl = r.irq_clear.f
+        clear = Cat(cl.frame.w_stb & cl.frame.w_data, cl.blit.w_stb & cl.blit.w_data,
+                    cl.hist.w_stb & cl.hist.w_data)
+        m.d.sync += pending.eq((pending & ~clear) | events)
+        en = r.irq_enable.f
+        m.d.comb += [
+            r.irq_pending.f.frame.r_data.eq(pending[0]),
+            r.irq_pending.f.blit.r_data.eq(pending[1]),
+            r.irq_pending.f.hist.r_data.eq(pending[2]),
+        ]
+        m.d.sync += self.irq.eq((pending & Cat(en.frame.data, en.blit.data, en.hist.data)).any())
         for reg, fields in (
                 (r.video_ingest, (("good", "ingest_good"), ("bad", "ingest_bad"))),
                 (r.video_write, (("written", "written"), ("dropped", "dropped"))),

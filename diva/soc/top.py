@@ -94,6 +94,7 @@ class DiVASoC(Elaboratable):
         wiring.connect(m, system.debug, cpu.debug)
         m.d.comb += [
             cpu.timer_irq.eq(system.timer_irq),
+            cpu.irq.eq(system.irq),
             cpu.reset.eq(system.cpu_reset),
         ]
 
@@ -188,6 +189,7 @@ class DiVASoC(Elaboratable):
         hr_arbiter.add(video.write_bus)
         hr_arbiter.add(video.read_bus)
         hr_arbiter.add(video.overlay_bus)
+        hr_arbiter.add(video.blit_bus)
         wiring.connect(m, system.hyperram, hr_cdc.bus)
         wiring.connect(m, hr_arbiter.bus, hr_core.bus)
         wiring.connect(m, system.hr_test, hr_test.ctrl)

@@ -19,6 +19,7 @@ pixel in a word's low byte) in one of two planes of `OVERLAY_STRIDE` words from
 
 from amaranth import *
 from amaranth.lib import wiring
+from amaranth.lib.memory import Memory
 from amaranth.lib.cdc import FFSynchronizer
 from amaranth.lib.fifo import AsyncFIFO, SyncFIFOBuffered
 from amaranth.lib.wiring import In, Out
@@ -28,6 +29,7 @@ from diva.blocks.display.timing import PixelLayout
 from .boson import BosonRx
 from .display import ToneMap, Compositor
 from .histogram import Histogram
+from .blitter import Blitter
 from .framebuffer import BufferManager, FrameWriter, FrameReader, Unpack, _bus
 from .monitor import FrameMonitor
 from .pattern import RawPattern
@@ -54,12 +56,14 @@ _SETTINGS = {
     "hist_lo": 16, "hist_shift": 4, "hist_addr": 8,
     "ov_enable": 1, "ov_buffer": 1, "ov_width": 11, "ov_height": 11, "ov_x0": 12, "ov_y0": 12,
     "ov_pal_we": 1, "ov_pal_addr": 8, "ov_pal_data": 32,
+    "blit_start": 1, "blit_head": 23,
+    "telem_rows": 2, "telem_addr": 11,
 }
 _COUNTERS = [
     "ingest_good", "ingest_bad", "written", "dropped", "read_frames", "abandoned",
     "shown", "late", "restarts", "boson_frames", "boson_overflow", "boson_short",
     "boson_long", "hist_frames", "hist_missed", "hist_min", "hist_max",
-    "ov_frames", "ov_late",
+    "ov_frames", "ov_late", "blit_count",
 ]
 
 
@@ -93,6 +97,7 @@ class VideoPipeline(wiring.Component):
             "write_bus":  Out(_bus(21)),
             "read_bus":   Out(_bus(21)),
             "overlay_bus": Out(_bus(21)),
+            "blit_bus":   Out(_bus(21)),
             # Camera pins (in `boson`).
             "cam_data":   In(16),
             "cam_vsync":  In(1),
@@ -118,7 +123,8 @@ class VideoPipeline(wiring.Component):
             ("width", c.width), ("height", c.height), ("total", total),
             ("frame_cycles", c.frame_cycles), ("lo", c.lo), ("gain", c.gain),
             ("hist_lo", c.hist_lo), ("hist_shift", c.hist_shift))}
-        cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height))}
+        cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height),
+                                                     ("telem_rows", c.telem_rows))}
         px = {n: sync_to("sclk", v, n) for n, v in (
             ("enable", c.enable), ("width", c.width), ("height", c.height),
             ("x0", c.x0), ("y0", c.y0), ("scale", c.scale), ("bars", c.bars),
@@ -134,7 +140,15 @@ class VideoPipeline(wiring.Component):
         m.submodules.boson = boson = DomainRenamer("boson")(BosonRx(max_pixels=MAX_PIXELS))
         m.d.comb += [boson.data.eq(self.cam_data), boson.vsync.eq(self.cam_vsync),
                      boson.valid.eq(self.cam_valid),
-                     boson.width.eq(cam["width"]), boson.height.eq(cam["height"])]
+                     boson.width.eq(cam["width"]), boson.height.eq(cam["height"]),
+                     boson.telem_rows.eq(cam["telem_rows"])]
+        # The camera's telemetry rows, for the CPU.
+        m.submodules.telem = telem = Memory(shape=16, depth=2048, init=[])
+        tw = telem.write_port(domain="boson")
+        tr = telem.read_port(domain="sync")
+        m.d.comb += [tw.en.eq(boson.telem_we), tw.addr.eq(boson.telem_addr),
+                     tw.data.eq(boson.telem_data), tr.addr.eq(c.telem_addr),
+                     c.telem_data.eq(tr.data)]
         m.submodules.cam_fifo = cam_fifo = AsyncFIFO(width=18, depth=512,
                                                      w_domain="boson", r_domain="hr")
         m.d.comb += [cam_fifo.w_en.eq(boson.o.valid), cam_fifo.w_data.eq(boson.o.payload),
@@ -282,6 +296,34 @@ class VideoPipeline(wiring.Component):
         m.d.hr += ov_req_prev.eq(ov_req_hr)
         m.d.comb += ov_reader.request.eq(ov_req_hr ^ ov_req_prev)
 
+        # --- The blitter, in `hr`: started by a toggle that crosses a stage behind `head`
+        # (steady from the register), so `head` has settled when the start arrives.
+        m.submodules.blitter = blit = DomainRenamer("hr")(Blitter(addr_width=21, burst=BURST))
+        wiring.connect(m, wiring.flipped(self.blit_bus), blit.bus)
+        start_t = Signal()
+        with m.If(c.blit_start):
+            m.d.sync += start_t.eq(~start_t)
+        start_hr = Signal()
+        m.submodules.sync_blit_start = FFSynchronizer(start_t, start_hr, o_domain="hr",
+                                                      stages=3)
+        start_prev = Signal()
+        m.d.hr += start_prev.eq(start_hr)
+        m.d.comb += [blit.start.eq(start_hr ^ start_prev),
+                     blit.head.eq(sync_to("hr", c.blit_head, "blit_head"))]
+        m.d.comb += [c.ov_shown.eq(sync_to("sync", ov_reader.current[0], "ov_shown")),
+                     c.blit_busy.eq(sync_to("sync", blit.busy, "blit_busy")),
+                     c.blit_error.eq(sync_to("sync", blit.error, "blit_error"))]
+
+        # The events: toggles (or a counter's lowest bit) to pulses in `sync`.
+        done_t = Signal()
+        with m.If(blit.done):
+            m.d.hr += done_t.eq(~done_t)
+        for name, toggle in (("frame", req_toggle), ("blit", done_t), ("hist", hist.frames[0])):
+            t = sync_to("sync", toggle, f"{name}_event")
+            prev = Signal(name=f"{name}_event_prev")
+            m.d.sync += prev.eq(t)
+            m.d.comb += getattr(c, f"{name}_event").eq(t ^ prev)
+
         # --- Counters back to `sync` --------------------------------------------------------
         for name, value in (
                 ("ingest_good", ingest.good), ("ingest_bad", ingest.bad),
@@ -292,7 +334,7 @@ class VideoPipeline(wiring.Component):
                 ("boson_short", boson.short), ("boson_long", boson.long),
                 ("hist_frames", hist.frames), ("hist_missed", hist.missed),
                 ("hist_min", hist.min), ("hist_max", hist.max),
-                ("ov_frames", ov.frames), ("ov_late", ov.late)):
+                ("ov_frames", ov.frames), ("ov_late", ov.late), ("blit_count", blit.count)):
             m.submodules[f"sync_{name}"] = FFSynchronizer(value, getattr(c, name),
                                                           o_domain="sync")
         return m

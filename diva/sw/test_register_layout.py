@@ -4,6 +4,7 @@ put them (SystemRDL packs fields without explicit positions contiguously)."""
 from diva.soc.memory_map import memory_map
 
 EXPECTED = {
+    "FwCtrl": {"host": (0, 0), "buttons": (7, 4)},
     "I2cOut": {"scl": (0, 0), "sda": (1, 1)},
     "OverlayCtrl": {"enable": (0, 0), "buffer": (1, 1)},
     "OverlaySize": {"width": (10, 0), "height": (26, 16)},

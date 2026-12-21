@@ -177,7 +177,13 @@ addrmap registers {
     } BosonUart @ 0xB4;
     // Set by the host tools while they drive the video and the camera: the firmware then
     // leaves both alone (a button press hands control back to it).
-    reg { default sw = rw; field {} host[0:0] = 0; } FwCtrl @ 0xC0;
+    // `buttons`, for testing without a finger: button events for the firmware to take as its
+    // own (bit 4 A press, 5 B press, 6 A hold, 7 B hold); it clears them as it takes them.
+    reg {
+        default sw = rw;
+        field {} host[0:0] = 0;
+        field {} buttons[7:4] = 0;
+    } FwCtrl @ 0xC0;
     // The overlay: an indexed plane (a byte a pixel, packed) in HyperRAM, plane 0 at
     // HYPERRAM_BASE + 0x200000, plane 1 a MiB above; drawn through a 256-entry ARGB palette
     // over the picture. `buffer` (the plane shown) is taken at the start of a frame.
@@ -228,6 +234,47 @@ addrmap registers {
         field {} bank[1:1] = 0;        // the LUT bank in use
     } ToneStatus @ 0xE8;
 
+    // Interrupts: an event sets its bit in IrqPending; the CPU's external interrupt 0 is
+    // raised while a pending bit is enabled in IrqEnable. A 1 written to IrqClear clears it.
+    //   frame  the display's vertical blanking has started: the frame requested, so overlay
+    //          and video settings written from here are taken at the next frame's start
+    //   blit   the blitter has finished a chain
+    //   hist   a camera frame's histogram is complete (the AGC's moment)
+    reg {
+        default sw = r;
+        field {} frame[0:0] = 0;
+        field {} blit[1:1] = 0;
+        field {} hist[2:2] = 0;
+    } IrqPending @ 0xEC;
+    reg {
+        default sw = rw;
+        field {} frame[0:0] = 0;
+        field {} blit[1:1] = 0;
+        field {} hist[2:2] = 0;
+    } IrqEnable @ 0xF0;
+    reg {
+        default sw = w;
+        field {} frame[0:0] = 0;
+        field {} blit[1:1] = 0;
+        field {} hist[2:2] = 0;
+    } IrqClear @ 0xF4;
+    // The blitter: a write here runs the descriptor chain at `addr`, a byte offset in the
+    // HyperRAM (see blocks/video/blitter.py for the descriptor).
+    reg { default sw = w; field {} addr[22:0] = 0; } BlitHead @ 0xF8;
+    reg {
+        default sw = r;
+        field {} busy[0:0] = 0;
+        field {} error[1:1] = 0;       // a descriptor of the last chain was skipped
+        field {} count[31:16] = 0;     // descriptors run
+    } BlitStatus @ 0xFC;
+    // The overlay buffer the display took at the last frame start (OverlayCtrl.buffer is taken
+    // there): once it is the one last written, the other is free to draw.
+    reg { default sw = r; field {} buffer[0:0] = 0; } OverlayShown @ 0x100;
+    // The camera's telemetry (with it on: TELEMETRY_SETSTATE): the first `rows` rows of each
+    // frame, kept apart from the picture; their words read through TelemIndex / TelemData.
+    reg { default sw = rw; field {} rows[1:0] = 0; } TelemCtrl @ 0x104;
+    reg { default sw = rw; field {} index[10:0] = 0; } TelemIndex @ 0x108;
+    reg { default sw = r; field {} value[15:0] = 0; } TelemData @ 0x10C;
 };
 
 // The memory map.

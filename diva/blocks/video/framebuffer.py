@@ -185,6 +185,7 @@ class FrameReader(wiring.Component):
             "total":     In(range(max_pixels + 1)),
             "take":      Out(1),          # to BufferManager
             "buffer":    In(2),           # BufferManager.display
+            "current":   Out(2),          # the buffer of the frame being read (or last read)
             "have":      In(1),           # BufferManager.have: there is a frame to show
             "o":         Out(stream.Signature(FrameWord)),
             "space":     In(range(4096)),
@@ -212,6 +213,7 @@ class FrameReader(wiring.Component):
         m.d.comb += [
             bus.sel.eq(0xF),
             bus.adr.eq(self._base + buf * self._stride + adr),
+            self.current.eq(buf),
             o.payload.word.eq(bus.dat_r),
             o.payload.first.eq(adr == 0),
             o.payload.last.eq(left == 1),

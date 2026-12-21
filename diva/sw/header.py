@@ -17,6 +17,7 @@ For a register `Leds` with a field `rgb`:
 plus `<BLOCK>_BASE`/`_SIZE` for the memory map, and the board's calibration (platform.py).
 """
 
+from diva.blocks.video.pipeline import FRAME_BASE, FRAME_STRIDE, OVERLAY_BASE, OVERLAY_STRIDE
 from diva.platform import DiVAR0_3Platform
 from diva.soc.memory_map import memory_map, snake
 
@@ -38,6 +39,12 @@ def header():
     out += ["", "/* This board's HyperRAM calibration (platform.py). */",
             f"#define {'HR_CAL_SETTING':24} {DiVAR0_3Platform.HR_CAL_SETTING}",
             f"#define {'HR_CAL_PHASE':24} {DiVAR0_3Platform.HR_CAL_PHASE}"]
+    hr = mm.constants["HYPERRAM_BASE"]
+    out += ["", "/* The video pipeline's buffers in the HyperRAM (blocks/video/pipeline.py). */",
+            f"#define {'VIDEO_FRAME_BASE':24} {_hex(hr + 4 * FRAME_BASE)}",
+            f"#define {'VIDEO_FRAME_STRIDE':24} {_hex(4 * FRAME_STRIDE)}",
+            f"#define {'OVERLAY_PLANE_BASE':24} {_hex(hr + 4 * OVERLAY_BASE)}",
+            f"#define {'OVERLAY_PLANE_STRIDE':24} {_hex(4 * OVERLAY_STRIDE)}"]
 
     for r in mm.registers.values():
         R, low = snake(r.name), snake(r.name).lower()
