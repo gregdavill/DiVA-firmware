@@ -26,7 +26,11 @@ class BootloaderReentry(Elaboratable):
     """`bootloader` / `reboot`: a one-cycle pulse starts the sequence. Once PROGRAMN is
     pulled the FPGA reconfigures, so the sequence never ends."""
 
-    def __init__(self, *, half_cycles=8):
+    def __init__(self, *, half_cycles=8, own_pins=True):
+        """With ``own_pins=False`` the flash pins are left to another block (`SPIFlash`),
+        which takes `cs`, `clk` and `mosi` while `active`."""
+        self._own_pins = own_pins
+        self.active     = Signal()
         self.bootloader = Signal()
         self.reboot     = Signal()
         # The pin values, also for simulation.
@@ -50,7 +54,8 @@ class BootloaderReentry(Elaboratable):
         with m.Else():
             m.d.sync += half.eq(0)
 
-        with m.FSM():
+        with m.FSM() as fsm:
+            m.d.comb += self.active.eq(~fsm.ongoing("IDLE"))
             with m.State("IDLE"):
                 with m.If(self.bootloader):
                     m.d.sync += [half.eq(0), bit.eq(7)]
@@ -82,13 +87,14 @@ class BootloaderReentry(Elaboratable):
             reconfigure = platform.request("reconfigure", 0)
             m.d.comb += reconfigure.o.eq(program)
 
-            flash = platform.request("spi_flash_4x", 0, dir={"cs": "o", "dq": "o"})
-            # IO2/IO3 are WP#/HOLD# outside quad mode: hold them high.
-            m.d.comb += [
-                flash.cs.o.eq(cs),
-                flash.dq.o.eq(Cat(self.mosi, C(0, 1), C(1, 1), C(1, 1))),
-            ]
-            m.submodules.usrmclk = Instance("USRMCLK",
-                i_USRMCLKI=clk, i_USRMCLKTS=C(0, 1),
-                a_keep=1)
+            if self._own_pins:
+                flash = platform.request("spi_flash_4x", 0, dir={"cs": "o", "dq": "o"})
+                # IO2/IO3 are WP#/HOLD# outside quad mode: hold them high.
+                m.d.comb += [
+                    flash.cs.o.eq(cs),
+                    flash.dq.o.eq(Cat(self.mosi, C(0, 1), C(1, 1), C(1, 1))),
+                ]
+                m.submodules.usrmclk = Instance("USRMCLK",
+                    i_USRMCLKI=clk, i_USRMCLKTS=C(0, 1),
+                    a_keep=1)
         return m
