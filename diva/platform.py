@@ -206,7 +206,7 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         return super().toolchain_prepare(fragment, name, **kwargs)
 
 
-APP_OFFSET = 0x40000   # the application, from the start of the image (flash 0x80000)
+APP_OFFSET = 0x80000   # the application, from the start of the image (flash 0xC0000)
 
 
 def make_dfu(bitstream, dfu=None, *, app=None):

@@ -4,7 +4,7 @@
     python -m diva --program       # build, then dfu-util -D (the bootloader must be running)
 
 The firmware (`diva/fw`) is built first: the boot program goes into the boot RAM's initial
-contents, and the application into the DFU image after the bitstream (flash 0x80000).
+contents, and the application into the DFU image after the bitstream (flash 0xC0000).
 """
 
 import argparse

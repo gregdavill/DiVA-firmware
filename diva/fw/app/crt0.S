@@ -1,7 +1,7 @@
     .section .header, "a"
     .word   0x41564944              /* "DIVA" */
     .word   _start
-    .word   _app_end - 0x20080000
+    .word   _app_end - ORIGIN_FLASH
     .word   0
 
     .section .text.start

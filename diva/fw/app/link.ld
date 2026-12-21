@@ -1,13 +1,15 @@
-/* The application: run in place from the SPI flash at 0x2008_0000 (flash offset 0x80000).
+/* The application: run in place from the SPI flash at 0x200C_0000 (flash offset 0xC0000).
  * .fast (interrupt code and data that must not wait on the flash) is copied into the boot RAM at
  * 0x1000; .data and .bss live in the HyperRAM, which the boot program has calibrated. */
 OUTPUT_ARCH(riscv)
 ENTRY(_start)
 MEMORY {
-    flash (rx)  : ORIGIN = 0x20080000, LENGTH = 0x00780000
+    flash (rx)  : ORIGIN = 0x200C0000, LENGTH = 0x00740000
     fast  (rwx) : ORIGIN = 0x00001000, LENGTH = 0x00000800
     ram   (rw)  : ORIGIN = 0x10000000, LENGTH = 0x00800000
 }
+ORIGIN_FLASH = ORIGIN(flash);
+
 SECTIONS {
     .header : { KEEP(*(.header)) } > flash
     .text : { *(.text.start) *(.text .text.*) } > flash
