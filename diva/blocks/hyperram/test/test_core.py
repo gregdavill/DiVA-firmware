@@ -49,16 +49,16 @@ class HyperRAMModel:
                     self.regs[half] = dq_o & 0xFFFF   # no latency: straight after the command
                 if read and self.respond:
                     beats = [(0, 0)] * self.offset
-                    for k in range(8):   # a few halfwords: the controller takes one word
+                    for k in range(600):   # as many halfwords as a burst may take
                         if regs:
                             v = self.regs.get(half + k, 0xEEEE)
                             hi, lo = v >> 8, v & 0xFF
                         else:
                             hi, lo = self.mem.get(half + k, (0xEE, 0xEE))
                         beats += [(hi, 1), (lo, 0)]
-            if n == WRITE_DATA_CYCLE and not self.commands[-1][0] \
+            if n is not None and n >= WRITE_DATA_CYCLE and clk_en and not self.commands[-1][0] \
                     and not self.commands[-1][2] >> 46 & 1:
-                half = self.commands[-1][1]
+                half = self.commands[-1][1] + 2 * (n - WRITE_DATA_CYCLE)
                 b = [(dq_o >> s) & 0xFF for s in (24, 16, 8, 0)]
                 m = [(rwds_o >> s) & 1 for s in (3, 2, 1, 0)]
                 for h in range(2):
@@ -108,6 +108,35 @@ def run(model_kw, body):
             await ctx.tick()
             return dat_r
 
+        async def burst(adr, data=None, n=None, pause_at=None):
+            """An incrementing burst of `n` words (or len(data)); returns the words read."""
+            n = len(data) if data is not None else n
+            out = []
+            ctx.set(bus.we, data is not None)
+            ctx.set(bus.sel, 0xF)
+            ctx.set(bus.cyc, 1)
+            k = 0
+            while k < n:
+                ctx.set(bus.stb, k != pause_at)
+                ctx.set(bus.adr, adr + k)
+                ctx.set(bus.cti, 0b111 if k == n - 1 else 0b010)
+                ctx.set(bus.dat_w, data[k] if data is not None else 0)
+                _, _, ack, dat_r = await ctx.tick().sample(bus.ack, bus.dat_r)
+                if k == pause_at:
+                    pause_at = None
+                    for _ in range(30):
+                        await ctx.tick()
+                    continue
+                if ack:
+                    out.append(dat_r)
+                    k += 1
+            ctx.set(bus.cyc, 0)
+            ctx.set(bus.stb, 0)
+            ctx.set(bus.cti, 0)
+            await ctx.tick()
+            return out
+
+        access.burst = burst
         await body(access, results, ctx, dut)
     sim.add_testbench(tb)
     sim.run_until(5e-3)
@@ -182,4 +211,37 @@ def test_register_space():
     reg_cmds = [c for c in model.commands if c[2] >> 46 & 1]
     assert [(r, h) for r, h, _ in reg_cmds] == [(True, 0), (True, 0x800), (False, 0x801),
                                                (True, 0x801)]
+
+
+def test_bursts():
+    rng = random.Random(4)
+    short = [rng.getrandbits(32) for _ in range(16)]
+    long = [rng.getrandbits(32) for _ in range(200)]
+
+    async def body(access, results, ctx, dut):
+        await access.burst(0x100, short)
+        results["short"] = await access.burst(0x100, n=16)
+        await access.burst(0x1000, long)
+        results["long"] = await access.burst(0x1000, n=200)
+        results["single"] = await access(0x105)
+    model, results = run({}, body)
+    assert results["short"] == short
+    assert results["long"] == long
+    assert results["single"] == short[5]
+    starts = [h // 2 for _, h, _ in model.commands]
+    # One command per burst, the 200-word bursts split at MAX_BURST.
+    cap = HyperRAMCore.MAX_BURST
+    assert starts == [0x100, 0x100, 0x1000, 0x1000 + cap, 0x1000, 0x1000 + cap, 0x105]
+
+
+def test_paused_bursts_lose_nothing():
+    data = list(range(0x1000, 0x1000 + 40))
+
+    async def body(access, results, ctx, dut):
+        await access.burst(0x200, data, pause_at=10)
+        results["read"] = await access.burst(0x200, n=40, pause_at=25)
+        results["after"] = await access(0x200 + 40)   # never written: the model's fill
+    model, results = run({}, body)
+    assert results["read"] == data
+    assert results["after"] == 0xEEEEEEEE
 

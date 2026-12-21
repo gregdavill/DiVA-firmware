@@ -23,8 +23,14 @@ registers instead, the Wishbone word address being the register's (halfword) add
 ID1 0x1, CR0 0x800, CR1 0x801. A read returns the register in bits 15:0; a write writes bits
 15:0 straight after the command, with no latency, as register writes are made.
 
-Differences from `HyperRAMX2`: no bursts (one access per chip select), configuration register
-writes made from the bus rather than from presets at start-up, and a read that sees no RWDS within `READ_TIMEOUT` cycles is acknowledged (with
+Bursts: a Wishbone incrementing burst (CTI 010) streams a word per cycle under one chip select,
+up to `MAX_BURST` words (the device's 4 µs chip select limit, with room for latency), after
+which the chip select ends and the burst's next word simply starts another access. An initiator
+that drops its strobe mid-burst ends the access there: the clock stops at once, so no stray
+beat is written, and its next word starts another access. Unused write beats are masked.
+
+Differences from `HyperRAMX2`: configuration register writes made from the bus rather than
+from presets at start-up, bursts capped and ended cleanly as above, and a read that sees no RWDS within `READ_TIMEOUT` cycles is acknowledged (with
 whatever was on the bus) and counted in `timeouts` rather than left for the initiator to time
 out, since this sits behind a clock domain crossing that must not be abandoned mid-access.
 """
@@ -59,13 +65,14 @@ class HyperRAMCore(wiring.Component):
     """
     READ_TIMEOUT = 20   # cycles in READ-ACK without RWDS before the read is given up
     WAIT = 10           # cycles between accesses (chip select high)
+    MAX_BURST = 128     # words under one chip select (128 cycles + ~20 = 2 µs at 72 MHz)
 
     def __init__(self, *, addr_width=21, latency=6):
         self.addr_width = addr_width
         self.latency = latency
         super().__init__({
             "bus":      In(wishbone.Signature(addr_width=addr_width, data_width=32,
-                                              granularity=8)),
+                                              granularity=8, features={"cti", "bte"})),
             "phy":      Out(PHYSignature()),
             "timeouts": Out(16),
             "reg_space": In(1),
@@ -85,6 +92,8 @@ class HyperRAMCore(wiring.Component):
         sr_rwds_out = Signal(8)
         timeout = Signal(range(self.READ_TIMEOUT + 2))
         wait    = Signal(range(max(self.WAIT, self.latency) + 1))
+        beats   = Signal(range(self.MAX_BURST))
+        more    = (bus.cti == 0b010) & (beats != self.MAX_BURST - 1)   # burst goes on
 
         m.d.comb += [
             phy.cs_n.eq(~cs),
@@ -98,7 +107,7 @@ class HyperRAMCore(wiring.Component):
         m.d.sync += [
             sr_out.eq(Cat(C(0, 32), sr_out[:32])),
             sr_in.eq(Cat(phy.dq_i, sr_in[:32])),
-            sr_rwds_out.eq(Cat(C(0, 4), sr_rwds_out[:4])),
+            sr_rwds_out.eq(Cat(C(0b1111, 4), sr_rwds_out[:4])),   # beats not loaded: masked
         ]
         word = Cat(phy.dq_i[16:], sr_in[:16])   # halfwords 2n+1, 2n
         m.d.comb += [
@@ -133,6 +142,7 @@ class HyperRAMCore(wiring.Component):
                     m.next = "CA-SEND"
             with m.State("CA-SEND"):
                 m.d.sync += [
+                    beats.eq(0),
                     clk.eq(1),
                     dq_oe.eq(1),
                     sr_out.eq(Cat(C(0, 16), ca)),
@@ -158,27 +168,50 @@ class HyperRAMCore(wiring.Component):
             with m.State("READ-WRITE-SETUP"):
                 m.d.sync += [dq_oe.eq(bus.we), rwds_oe.eq(bus.we)]
                 m.next = "READ-WRITE"
-            with m.State("READ-WRITE"):
-                m.next = "READ-ACK"
-                with m.If(bus.we):
+            def write_word():
+                # A word per cycle while the burst goes on. The word loaded here goes out next
+                # cycle, so after the last one the clock runs one more cycle (CLK-OFF); with no
+                # word to load, the clock stops now, so no stray beat is written.
+                with m.If(bus.cyc & bus.stb):
                     m.d.sync += [
                         dq_oe.eq(1),
                         sr_out.eq(Cat(C(0, 32), bus.dat_w)),
-                        sr_rwds_out.eq(Cat(C(0, 4), ~bus.sel)),  # RWDS high masks a byte
+                        sr_rwds_out.eq(Cat(C(0b1111, 4), ~bus.sel)),  # RWDS high masks a byte
+                        beats.eq(beats + 1),
                     ]
-                    m.d.comb += bus.ack.eq(bus.cyc)
-                    m.next = "CLK-OFF"
-                with m.If(~bus.cyc):
+                    m.d.comb += bus.ack.eq(1)
+                    m.next = "WRITE"
+                    with m.If(~more):
+                        m.next = "CLK-OFF"
+                with m.Else():
                     m.d.sync += clk.eq(0)
                     m.next = "CLEANUP"
+
+            with m.State("READ-WRITE"):
+                with m.If(bus.we):
+                    write_word()   # the first word goes out at the latency the device expects
+                with m.Elif(bus.cyc):
+                    m.next = "READ-ACK"
+                with m.Else():
+                    m.d.sync += clk.eq(0)
+                    m.next = "CLEANUP"
+            with m.State("WRITE"):
+                write_word()
             with m.State("READ-ACK"):
                 m.d.sync += timeout.eq(timeout + 1)
                 with m.If(~bus.cyc):
                     m.next = "CLK-OFF"
                 with m.Elif(phy.rwds_i[3]):
-                    m.d.comb += bus.ack.eq(1)
-                    m.d.sync += clk.eq(0)
-                    m.next = "CLEANUP"
+                    with m.If(bus.stb):
+                        m.d.comb += bus.ack.eq(1)
+                        m.d.sync += [timeout.eq(0), beats.eq(beats + 1)]
+                        with m.If(~more):
+                            m.d.sync += clk.eq(0)
+                            m.next = "CLEANUP"
+                    with m.Else():
+                        # The initiator paused: this word is not taken; it reads it again.
+                        m.d.sync += clk.eq(0)
+                        m.next = "CLEANUP"
                 with m.Elif(timeout > self.READ_TIMEOUT):
                     m.d.comb += bus.ack.eq(1)
                     m.d.sync += self.timeouts.eq(self.timeouts + 1)

@@ -150,7 +150,8 @@ class DiVASoC(Elaboratable):
         aw = system.hyperram.adr.shape().width
         m.submodules.hr_test = hr_test = Memtest(addr_width=aw, domain="hr", ctrl_domain="sync")
         m.submodules.hr_arbiter = hr_arbiter = DomainRenamer("hr")(
-            wishbone.Arbiter(addr_width=aw, data_width=32, granularity=8))
+            wishbone.Arbiter(addr_width=aw, data_width=32, granularity=8,
+                             features={"cti", "bte"}))
         hr_arbiter.add(hr_cdc.sub_bus)
         hr_arbiter.add(hr_test.bus)
         wiring.connect(m, system.hyperram, hr_cdc.bus)
