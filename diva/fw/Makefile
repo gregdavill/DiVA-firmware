@@ -24,7 +24,7 @@ APP_SRC  := app/crt0.S $(wildcard app/*.c) $(COMMON)
 
 all: $(BUILD)/boot.bin $(BUILD)/app.bin
 
-$(HDR): ../soc/registers.rdl ../soc/system.py ../sw/header.py
+$(HDR): ../soc/registers.rdl ../soc/system.py ../sw/header.py ../platform.py
 	@mkdir -p $(BUILD)
 	$(PYTHON) -m diva.sw.header > $@
 

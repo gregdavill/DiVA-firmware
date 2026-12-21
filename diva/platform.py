@@ -48,6 +48,9 @@ class DiVAR0_3Platform(LatticeECP5Platform):
     USB_IO_HZ = 48e6            # the oscillator
     USB_HZ    = USB_IO_HZ / 4   # 12 MHz
     VREF_HZ   = VCO_HZ / 64     # 11.25 MHz, the video PLL's reference
+    # The HyperRAM calibration preset into the boot program
+    HR_CAL_SETTING = 1
+    HR_CAL_PHASE   = 73
     HR2X_HZ   = VCO_HZ / 5      # 144 MHz, the HyperRAM's DDR clock (CK)
     HR_HZ     = HR2X_HZ / 2     # 72 MHz, the HyperRAM controller
 
