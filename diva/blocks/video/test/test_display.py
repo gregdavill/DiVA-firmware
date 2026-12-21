@@ -128,9 +128,16 @@ def blend(v, under):
     return tuple(u + (((f - u) * a) >> 8) for f, u in zip(fg, under))
 
 
-@pytest.mark.parametrize("scale,indexed", [(1, False), (2, False), (1, True)])
-def test_compositor(scale, indexed):
+@pytest.mark.parametrize("scale,indexed,place", [(1, False, None), (2, False, None),
+                                                 (1, True, None), (1, True, "origin"),
+                                                 (2, False, "origin"), (1, True, "bottom"),
+                                                 (2, False, "bottom")])
+def test_compositor(scale, indexed, place):
     W, H, X0, Y0 = 8, 6, 4, 2
+    if place == "origin":
+        X0, Y0 = 0, 0
+    elif place == "bottom":            # the window's last line is the raster's
+        X0, Y0 = 24 - W * scale, TIMING.v_active - H * scale
     BG = (10, 200, 77)
     dut = Raster(bg=BG if indexed else None, indexed=indexed)
     c = dut.comp

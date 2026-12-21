@@ -13,7 +13,7 @@ from diva.blocks.video.pipeline import VideoPipeline, FRAME_BASE, FRAME_STRIDE, 
 TIMING = VideoTiming("small", 1e6, 32, 2, 2, 4, 20, 1, 1, 2)
 W, H = 8, 6
 # The overlay: OW × OH at (OX0, OY0), index (x + y) % 3: transparent, green, half blue.
-OW, OH, OX0, OY0 = 6, 4, 2, 5
+OW, OH, OX0, OY0 = 6, 4, 0, 0
 OV_PALETTE = {0: 0x00000000, 1: 0xFF00FF00, 2: 0x800000FF}
 
 

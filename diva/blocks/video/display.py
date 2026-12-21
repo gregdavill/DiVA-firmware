@@ -267,6 +267,9 @@ class Compositor(wiring.Component):
         with m.If(step):
             with m.If(last_active):
                 m.d.sync += [v_in.eq(0), disp_line.eq(0), v_rep.eq(0)]
+                # A window reaching the raster's last line ends here.
+                with m.If(v_in & last_line & (v_rep == scale_m1) & ~late_line):
+                    m.d.sync += self.frames.eq(self.frames + 1)
             with m.Elif(~v_in & next_top):
                 m.d.sync += [v_in.eq(1), disp_line.eq(0), v_rep.eq(0), late_line.eq(~first_ready)]
                 with m.If(~first_ready):
