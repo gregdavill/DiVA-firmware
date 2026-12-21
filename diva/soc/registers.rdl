@@ -1,10 +1,19 @@
-// DiVA system control registers, at CSR_BASE (0xF000_0000) in the Wishbone address space.
-// Byte offsets; the USB bridge and the CPU address them as bytes.
+// DiVA's memory map and system control registers: the one description of both. The gateware
+// (diva/soc), the host tools (diva/sw) and the firmware (its generated regs.h, from
+// diva/sw/header.py) all read their addresses and constants from here, through
+// diva/soc/memory_map.py. Byte addresses; the CPU and the USB bridge address bytes.
 
+// Keys for Reboot.key.
+enum reboot_key {
+    reboot     = 0xAC { desc = "reboot into the application"; };
+    bootloader = 0xB0 { desc = "reboot and stay in the bootloader (DiVA-bootloader only)"; };
+};
+
+// The system control registers, `csr` in the memory map below.
 addrmap registers {
     default regwidth = 32;
 
-    reg { default sw = r;  field {} value[32] = 0; } Id      @ 0x00;  // 0xD1FA0001
+    reg { default sw = r;  field {} value[32] = 0xD1FA0001; } Id @ 0x00;  // the board's ID
     reg { default sw = r;  field {} value[32] = 0; } GitRev  @ 0x04;  // build commit, 7 hex digits
     reg { default sw = rw; field {} value[32] = 0; } Scratch @ 0x08;
     reg { default sw = r;  field {} value[32] = 0; } Uptime  @ 0x0C;  // sync cycles since reset
@@ -23,7 +32,7 @@ addrmap registers {
 
     // Write 0xAC to reboot into the application, 0xB0 to reboot and stay in the bootloader
     // (needs the DiVA-bootloader; foboot boots the application either way).
-    reg { default sw = w;  field {} key[8] = 0; } Reboot @ 0x18;
+    reg { default sw = w;  field { encode = reboot_key; } key[8] = 0; } Reboot @ 0x18;
 
     // Wishbone accesses that no target acknowledged (timed out, read as 0).
     reg { default sw = r;  field {} count[16] = 0; } BusErrors @ 0x1C;
@@ -169,4 +178,18 @@ addrmap registers {
     // Set by the host tools while they drive the video and the camera: the firmware then
     // leaves both alone (a button press hands control back to it).
     reg { default sw = rw; field {} host[0:0] = 0; } FwCtrl @ 0xC0;
+};
+
+// The memory map.
+addrmap diva {
+    // 8 KiB of block RAM, preloaded with the boot program: also the application's interrupt
+    // code (0x1000), the stack, and the log's ring (0x1F00).
+    external mem { mementries = 0x800;    memwidth = 32; } bootram  @ 0x0000_0000;
+    external mem { mementries = 0x200000; memwidth = 32; } hyperram @ 0x1000_0000;  // 8 MiB
+    // SPI flash, 16 MiB, read only, run in place: the gateware from 0x40000, the application
+    // from 0xC0000.
+    external mem { mementries = 0x400000; memwidth = 32; sw = r; } flash @ 0x2000_0000;
+    registers csr @ 0xF000_0000;
+    // The CPU's debug port (where wishbone-tool looks for it).
+    external mem { mementries = 0x40;     memwidth = 32; } debug    @ 0xF00F_0000;
 };

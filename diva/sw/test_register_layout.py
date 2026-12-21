@@ -1,10 +1,7 @@
 """The host tools pack and unpack these registers by hand: their fields must be where the tools
 put them (SystemRDL packs fields without explicit positions contiguously)."""
 
-from systemrdl import RDLCompiler
-from systemrdl.node import AddrmapNode
-
-from diva.sw.wb import RDL_PATH
+from diva.soc.memory_map import memory_map
 
 EXPECTED = {
     "VideoCtrl": {"enable": (0, 0), "source": (1, 1), "pattern_mode": (3, 2), "scale": (5, 4),
@@ -25,10 +22,18 @@ EXPECTED = {
 
 
 def test_layouts():
-    rdlc = RDLCompiler()
-    rdlc.compile_file(str(RDL_PATH))
-    top = next(n for n in rdlc.elaborate().children() if isinstance(n, AddrmapNode))
-    regs = {r.inst_name: {f.inst_name: (f.msb, f.lsb) for f in r.fields()}
-            for r in top.children()}
+    regs = {r.name: {f.name: (f.lsb + f.width - 1, f.lsb) for f in r.fields.values()}
+            for r in memory_map().registers.values()}
     for name, fields in EXPECTED.items():
         assert regs[name] == fields, name
+
+
+def test_memory_map():
+    """The constants the gateware, the tools and the firmware take from the RDL."""
+    c = memory_map().constants
+    assert (c["BOOTRAM_BASE"], c["BOOTRAM_SIZE"]) == (0, 8 << 10)
+    assert (c["HYPERRAM_BASE"], c["HYPERRAM_SIZE"]) == (0x1000_0000, 8 << 20)
+    assert (c["FLASH_BASE"], c["FLASH_SIZE"]) == (0x2000_0000, 16 << 20)
+    assert (c["CSR_BASE"], c["DEBUG_BASE"], c["DEBUG_SIZE"]) == (0xF000_0000, 0xF00F_0000, 256)
+    assert c["ID_VALUE_RESET"] == 0xD1FA0001
+    assert (c["REBOOT_KEY_REBOOT"], c["REBOOT_KEY_BOOTLOADER"]) == (0xAC, 0xB0)

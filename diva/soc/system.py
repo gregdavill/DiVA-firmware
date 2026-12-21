@@ -3,13 +3,10 @@
 Initiators (round-robin, held for a whole cycle): the USB bridge (`bus`), and the CPU's
 instruction and data buses (`ibus`, `dbus`).
 
-Wishbone address map (bytes):
-
-    0x0000_0000  BOOTRAM_BASE   boot RAM, 8 KiB of block RAM, preloaded (`boot_image`)
-    0x1000_0000  HYPERRAM_BASE  HyperRAM, 8 MiB (`hyperram` port)
-    0x2000_0000  FLASH_BASE     SPI flash, 16 MiB, read-only, execute in place (`flash` port)
-    0xF000_0000  CSR_BASE       system control registers (`registers.rdl`)
-    0xF00F_0000  DEBUG_BASE     the CPU's debug port (`debug` port; wishbone-tool's default)
+The Wishbone address map is `registers.rdl`'s `diva` addrmap (bytes): the boot RAM (preloaded,
+`boot_image`), the HyperRAM (`hyperram` port), the SPI flash (read only, run in place: `flash`
+port), the system control registers (`csr`) and the CPU's debug port (`debug` port). The
+constants below are read from it (memory_map.py), not written here.
 """
 
 import subprocess
@@ -29,6 +26,7 @@ from diva.blocks.rdl import RdlRegisters
 from diva.blocks.video.pipeline import VideoControl
 from diva.blocks.uart import UART
 from diva.platform import DiVAR0_3Platform
+from diva.soc.memory_map import memory_map, RDL_PATH
 
 BOSON_BAUD = 921600
 
@@ -37,19 +35,16 @@ __all__ = ["DiVASystem", "BOOTRAM_BASE", "BOOTRAM_SIZE", "CSR_BASE", "DEBUG_BASE
            "FLASH_SIGNATURE", "BOARD_ID", "RDL_PATH", "REBOOT_KEY", "BOOTLOADER_KEY",
            "WB_SIGNATURE", "git_rev"]
 
-RDL_PATH = Path(__file__).parent / "registers.rdl"
-BOOTRAM_BASE  = 0x0000_0000
-BOOTRAM_SIZE  = 8 << 10
-HYPERRAM_BASE = 0x1000_0000
-HYPERRAM_SIZE = 8 << 20
-FLASH_BASE    = 0x2000_0000
-FLASH_SIZE    = 16 << 20
-CSR_BASE      = 0xF000_0000
-DEBUG_BASE    = 0xF00F_0000
-BOARD_ID      = 0xD1FA0001
-
-REBOOT_KEY     = 0xAC
-BOOTLOADER_KEY = 0xB0
+_MM = memory_map()
+_C = _MM.constants
+BOOTRAM_BASE,  BOOTRAM_SIZE  = _C["BOOTRAM_BASE"],  _C["BOOTRAM_SIZE"]
+HYPERRAM_BASE, HYPERRAM_SIZE = _C["HYPERRAM_BASE"], _C["HYPERRAM_SIZE"]
+FLASH_BASE,    FLASH_SIZE    = _C["FLASH_BASE"],    _C["FLASH_SIZE"]
+CSR_BASE                     = _C["CSR_BASE"]
+DEBUG_BASE,    DEBUG_SIZE    = _C["DEBUG_BASE"],    _C["DEBUG_SIZE"]
+BOARD_ID                     = _C["ID_VALUE_RESET"]
+REBOOT_KEY                   = _C["REBOOT_KEY_REBOOT"]
+BOOTLOADER_KEY               = _C["REBOOT_KEY_BOOTLOADER"]
 
 
 def _wb(size):
@@ -60,7 +55,7 @@ def _wb(size):
 WB_SIGNATURE       = wishbone.Signature(addr_width=30, data_width=32, granularity=8)
 HYPERRAM_SIGNATURE = _wb(HYPERRAM_SIZE)
 FLASH_SIGNATURE    = _wb(FLASH_SIZE)
-DEBUG_SIGNATURE    = _wb(256)
+DEBUG_SIGNATURE    = _wb(DEBUG_SIZE)
 
 
 def git_rev():
@@ -123,7 +118,8 @@ class DiVASystem(wiring.Component):
         # An 8-bit CSR bus, so the Wishbone side of the bridge has byte granularity; the
         # bridge splits each 32-bit access into four, and the CSR multiplexer makes a
         # register's read and write atomic.
-        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=8, data_width=8)
+        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=8, data_width=8,
+                                                top="registers")
         csr_dec = csr.Decoder(addr_width=8, data_width=8)
         csr_dec.add(regs.bus, name="sys", addr=0)
         m.submodules.csr_dec = csr_dec
@@ -138,7 +134,7 @@ class DiVASystem(wiring.Component):
         wb_dec.add(bootram.bus, addr=BOOTRAM_BASE)
         for port, base, size in ((self.hyperram, HYPERRAM_BASE, HYPERRAM_SIZE),
                                  (self.flash, FLASH_BASE, FLASH_SIZE),
-                                 (self.debug, DEBUG_BASE, 256)):
+                                 (self.debug, DEBUG_BASE, DEBUG_SIZE)):
             port.memory_map = MemoryMap(addr_width=size.bit_length() - 1, data_width=8)
             wb_dec.add(wiring.flipped(port), addr=base)
         wb_dec.add(wb_csr.wb_bus, addr=CSR_BASE)

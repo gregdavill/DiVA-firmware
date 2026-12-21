@@ -16,12 +16,9 @@ from pathlib import Path
 
 import usb.core
 
-from systemrdl import RDLCompiler
-from systemrdl.node import AddrmapNode, RegNode
+from diva.soc.memory_map import memory_map, RDL_PATH
 
 VID, PID = 0x1209, 0x5af1
-CSR_BASE = 0xF000_0000
-RDL_PATH = Path(__file__).parents[1] / "soc" / "registers.rdl"
 
 
 class Bridge:
@@ -41,12 +38,8 @@ class Bridge:
 
 
 def registers(rdl_path=RDL_PATH):
-    """{name: byte address} for the registers in `rdl_path`, at CSR_BASE."""
-    rdlc = RDLCompiler()
-    rdlc.compile_file(str(rdl_path))
-    top = next(n for n in rdlc.elaborate().children() if isinstance(n, AddrmapNode))
-    return {n.inst_name: CSR_BASE + n.address_offset
-            for n in top.children() if isinstance(n, RegNode)}
+    """{name: byte address} for the registers in `rdl_path`."""
+    return {r.name: r.address for r in memory_map(rdl_path).registers.values()}
 
 
 def main():
@@ -65,7 +58,9 @@ def main():
     elif args.cmd == "write":
         bridge.write(args.addr, args.value)
     elif args.cmd == "reboot":
-        bridge.write(regs["Reboot"], 0xB0 if args.bootloader else 0xAC)
+        c = memory_map().constants
+        bridge.write(regs["Reboot"], c["REBOOT_KEY_BOOTLOADER" if args.bootloader
+                                       else "REBOOT_KEY_REBOOT"])
     else:
         for name, addr in regs.items():
             if name == "Reboot":

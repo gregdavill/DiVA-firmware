@@ -41,14 +41,15 @@ _ACTION = {
 
 class RdlBuilder:
     def __init__(self, owner, rdl_path, *, addr_width=8, data_width=32, granularity=8,
-                 parameters=None):
+                 parameters=None, top=None):
         self._builder = csr.Builder(addr_width=addr_width, data_width=data_width,
                                     granularity=granularity)
         self._data_width = data_width
 
         rdlc = RDLCompiler()
         rdlc.compile_file(str(rdl_path))
-        addrmap = next(n for n in rdlc.elaborate(parameters=parameters or {}).children()
+        addrmap = next(n for n in rdlc.elaborate(top_def_name=top,
+                                                 parameters=parameters or {}).children()
                        if isinstance(n, AddrmapNode))
 
         # unroll=True expands register arrays (e.g. `clicint[N]`) into one node per

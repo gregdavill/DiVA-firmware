@@ -24,9 +24,10 @@ __all__ = ["RdlRegisters"]
 
 
 class RdlRegisters(wiring.Component):
-    def __init__(self, rdl_path, *, addr_width, data_width=32, parameters=None):
+    def __init__(self, rdl_path, *, addr_width, data_width=32, parameters=None, top=None):
+        """`top`: the addrmap to build (by its definition's name), else the file's last."""
         rdl = RdlBuilder(self, rdl_path, addr_width=addr_width, data_width=data_width,
-                         parameters=parameters)
+                         parameters=parameters, top=top)
         self._bridge = csr.Bridge(rdl.as_memory_map())
 
         super().__init__({"bus": Out(self._bridge.bus.signature)})
