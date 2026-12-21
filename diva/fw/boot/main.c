@@ -34,8 +34,11 @@ static void set_delay(uint32_t loadn, uint32_t move, uint32_t dir, int taps)
     }
 }
 
+static int phase;     /* CK's phase: PLL steps (1/8 VCO period, 1/40 of CK) taken, net */
+
 static void phase_step(int dir)
 {
+    phase += dir ? -1 : 1;
     phy_set(PHASE_DIR, dir);
     phy_set(PHASE_STEP, 0);
     phy_set(PHASE_STEP, 1);
@@ -74,13 +77,8 @@ static int hyperram_init(void)
         if (window >= 5) {
             for (int i = 0; i < window / 2; i++)
                 phase_step(1);
-            puts_("hyperram: clk ");
-            putdec(clk_del >> 2);
-            puts_(" slip ");
-            putdec(clk_del & 3);
-            puts_(" window ");
-            putdec(window);
-            putch('\n');
+            LOG("hyperram: searched: setting %u (clk %u slip %u) phase %d window %u\n",
+                clk_del, clk_del >> 2, clk_del & 3, phase, window);
             return 1;
         }
         window = 0;
@@ -96,29 +94,23 @@ int main(void)
 {
     console_init();
     LEDS = LED_MANUAL | LED_B;
-    puts_("\nboot: DiVA ");
-    puthex(GIT_REV);
-    putch('\n');
+    LOG("boot: DiVA %08x\n", GIT_REV);
 
     if (!(HR_STATUS & 1) || !hyperram_init()) {
-        puts_("hyperram: calibration failed\n");
+        LOG("hyperram: calibration failed\n");
         LEDS = LED_MANUAL | LED_R;
         for (;;) {}
     }
     uint32_t errors = hw_memtest(0, 65536, 0x2545F491u);
-    puts_("hyperram: 65536-word test, ");
-    putdec(errors);
-    puts_(" errors\n");
+    LOG("hyperram: 65536-word test, %u errors\n", errors);
 
     const struct app_header *app = (const struct app_header *)APP_BASE;
     if (app->magic == APP_MAGIC) {
-        puts_("boot: app at ");
-        puthex((uint32_t)app->entry);
-        putch('\n');
+        LOG("boot: app at %08x\n", (uint32_t)app->entry);
         LEDS = 0;
         app->entry();
     }
-    puts_("boot: no app; waiting for a debugger\n");
+    LOG("boot: no app; waiting for a debugger\n");
     LEDS = LED_MANUAL | LED_B | LED_G;
     for (;;) {}
 }

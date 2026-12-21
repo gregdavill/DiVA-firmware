@@ -10,5 +10,6 @@ SECTIONS {
     .data : { *(.data .data.* .sdata .sdata.*) } > boot
     .bss (NOLOAD) : { _bss_start = .; *(.bss .bss.* .sbss .sbss.* COMMON) . = ALIGN(4); _bss_end = .; } > boot
     _stack_top = 0x1F00;
+    .logstr 0 (INFO) : { KEEP(*(.logstr)) }      /* in the ELF only: see console.h */
     /DISCARD/ : { *(.comment) *(.riscv.attributes) }
 }

@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include "console.h"
 
 void console_init(void)
@@ -8,35 +9,20 @@ void console_init(void)
     }
 }
 
-void putch(char c)
+/* A record into the ring, with interrupts off so that one from an interrupt handler does not
+ * land inside another. */
+void log_emit(uint32_t header, ...)
 {
+    uint32_t n = (header >> 24) & 15u;
+    va_list ap;
+    va_start(ap, header);
+    uint32_t mstatus;
+    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
     uint32_t h = CONSOLE->head;
-    CONSOLE->buf[h % sizeof CONSOLE->buf] = c;
-    CONSOLE->head = h + 1;
-}
-
-void puts_(const char *s)
-{
-    while (*s)
-        putch(*s++);
-}
-
-void puthex(uint32_t v)
-{
-    putch('0');
-    putch('x');
-    for (int i = 28; i >= 0; i -= 4)
-        putch("0123456789abcdef"[(v >> i) & 15]);
-}
-
-void putdec(uint32_t v)
-{
-    char tmp[11];
-    int n = 0;
-    do {
-        tmp[n++] = '0' + v % 10;
-        v /= 10;
-    } while (v);
-    while (n)
-        putch(tmp[--n]);
+    CONSOLE->buf[h++ % CONSOLE_WORDS] = header;
+    while (n--)
+        CONSOLE->buf[h++ % CONSOLE_WORDS] = va_arg(ap, uint32_t);
+    CONSOLE->head = h;
+    __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
+    va_end(ap);
 }

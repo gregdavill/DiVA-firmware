@@ -21,5 +21,6 @@ SECTIONS {
     .bss (NOLOAD) : { _bss_start = .; *(.bss .bss.* .sbss .sbss.* COMMON) . = ALIGN(4); _bss_end = .; } > ram
     _app_end = LOADADDR(.data) + SIZEOF(.data);
     _stack_top = 0x1F00;
+    .logstr 0 (INFO) : { KEEP(*(.logstr)) }   /* in the ELF only: see console.h */
     /DISCARD/ : { *(.comment) *(.riscv.attributes) }
 }

@@ -22,9 +22,7 @@ void trap(void)
 
 int main(void)
 {
-    puts_("app: hello from flash, ");
-    putdec(greeting_count);
-    puts_(" greetings\n");
+    LOG("app: hello from flash, %u greetings\n", greeting_count);
 
     __asm__ volatile ("csrw mtvec, %0" :: "r"(&trap));
     TIMER_CMP = UPTIME + TICK;
@@ -32,14 +30,5 @@ int main(void)
     __asm__ volatile ("csrs mie, %0" :: "r"(1u << 7));     /* MTIE */
     __asm__ volatile ("csrs mstatus, %0" :: "r"(1u << 3)); /* MIE */
 
-    uint32_t last = 0;
-    for (;;) {
-        uint32_t t = ticks;
-        if (t / 100 != last / 100) {
-            puts_("app: ");
-            putdec(t / 100);
-            puts_(" s\n");
-        }
-        last = t;
-    }
+    for (;;) {}
 }
