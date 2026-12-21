@@ -1,9 +1,15 @@
-"""The DiVA system bus: a Wishbone decoder in `sync` and the system control registers.
+"""The DiVA system bus: a Wishbone decoder in `sync`, its initiators and the system registers.
+
+Initiators (round-robin, held for a whole cycle): the USB bridge (`bus`), and the CPU's
+instruction and data buses (`ibus`, `dbus`).
 
 Wishbone address map (bytes):
 
+    0x0000_0000  BOOTRAM_BASE   boot RAM, 8 KiB of block RAM, preloaded (`boot_image`)
     0x1000_0000  HYPERRAM_BASE  HyperRAM, 8 MiB (`hyperram` port)
+    0x2000_0000  FLASH_BASE     SPI flash, 16 MiB, read-only, execute in place (`flash` port)
     0xF000_0000  CSR_BASE       system control registers (`registers.rdl`)
+    0xF00F_0000  DEBUG_BASE     the CPU's debug port (`debug` port; wishbone-tool's default)
 """
 
 import subprocess
@@ -17,23 +23,38 @@ from amaranth_soc import csr, wishbone
 from amaranth_soc.csr.wishbone import WishboneCSRBridge
 from amaranth_soc.memory import MemoryMap
 
+from diva.blocks.ram import WishboneRAM
 from diva.blocks.rdl import RdlRegisters
 
-__all__ = ["DiVASystem", "CSR_BASE", "HYPERRAM_BASE", "HYPERRAM_SIZE", "HYPERRAM_SIGNATURE", "BOARD_ID", "RDL_PATH", "REBOOT_KEY", "BOOTLOADER_KEY",
+__all__ = ["DiVASystem", "BOOTRAM_BASE", "BOOTRAM_SIZE", "CSR_BASE", "DEBUG_BASE",
+           "FLASH_BASE", "FLASH_SIZE", "HYPERRAM_BASE", "HYPERRAM_SIZE", "HYPERRAM_SIGNATURE",
+           "FLASH_SIGNATURE", "BOARD_ID", "RDL_PATH", "REBOOT_KEY", "BOOTLOADER_KEY",
            "WB_SIGNATURE", "git_rev"]
 
 RDL_PATH = Path(__file__).parent / "registers.rdl"
-CSR_BASE = 0xF000_0000
+BOOTRAM_BASE  = 0x0000_0000
+BOOTRAM_SIZE  = 8 << 10
 HYPERRAM_BASE = 0x1000_0000
 HYPERRAM_SIZE = 8 << 20
-BOARD_ID = 0xD1FA0001
+FLASH_BASE    = 0x2000_0000
+FLASH_SIZE    = 16 << 20
+CSR_BASE      = 0xF000_0000
+DEBUG_BASE    = 0xF00F_0000
+BOARD_ID      = 0xD1FA0001
 
 REBOOT_KEY     = 0xAC
 BOOTLOADER_KEY = 0xB0
 
-WB_SIGNATURE = wishbone.Signature(addr_width=30, data_width=32, granularity=8)
-HYPERRAM_SIGNATURE = wishbone.Signature(addr_width=(HYPERRAM_SIZE // 4).bit_length() - 1,
-                                        data_width=32, granularity=8)
+
+def _wb(size):
+    return wishbone.Signature(addr_width=(size // 4).bit_length() - 1, data_width=32,
+                              granularity=8)
+
+
+WB_SIGNATURE       = wishbone.Signature(addr_width=30, data_width=32, granularity=8)
+HYPERRAM_SIGNATURE = _wb(HYPERRAM_SIZE)
+FLASH_SIGNATURE    = _wb(FLASH_SIZE)
+DEBUG_SIGNATURE    = _wb(256)
 
 
 def git_rev():
@@ -47,30 +68,42 @@ def git_rev():
 
 
 class DiVASystem(wiring.Component):
-    """`bus`: the Wishbone bus into the system, in `sync`.
+    """`bus`: the USB bridge's Wishbone, in `sync`; `ibus`/`dbus`: the CPU's.
 
     `buttons` in (synchronised), `led` out (R, G, B), and the reboot requests `reboot` /
     `bootloader` out (one-cycle pulses from the Reboot register).
 
-    `hyperram` is the HyperRAM window, out to the controller (across a CDC). `hr_phy` is the
-    HrPhy register, out to the PHY and PLL, and `hr_reg_space` HrCtrl's; `hr_locked` and `hr_timeouts` are synchronised here.
+    Targets outside the system: `hyperram` (to the controller, across a CDC), `flash` (the XIP
+    controller) and `debug` (the CPU's debug port). `hr_phy` is the HrPhy register, out to the
+    PHY and PLL, and `hr_reg_space` HrCtrl's; `hr_locked` and `hr_timeouts` are synchronised
+    here. `flash_bb` (enable, cs, clk, mosi) and `flash_miso` are the flash bit-bang port;
+    `timer_irq` and `cpu_reset` go to the CPU.
     """
 
-    bus:         In(WB_SIGNATURE)
-    buttons:     In(2)
-    led:         Out(3)
-    reboot:      Out(1)
-    bootloader:  Out(1)
-    hyperram:    Out(HYPERRAM_SIGNATURE)
-    hr_phy:      Out(13)
+    bus:          In(WB_SIGNATURE)
+    ibus:         In(WB_SIGNATURE)
+    dbus:         In(WB_SIGNATURE)
+    buttons:      In(2)
+    led:          Out(3)
+    reboot:       Out(1)
+    bootloader:   Out(1)
+    hyperram:     Out(HYPERRAM_SIGNATURE)
+    flash:        Out(FLASH_SIGNATURE)
+    debug:        Out(DEBUG_SIGNATURE)
+    hr_phy:       Out(13)
     hr_reg_space: Out(1)
-    hr_locked:   In(1)
-    hr_timeouts: In(16)
+    hr_locked:    In(1)
+    hr_timeouts:  In(16)
+    flash_bb:     Out(4)
+    flash_miso:   In(1)
+    timer_irq:    Out(1)
+    cpu_reset:    Out(1)
 
     TIMEOUT = 256   # sync cycles before an access with no ack is ended
 
-    def __init__(self, *, git_rev=0):
+    def __init__(self, *, git_rev=0, boot_image=()):
         self._git_rev = git_rev
+        self._boot_image = boot_image
         super().__init__()
 
     def elaborate(self, platform):
@@ -79,23 +112,34 @@ class DiVASystem(wiring.Component):
         # An 8-bit CSR bus, so the Wishbone side of the bridge has byte granularity; the
         # bridge splits each 32-bit access into four, and the CSR multiplexer makes a
         # register's read and write atomic.
-        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=6, data_width=8)
+        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=7, data_width=8)
         csr_dec = csr.Decoder(addr_width=8, data_width=8)
         csr_dec.add(regs.bus, name="sys", addr=0)
         m.submodules.csr_dec = csr_dec
         m.submodules.wb_csr = wb_csr = WishboneCSRBridge(csr_dec.bus, data_width=32)
 
+        m.submodules.bootram = bootram = WishboneRAM(size=BOOTRAM_SIZE, init=self._boot_image)
+        bootram.bus.memory_map = MemoryMap(addr_width=BOOTRAM_SIZE.bit_length() - 1,
+                                           data_width=8)
+
         m.submodules.wb_dec = wb_dec = wishbone.Decoder(addr_width=30, data_width=32,
                                                         granularity=8)
+        wb_dec.add(bootram.bus, addr=BOOTRAM_BASE)
+        for port, base, size in ((self.hyperram, HYPERRAM_BASE, HYPERRAM_SIZE),
+                                 (self.flash, FLASH_BASE, FLASH_SIZE),
+                                 (self.debug, DEBUG_BASE, 256)):
+            port.memory_map = MemoryMap(addr_width=size.bit_length() - 1, data_width=8)
+            wb_dec.add(wiring.flipped(port), addr=base)
         wb_dec.add(wb_csr.wb_bus, addr=CSR_BASE)
-        self.hyperram.memory_map = MemoryMap(addr_width=HYPERRAM_SIZE.bit_length() - 1,
-                                             data_width=8)
-        wb_dec.add(wiring.flipped(self.hyperram), addr=HYPERRAM_BASE)
+
+        m.submodules.arbiter = arbiter = wishbone.Arbiter(addr_width=30, data_width=32,
+                                                          granularity=8)
+        for port in (self.bus, self.ibus, self.dbus):
+            arbiter.add(wiring.flipped(port))
 
         # The decoder never acks an access outside every window: time such an access out,
-        # ack it with zeros and count it, rather than hang the initiator (the USB bridge
-        # would wait for good).
-        bus, sub = self.bus, wb_dec.bus
+        # ack it with zeros and count it, rather than hang the initiator.
+        bus, sub = arbiter.bus, wb_dec.bus
         wait = Signal(range(self.TIMEOUT + 1))
         timed_out = wait == self.TIMEOUT
         bus_errors = Signal(16)
@@ -125,6 +169,19 @@ class DiVASystem(wiring.Component):
             r.bus_errors.f.count.r_data.eq(bus_errors),
         ]
 
+        # Status LED: green blink at ~1 Hz (60 MHz), unless the Leds register takes it over.
+        with m.If(r.leds.f.manual.data):
+            m.d.comb += self.led.eq(r.leds.f.rgb.data)
+        with m.Else():
+            m.d.comb += self.led.eq(Cat(C(0, 1), uptime[25], C(0, 1)))
+
+        key = r.reboot.f.key
+        m.d.comb += [
+            self.reboot.eq(key.w_stb & (key.w_data == REBOOT_KEY)),
+            self.bootloader.eq(key.w_stb & (key.w_data == BOOTLOADER_KEY)),
+        ]
+
+        # HyperRAM.
         p = r.hr_phy.f
         m.d.comb += self.hr_phy.eq(Cat(
             p.io_loadn.data, p.io_move.data, p.io_dir.data,
@@ -141,16 +198,15 @@ class DiVASystem(wiring.Component):
             r.hr_timeouts.f.count.r_data.eq(timeouts),
         ]
 
-        # Status LED: green blink at ~1 Hz (60 MHz), unless the Leds register takes it over.
-        with m.If(r.leds.f.manual.data):
-            m.d.comb += self.led.eq(r.leds.f.rgb.data)
-        with m.Else():
-            m.d.comb += self.led.eq(Cat(C(0, 1), uptime[25], C(0, 1)))
-
-        key = r.reboot.f.key
+        # Timer, flash bit-bang, CPU.
+        diff = Signal(signed(32))
+        m.d.comb += diff.eq(uptime - r.timer_cmp.f.value.data)
+        m.d.sync += self.timer_irq.eq(r.timer_ctrl.f.enable.data & (diff >= 0))
+        f = r.flash.f
         m.d.comb += [
-            self.reboot.eq(key.w_stb & (key.w_data == REBOOT_KEY)),
-            self.bootloader.eq(key.w_stb & (key.w_data == BOOTLOADER_KEY)),
+            self.flash_bb.eq(Cat(f.enable.data, f.cs.data, f.clk.data, f.mosi.data)),
+            r.flash_in.f.miso.r_data.eq(self.flash_miso),
+            self.cpu_reset.eq(r.cpu_ctrl.f.reset.data),
         ]
 
         return m

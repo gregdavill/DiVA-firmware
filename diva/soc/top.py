@@ -12,6 +12,8 @@ from amaranth.lib.cdc import FFSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
 
+from diva.blocks.cpu import VexRiscv
+from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, ColourBars, ECP5DVITransmitter
 from diva.blocks.reentry import BootloaderReentry
@@ -38,8 +40,9 @@ class DiVASoC(Elaboratable):
 
     VIDEO_MODES = {"720p": VIDEO_720P60, "480p": VIDEO_480P60}
 
-    def __init__(self, *, video="720p"):
+    def __init__(self, *, video="720p", boot_image=()):
         self.video = self.VIDEO_MODES[video]
+        self.boot_image = boot_image
 
     def usb_descriptors(self):
         descriptors = DeviceDescriptorCollection()
@@ -78,7 +81,28 @@ class DiVASoC(Elaboratable):
 
         # --- System bus -----------------------------------------------------------------
 
-        m.submodules.system = system = DiVASystem(git_rev=git_rev())
+        m.submodules.system = system = DiVASystem(git_rev=git_rev(), boot_image=self.boot_image)
+
+        # The CPU boots from the boot RAM (0x0); its debug port is at 0xF00F_0000.
+        m.submodules.cpu = cpu = VexRiscv(reset_vector=0)
+        wiring.connect(m, cpu.ibus, system.ibus)
+        wiring.connect(m, cpu.dbus, system.dbus)
+        wiring.connect(m, system.debug, cpu.debug)
+        m.d.comb += [
+            cpu.timer_irq.eq(system.timer_irq),
+            cpu.reset.eq(system.cpu_reset),
+        ]
+
+        # The configuration flash: XIP reads at 0x2000_0000, the FLASH register's bit-bang
+        # port, and the bootloader re-entry's WREN when it reboots.
+        m.submodules.flash = flash = SPIFlash()
+        m.submodules.flash_pins = SPIFlashPins(flash)
+        wiring.connect(m, system.flash, flash.bus)
+        m.d.comb += [
+            flash.bb_en.eq(system.flash_bb[0]), flash.bb_cs.eq(system.flash_bb[1]),
+            flash.bb_clk.eq(system.flash_bb[2]), flash.bb_mosi.eq(system.flash_bb[3]),
+            system.flash_miso.eq(flash.bb_miso),
+        ]
 
         bridge = VendorWishboneBridge(addr_width=30)
         control_ep.add_request_handler(bridge)
@@ -140,7 +164,11 @@ class DiVASoC(Elaboratable):
 
         # --- Reconfiguration -----------------------------------------------------------
 
-        m.submodules.reentry = reentry = BootloaderReentry()
+        m.submodules.reentry = reentry = BootloaderReentry(own_pins=False)
+        m.d.comb += [
+            flash.override.eq(reentry.active), flash.ov_cs.eq(reentry.cs),
+            flash.ov_clk.eq(reentry.clk), flash.ov_mosi.eq(reentry.mosi),
+        ]
 
         # A reboot (from DFU_DETACH or the Reboot register) drops off the bus, waits
         # `detach_delay` so the host finishes the request, then reconfigures.

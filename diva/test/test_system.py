@@ -15,10 +15,13 @@ from diva.sw.wb import registers
 REG = registers()
 
 
+BOOT_IMAGE = [0x11111111, 0x22222222, 0x33333333, 0x44444444]
+
+
 class Harness(Elaboratable):
     def __init__(self):
         self.cdc = WishboneCDC(addr_width=30, i_domain="usb", o_domain="sync")
-        self.system = DiVASystem(git_rev=0x1234567)
+        self.system = DiVASystem(git_rev=0x1234567, boot_image=BOOT_IMAGE)
 
     def elaborate(self, platform):
         m = Module()
@@ -29,9 +32,9 @@ class Harness(Elaboratable):
         return m
 
 
-async def access(ctx, bus, addr, *, write=None, max_cycles=1000):
+async def access(ctx, bus, addr, *, write=None, max_cycles=1000, sel=0xF):
     ctx.set(bus.adr, addr >> 2)
-    ctx.set(bus.sel, 0xF)
+    ctx.set(bus.sel, sel)
     ctx.set(bus.we, write is not None)
     ctx.set(bus.dat_w, write or 0)
     ctx.set(bus.cyc, 1)
@@ -49,8 +52,8 @@ async def access(ctx, bus, addr, *, write=None, max_cycles=1000):
 
 
 class SystemBusTest(unittest.TestCase):
-    def run_sim(self, testbench, pulses=None, hyperram=None):
-        dut = Harness()
+    def run_sim(self, testbench, pulses=None, hyperram=None, extra=None):
+        dut = self.dut = Harness()
         sim = Simulator(dut)
         sim.add_clock(1 / 60e6, domain="sync")
         sim.add_clock(1 / 12e6, domain="usb")
@@ -73,6 +76,11 @@ class SystemBusTest(unittest.TestCase):
                     pulses["reboot"] += reboot
                     pulses["bootloader"] += bootloader
             sim.add_process(count)
+        if extra is not None:
+            async def extra_tb(ctx):
+                await extra(ctx, dut)
+            sim.add_testbench(extra_tb)
+
         async def tb(ctx):
             await testbench(ctx, dut.cdc.bus)
         sim.add_testbench(tb)
@@ -138,6 +146,55 @@ class SystemBusTest(unittest.TestCase):
             self.assertEqual(await access(ctx, bus, REG["BusErrors"]), 0)
         self.run_sim(tb, hyperram=mem)
         self.assertEqual(mem, {0x10: 0xDEADBEEF, (2 << 20) - 1: 0x5A5A5A5A})
+
+
+    def test_boot_ram(self):
+        async def tb(ctx, bus):
+            self.assertEqual(await access(ctx, bus, 0x4), 0x22222222)
+            await access(ctx, bus, 0x8, write=0xAABBCCDD, sel=0b0010)
+            self.assertEqual(await access(ctx, bus, 0x8), 0x3333CC33)
+            await access(ctx, bus, 0x1FFC, write=0x12345678)
+            self.assertEqual(await access(ctx, bus, 0x1FFC), 0x12345678)
+        self.run_sim(tb)
+
+    def test_timer_irq(self):
+        irq = []
+        async def tb(ctx, bus):
+            now = await access(ctx, bus, REG["Uptime"])
+            await access(ctx, bus, REG["TimerCmp"], write=now + 2000)
+            await access(ctx, bus, REG["TimerCtrl"], write=1)
+            irq.append(ctx.get(self.dut.system.timer_irq))
+            for _ in range(500):
+                await ctx.tick("usb")
+            irq.append(ctx.get(self.dut.system.timer_irq))
+            await access(ctx, bus, REG["TimerCtrl"], write=0)
+            await ctx.tick("usb").repeat(2)
+            irq.append(ctx.get(self.dut.system.timer_irq))
+        self.run_sim(tb)
+        self.assertEqual(irq, [0, 1, 0])
+
+    def test_cpu_shares_the_bus(self):
+        got = []
+        async def cpu(ctx, dut):
+            # The instruction bus reads the boot RAM, a burst-like run holding CYC.
+            ibus = dut.system.ibus
+            ctx.set(ibus.cyc, 1)
+            ctx.set(ibus.stb, 1)
+            ctx.set(ibus.sel, 0xF)
+            for n in range(4):
+                ctx.set(ibus.adr, n)
+                for _ in range(100):
+                    _, _, ack, dat = await ctx.tick("sync").sample(ibus.ack, ibus.dat_r)
+                    if ack:
+                        got.append(dat)
+                        break
+            ctx.set(ibus.cyc, 0)
+            ctx.set(ibus.stb, 0)
+        async def tb(ctx, bus):
+            for _ in range(3):
+                self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
+        self.run_sim(tb, extra=cpu)
+        self.assertEqual(got, BOOT_IMAGE)
 
 
 if __name__ == "__main__":

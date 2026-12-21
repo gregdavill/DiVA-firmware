@@ -56,4 +56,21 @@ addrmap registers {
         // address: ID0 0x0, ID1 0x1, CR0 0x800, CR1 0x801; value in bits 15:0)
         field {} reg_space[1] = 0;
     } HrCtrl @ 0x2C;
+    // Machine timer: the CPU's timer interrupt is pending while enabled and Uptime has
+    // reached TimerCmp (compared as a signed difference, so it survives the wrap).
+    reg { default sw = rw; field {} value[32] = 0; } TimerCmp @ 0x30;
+    reg { default sw = rw; field {} enable[1] = 0; } TimerCtrl @ 0x34;
+    // SPI flash bit-bang (the XIP window reads zero while enabled).
+    reg {
+        default sw = rw;
+        field {} enable[1] = 0;   // [0] the pins follow this register
+        field {} cs[1] = 0;       // [1] 1: selected
+        field {} clk[1] = 0;      // [2]
+        field {} mosi[1] = 0;     // [3]
+    } Flash @ 0x38;
+    reg { default sw = r; field {} miso[1] = 0; } FlashIn @ 0x3C;
+    reg {
+        default sw = rw;
+        field {} reset[1] = 0;    // [0] 1: hold the CPU in reset (e.g. to load the boot RAM)
+    } CpuCtrl @ 0x40;
 };
