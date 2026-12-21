@@ -3,14 +3,20 @@
 Pins are those of the LiteX platform `gateware/rtl/platform/bosonHDMI_r0d3.py`, with the
 naming of the DiVA bootloader's board file (DiVA-bootloader `diva_bootloader.py`).
 
-Clocking (`create_clocks`): one EHXPLLL from the 48 MHz oscillator gives
+Clocking (`create_clocks`):
 
-* `usb_io` 48 MHz and `usb` 12 MHz -- LUNA's full-speed gateware PHY;
+* `usb_io` 48 MHz (the oscillator) and `usb` 12 MHz (divided from it) -- LUNA's full-speed
+  gateware PHY;
+
+and one EHXPLLL, from the oscillator, with a 720 MHz VCO:
+
 * `sync`, the SoC clock (`SYNC_HZ`);
-* `vref` 11.25 MHz, the reference of the second (video) PLL.
+* `vref` 11.25 MHz, the reference of the second (video) PLL;
+* the HyperRAM's 144 MHz DDR clocks, one of them phase-stepped at run time.
 
-All come off the same 720 MHz VCO, each held in reset until the PLL locks.
+Each domain is held in reset until the PLL locks.
 """
+from types import SimpleNamespace
 
 import subprocess
 from pathlib import Path
@@ -39,9 +45,11 @@ class DiVAR0_3Platform(LatticeECP5Platform):
 
     VCO_HZ    = 720e6
     SYNC_HZ   = VCO_HZ / 12     # 60 MHz
-    USB_HZ    = VCO_HZ / 60     # 12 MHz
-    USB_IO_HZ = VCO_HZ / 15     # 48 MHz
+    USB_IO_HZ = 48e6            # the oscillator
+    USB_HZ    = USB_IO_HZ / 4   # 12 MHz
     VREF_HZ   = VCO_HZ / 64     # 11.25 MHz, the video PLL's reference
+    HR2X_HZ   = VCO_HZ / 5      # 144 MHz, the HyperRAM's DDR clock (CK)
+    HR_HZ     = HR2X_HZ / 2     # 72 MHz, the HyperRAM controller
 
     resources = [
         Resource("clk48", 0, Pins("M1", dir="i"), Clock(48e6), Attrs(IO_TYPE="LVCMOS18")),
@@ -121,22 +129,44 @@ class DiVAR0_3Platform(LatticeECP5Platform):
     connectors = []
 
     def create_clocks(self, m):
-        """Add the `usb_io`, `usb`, `sync` and `vref` domains to `m`.
+        """Add the `usb_io`, `usb`, `sync` and `vref` domains to `m`, and return the HyperRAM's
+        2x clocks (a `SimpleNamespace`: `hr2x`, `hr2x_90`, the PLL's `lock`, and `phase`, its
+        dynamic phase inputs, which step `hr2x_90`).
 
-        One EHXPLLL, fed back from CLKOP (48 MHz, so CLKI_DIV = CLKFB_DIV = 1 and the phase
-        detector runs at 48 MHz), with its VCO at 720 MHz: the only VCO in range that divides
-        down to 48, 12 and 60 MHz exactly and also to 11.25 MHz, which the video PLL
-        multiplies by 33 to the 371.25 MHz 720p bit clock (74.25 MHz pixels, exactly).
+        `usb_io` is the 48 MHz oscillator itself and `usb` is it divided by four in the fabric:
+        LUNA's full-speed PHY wants the two phase-related.
+
+        One EHXPLLL, beside the HyperRAM (an ECP5 PLL reaches the edge clocks of its own side
+        only), fed back from CLKOP (144 MHz: CLKI_DIV 1, CLKFB_DIV 3, the phase detector at
+        48 MHz), with its VCO at 720 MHz: it divides down to 144 MHz for the HyperRAM, 60 MHz
+        and 11.25 MHz, which the video PLL multiplies by 33 to the 371.25 MHz 720p bit clock
+        (74.25 MHz pixels, exactly).
         """
         clk48 = self.request(self.default_clk, dir="i").i
 
         locked = Signal()
-        outputs = (                     # (domain, EHXPLLL output, divider from the VCO)
-            ("usb_io", "OP", 15),       # 48 MHz
-            ("usb",    "OS", 60),       # 12 MHz
-            ("sync",   "OS2", 12),      # 60 MHz
-            ("vref",   "OS3", 64),      # 11.25 MHz
+        m.domains.usb_io = usb_io = ClockDomain("usb_io")
+        m.domains.usb = usb = ClockDomain("usb")
+        usb_div = Signal(2)
+        m.d.usb_io += usb_div.eq(usb_div + 1)
+        m.d.comb += [
+            usb_io.clk.eq(clk48),
+            usb.clk.eq(usb_div[1]),
+            usb_io.rst.eq(~locked),
+            usb.rst.eq(~locked),
+        ]
+        self.add_clock_constraint(usb.clk, self.USB_HZ)
+
+        clocks = SimpleNamespace(
+            hr2x=Signal(name="hr2x"), hr2x_90=Signal(name="hr2x_90"), lock=locked,
+            phase=SimpleNamespace(sel=Signal(2), dir=Signal(), step=Signal(), load=Signal()))
+        outputs = (                         # (EHXPLLL output, divider from the VCO, clock)
+            ("OP",  5,  clocks.hr2x),       # 144 MHz, also the feedback
+            ("OS",  5,  clocks.hr2x_90),    # 144 MHz, stepped at run time (PHASESEL 0)
+            ("OS2", 12, None),              # 60 MHz, `sync`
+            ("OS3", 64, None),              # 11.25 MHz, `vref`
         )
+        domains = {"OS2": "sync", "OS3": "vref"}
         params = dict(
             a_FREQUENCY_PIN_CLKI="48.0",
             a_ICP_CURRENT="6",
@@ -145,22 +175,31 @@ class DiVAR0_3Platform(LatticeECP5Platform):
             a_MFG_GMCREF_SEL="2",
             p_FEEDBK_PATH="INT_OP",
             p_CLKI_DIV=1,
-            p_CLKFB_DIV=1,
+            p_CLKFB_DIV=3,
+            p_DPHASE_SOURCE="ENABLED",
             i_CLKI=clk48,
             i_RST=C(0),
+            i_PHASESEL0=clocks.phase.sel[0],
+            i_PHASESEL1=clocks.phase.sel[1],
+            i_PHASEDIR=clocks.phase.dir,
+            i_PHASESTEP=clocks.phase.step,
+            i_PHASELOADREG=clocks.phase.load,
             o_LOCK=locked,
         )
-        for name, out, div in outputs:
-            m.domains += (cd := ClockDomain(name))
+        for out, div, clk in outputs:
+            if clk is None:
+                m.domains += (cd := ClockDomain(domains[out]))
+                m.d.comb += cd.rst.eq(~locked)
+                clk = cd.clk
+            params[f"a_FREQUENCY_PIN_CLK{out}"] = f"{self.VCO_HZ / div / 1e6:.6f}"
             params[f"p_CLK{out}_ENABLE"] = "ENABLED"
             params[f"p_CLK{out}_DIV"] = div
             params[f"p_CLK{out}_CPHASE"] = div - 1
             params[f"p_CLK{out}_FPHASE"] = 0
-            params[f"o_CLK{out}"] = cd.clk
-            m.d.comb += cd.rst.eq(~locked)
-            self.add_clock_constraint(cd.clk, self.VCO_HZ / div)
+            params[f"o_CLK{out}"] = clk
+            self.add_clock_constraint(clk, self.VCO_HZ / div)
         m.submodules.pll = Instance("EHXPLLL", **params)
-        return locked
+        return clocks
 
     def toolchain_prepare(self, fragment, name, **kwargs):
         kwargs.setdefault("ecppack_opts", "--compress --freq 38.8")
