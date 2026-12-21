@@ -1,0 +1,190 @@
+"""The whole video path: camera (or pattern) → HyperRAM frame buffers → tone map → raster.
+
+Domains: `sync` (the control registers), `boson` (the camera's clock), `hr` (the memory's),
+`sclk` (the pixel stream's, 2.5× the pixel clock). Crossings: the camera's pixels through an
+async FIFO into `hr`; grey pixels through the compositor's line buffer (filled in `hr`, read
+in `sclk`, with Gray-coded line counts between); the display's frame request as a toggle
+into `hr`. The settings are quasi-static and pass through plain synchronisers
+(change them with the pipeline disabled, or accept a frame of nonsense); the counters come
+back the same way, so a read can tear while one changes.
+
+Frame buffers: three of `FRAME_STRIDE` words from `FRAME_BASE` (word addresses in the
+HyperRAM): 4 MiB up, clear of the CPU's data at the start.
+"""
+
+from amaranth import *
+from amaranth.lib import wiring
+from amaranth.lib.cdc import FFSynchronizer
+from amaranth.lib.fifo import AsyncFIFO, SyncFIFOBuffered
+from amaranth.lib.wiring import In, Out
+
+from diva.blocks.display.timing import PixelLayout
+
+from .boson import BosonRx
+from .display import ToneMap, Compositor
+from .framebuffer import BufferManager, FrameWriter, FrameReader, Unpack, _bus
+from .monitor import FrameMonitor
+from .pattern import RawPattern
+from .stream import RawPixel, GreyPixel
+
+__all__ = ["VideoControl", "VideoPipeline", "FRAME_BASE", "FRAME_STRIDE"]
+
+FRAME_BASE = 0x100000
+FRAME_STRIDE = 0x40000
+BURST = 64
+MAX_PIXELS = 640 * 512
+
+_SETTINGS = {
+    "enable": 1, "source": 1, "pattern_mode": 2, "scale": 2,
+    "width": 11, "height": 11, "x0": 12, "y0": 12,
+    "frame_cycles": 32, "lo": 16, "gain": 16,
+    "lut_we": 1, "lut_addr": 10, "lut_data": 8,
+    "pal_we": 1, "pal_addr": 8, "pal_data": 24,
+}
+_COUNTERS = [
+    "ingest_good", "ingest_bad", "written", "dropped", "read_frames", "abandoned",
+    "shown", "late", "restarts", "boson_frames", "boson_overflow", "boson_short",
+    "boson_long",
+]
+
+
+class VideoControl(wiring.Signature):
+    """From the register file's side: settings out, counters in. `lut_we` / `pal_we` are
+    one-cycle write strobes (in `sync`) for the tone and palette LUTs."""
+    def __init__(self):
+        members = {name: Out(width) for name, width in _SETTINGS.items()}
+        members.update({name: In(16) for name in _COUNTERS})
+        super().__init__(members)
+
+
+class VideoPipeline(wiring.Component):
+    def __init__(self, timing):
+        self.timing = timing
+        super().__init__({
+            "ctrl":       In(VideoControl()),
+            "write_bus":  Out(_bus(21)),
+            "read_bus":   Out(_bus(21)),
+            # Camera pins (in `boson`).
+            "cam_data":   In(16),
+            "cam_vsync":  In(1),
+            "cam_valid":  In(1),
+            # The raster (in `sclk`).
+            "raster_i":   In(PixelLayout()),
+            "raster_o":   Out(PixelLayout()),
+        })
+
+    def elaborate(self, platform):
+        m = Module()
+        c = self.ctrl
+
+        def sync_to(domain, value, name):
+            out = Signal.like(value, name=f"{name}_{domain}")
+            m.submodules[f"sync_{name}_{domain}"] = FFSynchronizer(value, out, o_domain=domain)
+            return out
+
+        total = Signal(range(MAX_PIXELS + 1))
+        m.d.sync += total.eq(c.width * c.height)
+        hr = {n: sync_to("hr", v, n) for n, v in (
+            ("enable", c.enable), ("source", c.source), ("mode", c.pattern_mode),
+            ("width", c.width), ("height", c.height), ("total", total),
+            ("frame_cycles", c.frame_cycles), ("lo", c.lo), ("gain", c.gain))}
+        cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height))}
+        px = {n: sync_to("sclk", v, n) for n, v in (
+            ("enable", c.enable), ("width", c.width), ("height", c.height),
+            ("x0", c.x0), ("y0", c.y0), ("scale", c.scale))}
+
+        # --- Sources -------------------------------------------------------------------
+        m.submodules.boson = boson = DomainRenamer("boson")(BosonRx(max_pixels=MAX_PIXELS))
+        m.d.comb += [boson.data.eq(self.cam_data), boson.vsync.eq(self.cam_vsync),
+                     boson.valid.eq(self.cam_valid),
+                     boson.width.eq(cam["width"]), boson.height.eq(cam["height"])]
+        m.submodules.cam_fifo = cam_fifo = AsyncFIFO(width=18, depth=512,
+                                                     w_domain="boson", r_domain="hr")
+        m.d.comb += [cam_fifo.w_en.eq(boson.o.valid), cam_fifo.w_data.eq(boson.o.payload),
+                     boson.o.ready.eq(cam_fifo.w_rdy)]
+
+        m.submodules.pattern = pattern = DomainRenamer("hr")(RawPattern())
+        m.d.comb += [pattern.enable.eq(hr["enable"] & ~hr["source"]), pattern.mode.eq(hr["mode"]),
+                     pattern.width.eq(hr["width"]), pattern.height.eq(hr["height"]),
+                     pattern.frame_cycles.eq(hr["frame_cycles"]), pattern.pixel_cycles.eq(2)]
+
+        # --- Into the frame buffers ------------------------------------------------------
+        m.submodules.writer = writer = DomainRenamer("hr")(FrameWriter(
+            burst=BURST, base=FRAME_BASE, stride=FRAME_STRIDE, max_pixels=MAX_PIXELS))
+        m.submodules.manager = manager = DomainRenamer("hr")(BufferManager())
+        m.submodules.ingest = ingest = DomainRenamer("hr")(FrameMonitor(max_pixels=MAX_PIXELS))
+        wi = writer.i
+        with m.If(hr["source"]):
+            m.d.comb += [wi.valid.eq(cam_fifo.r_rdy), wi.payload.eq(cam_fifo.r_data),
+                         cam_fifo.r_en.eq(wi.ready), pattern.o.ready.eq(1)]
+        with m.Else():
+            m.d.comb += [wi.valid.eq(pattern.o.valid), wi.payload.eq(pattern.o.payload),
+                         pattern.o.ready.eq(wi.ready), cam_fifo.r_en.eq(1)]
+        m.d.comb += [
+            writer.total.eq(hr["total"]), writer.enable.eq(hr["enable"]),
+            writer.buffer.eq(manager.fill), manager.commit.eq(writer.commit),
+            ingest.valid.eq(wi.valid), ingest.ready.eq(wi.ready),
+            ingest.first.eq(wi.payload.first), ingest.last.eq(wi.payload.last),
+            ingest.total.eq(hr["total"]),
+        ]
+        wiring.connect(m, wiring.flipped(self.write_bus), writer.bus)
+
+        # --- Out of them ---------------------------------------------------------------
+        m.submodules.reader = reader = DomainRenamer("hr")(FrameReader(
+            burst=BURST, base=FRAME_BASE, stride=FRAME_STRIDE, max_pixels=MAX_PIXELS))
+        wiring.connect(m, wiring.flipped(self.read_bus), reader.bus)
+        m.submodules.words = words = DomainRenamer("hr")(SyncFIFOBuffered(width=34, depth=256))
+        m.submodules.unpack = unpack = DomainRenamer("hr")(Unpack(max_pixels=MAX_PIXELS))
+        m.submodules.tone = tone = DomainRenamer({"sync": "hr", "cpu": "sync"})(
+            ToneMap(lut_domain="cpu"))
+        m.submodules.grey_fifo = grey = DomainRenamer("hr")(SyncFIFOBuffered(width=10, depth=16))
+        m.d.comb += [
+            reader.total.eq(hr["total"]), reader.buffer.eq(manager.display),
+            reader.have.eq(manager.have), manager.take.eq(reader.take),
+            words.w_en.eq(reader.o.valid), words.w_data.eq(reader.o.payload.as_value()),
+            reader.space.eq(words.depth - words.level),
+            unpack.i.valid.eq(words.r_rdy), unpack.i.payload.eq(words.r_data),
+            words.r_en.eq(unpack.i.ready), unpack.total.eq(hr["total"]),
+            tone.i.valid.eq(unpack.o.valid), tone.i.payload.eq(unpack.o.payload),
+            unpack.o.ready.eq(tone.i.ready),
+            tone.lo.eq(hr["lo"]), tone.gain.eq(hr["gain"]),
+            tone.lut_we.eq(c.lut_we), tone.lut_addr.eq(c.lut_addr), tone.lut_data.eq(c.lut_data),
+            grey.w_en.eq(tone.o_valid), grey.w_data.eq(tone.o_data),
+            tone.space.eq(grey.depth - grey.level),
+        ]
+
+        # --- Into the raster ------------------------------------------------------------
+        m.submodules.compositor = comp = DomainRenamer({"sync": "sclk", "cpu": "sync",
+                                                        "fill": "hr"})(
+            Compositor(self.timing, palette_domain="cpu", fill_domain="fill"))
+        m.d.comb += [
+            comp.g.valid.eq(grey.r_rdy), comp.g.payload.eq(grey.r_data),
+            grey.r_en.eq(comp.g.ready),
+            comp.i.eq(self.raster_i), self.raster_o.eq(comp.o),
+            comp.enable.eq(px["enable"]), comp.width.eq(px["width"]),
+            comp.height.eq(px["height"]), comp.x0.eq(px["x0"]), comp.y0.eq(px["y0"]),
+            comp.scale.eq(px["scale"]),
+            comp.fill_width.eq(hr["width"]), comp.fill_height.eq(hr["height"]),
+            comp.fill_start.eq(reader.request),
+            comp.pal_we.eq(c.pal_we), comp.pal_addr.eq(c.pal_addr), comp.pal_data.eq(c.pal_data),
+        ]
+        # The frame request, sclk → hr, as a toggle.
+        req_toggle = Signal()
+        with m.If(comp.request):
+            m.d.sclk += req_toggle.eq(~req_toggle)
+        req_hr = sync_to("hr", req_toggle, "request")
+        req_prev = Signal()
+        m.d.hr += req_prev.eq(req_hr)
+        m.d.comb += reader.request.eq(req_hr ^ req_prev)
+
+        # --- Counters back to `sync` --------------------------------------------------------
+        for name, value in (
+                ("ingest_good", ingest.good), ("ingest_bad", ingest.bad),
+                ("written", writer.written), ("dropped", writer.dropped),
+                ("read_frames", reader.frames), ("abandoned", reader.abandoned),
+                ("shown", comp.frames), ("late", comp.late), ("restarts", comp.restarts),
+                ("boson_frames", boson.frames), ("boson_overflow", boson.overflow),
+                ("boson_short", boson.short), ("boson_long", boson.long)):
+            m.submodules[f"sync_{name}"] = FFSynchronizer(value, getattr(c, name),
+                                                          o_domain="sync")
+        return m
