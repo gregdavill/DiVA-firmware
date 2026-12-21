@@ -18,7 +18,6 @@ from amaranth import *
 from amaranth.lib import io
 from amaranth.lib.cdc import FFSynchronizer
 
-from diva.blocks.lib.ecp5.pll import ECP5PLL
 
 from .core import DVICore
 
@@ -107,7 +106,7 @@ def ecp5_pll_config(f_in, f_out, *, max_stages=2, tolerance=1.0):
 
 class ECP5PLLStage(Elaboratable):
     """One EHXPLLL using CLKOP only, with internal feedback: one stage of a (possibly cascaded)
-    ECLK chain. Not the multi-output `blocks.lib.ecp5.pll.ECP5PLL` the board clock tree uses."""
+    ECLK chain."""
     def __init__(self, stage, clkin, *, reset=C(0)):
         self.stage = stage
         self.clkin = clkin

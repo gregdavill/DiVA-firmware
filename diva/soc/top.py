@@ -89,11 +89,12 @@ class DiVASoC(Elaboratable):
 
         # --- Video ----------------------------------------------------------------------
 
-        # 720p60 DVI: the second PLL makes the 5x bit clock (ECLK) from sync; the pixel
-        # stream runs in `sclk` (ECLK / 2 = 2.5x the pixel clock).
+        # 720p60 DVI: the second PLL makes the 5x bit clock (ECLK) from `vref`,
+        # 11.25 MHz x 33 = 371.25 MHz (74.25 MHz pixels exactly); the pixel stream
+        # runs in `sclk` (ECLK / 2 = 2.5x the pixel clock).
         m.submodules.hdmi = hdmi = ECP5DVITransmitter(
             platform.request("hdmi", 0, dir="-"), VIDEO_720P60,
-            clkin_freq=sync_hz, init_domain="sync", max_stages=1, invert=HDMI_INVERT)
+            clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT)
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(VIDEO_720P60))
         m.d.comb += [
             bars.i.eq(hdmi.core.timing),
