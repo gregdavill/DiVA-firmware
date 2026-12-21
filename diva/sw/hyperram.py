@@ -2,6 +2,8 @@
 
     python -m diva.sw.hyperram                 # calibrate, then a memory test
     python -m diva.sw.hyperram --words 65536   # a longer test
+    python -m diva.sw.hyperram --regs          # and show ID0/ID1/CR0/CR1
+    python -m diva.sw.hyperram --no-calibrate --words 0 --cr0 0x8f1f
 
 Calibration is the DiVA firmware's `hyperram_init` (LiteX), run from the host: for each CK
 setting (DELAYF taps, and slips of the `hr`/`hr_90` dividers) it steps the phase of `hr2x_90`
@@ -74,6 +76,22 @@ class HyperRAMPhy:
         self._set(SLIP_HR, 0)
 
 
+HR_REGS = {"ID0": 0x0, "ID1": 0x1, "CR0": 0x800, "CR1": 0x801}
+
+
+def reg_access(wb, name, value=None):
+    """Read (or write) a HyperRAM ID/configuration register, through HrCtrl.reg_space."""
+    ctrl = registers()["HrCtrl"]
+    addr = HYPERRAM_BASE + 4 * HR_REGS[name]
+    wb.write(ctrl, 1)
+    try:
+        if value is None:
+            return wb.read(addr) & 0xFFFF
+        wb.write(addr, value & 0xFFFF)
+    finally:
+        wb.write(ctrl, 0)
+
+
 def basic_memtest(wb):
     for value in (0xFF55AACD, 0xA3112233):
         wb.write(HYPERRAM_BASE, value)
@@ -139,6 +157,9 @@ def main():
     ap.add_argument("--window", type=int, default=5, help="passing phase steps needed")
     ap.add_argument("--words", type=int, default=4096, help="words for the memory test")
     ap.add_argument("--no-calibrate", action="store_true")
+    ap.add_argument("--regs", action="store_true", help="show the ID and configuration registers")
+    ap.add_argument("--cr0", type=lambda v: int(v, 0), help="write CR0 (after calibrating)")
+    ap.add_argument("--cr1", type=lambda v: int(v, 0), help="write CR1 (after calibrating)")
     args = ap.parse_args()
 
     wb = Bridge()
@@ -150,7 +171,15 @@ def main():
         if found is None:
             sys.exit("calibration failed: no passing window")
         print(f"calibrated: {found}")
-    errors = memtest(wb, args.words)
+    for name in ("CR0", "CR1"):
+        value = getattr(args, name.lower())
+        if value is not None:
+            reg_access(wb, name, value)
+            print(f"wrote {name} {value:#06x}")
+    if args.regs or args.cr0 is not None or args.cr1 is not None:
+        for name in HR_REGS:
+            print(f"{name}  {reg_access(wb, name):#06x}")
+    errors = memtest(wb, args.words) if args.words else 0
     print(f"read timeouts: {phy.timeouts()}")
     sys.exit(1 if errors else 0)
 
