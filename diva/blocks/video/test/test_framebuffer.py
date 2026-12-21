@@ -179,3 +179,31 @@ def test_manager_never_writes_the_displayed_buffer():
                     assert ctx.get(dut.fresh)
     sim.add_testbench(tb)
     sim.run()
+
+
+def test_cadence_counters():
+    """skipped: a commit over an unshown frame; repeated: a take with nothing new."""
+    from amaranth.sim import Simulator
+    from diva.blocks.video.framebuffer import BufferManager
+    dut = BufferManager()
+    sim = Simulator(dut)
+    sim.add_clock(1e-6)
+
+    async def tb(ctx):
+        async def pulse(sig):
+            ctx.set(sig, 1)
+            await ctx.tick()
+            ctx.set(sig, 0)
+        await pulse(dut.take)       # nothing committed yet: not a repeat
+        await pulse(dut.commit)
+        await pulse(dut.take)       # shows it
+        await pulse(dut.take)       # nothing new: repeated 1
+        await pulse(dut.commit)
+        await pulse(dut.commit)     # the first unshown: skipped 1
+        await pulse(dut.take)
+        ctx.set(dut.commit, 1)      # both in one cycle: straight to display, neither
+        ctx.set(dut.take, 1)
+        await ctx.tick()
+        assert (ctx.get(dut.skipped), ctx.get(dut.repeated)) == (1, 1)
+    sim.add_testbench(tb)
+    sim.run()

@@ -36,6 +36,10 @@ class BufferManager(wiring.Component):
     display: Out(2)
     fresh:   Out(1)      # ready holds a frame not yet shown
     have:    Out(1)      # a frame has been committed (displaying holds one once taken)
+    # Cadence, camera to display: a complete frame replaced before it was shown (skipped), and
+    # a display frame that found no new frame, so showed the last again (repeated).
+    skipped:  Out(16)
+    repeated: Out(16)
 
     def elaborate(self, platform):
         m = Module()
@@ -47,6 +51,10 @@ class BufferManager(wiring.Component):
 
         with m.If(self.commit):
             m.d.sync += self.have.eq(1)
+        with m.If(self.commit & self.fresh & ~self.take):
+            m.d.sync += self.skipped.eq(self.skipped + 1)
+        with m.If(self.take & ~self.fresh & ~self.commit & self.have):
+            m.d.sync += self.repeated.eq(self.repeated + 1)
         with m.If(self.commit & self.take):
             m.d.sync += [self.display.eq(fill), self.fresh.eq(0)]   # newest straight to display
         with m.Elif(self.commit):
