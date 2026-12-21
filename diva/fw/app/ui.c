@@ -105,59 +105,63 @@ void ui_event(uint32_t ev)
 
 /* ---- Drawing ---- */
 
-#define MENU_W   440
-#define TITLE_H  48
-#define ROW_H    32
-#define FOOT_H   38
+#define MENU_W   360
+#define TITLE_H  34
+#define ROW_H    26
+#define FOOT_H   28
+#define PAD      14             /* text from a panel's edge */
 
 static void draw_menu(void)
 {
     int h = TITLE_H + (int)N_ITEMS * ROW_H + FOOT_H;
     int x = (GFX_W - MENU_W) / 2, y = (GFX_H - h) / 2;
-    gfx_panel(x, y, MENU_W, h, 12);
-    gfx_text(x + 22, y + 16, "Settings", R_TEXT);
+    gfx_panel(x, y, MENU_W, h, 8);
+    gfx_text(x + PAD, y + 10, "Settings", R_TEXT);
     const char *brand = "DiVA";
-    gfx_text(x + MENU_W - 22 - gfx_text_width(brand), y + 16, brand, R_DIM);
-    gfx_fill(x + 16, y + TITLE_H - 4, MENU_W - 32, 1, C_RULE);
+    gfx_text(x + MENU_W - PAD - gfx_text_width(brand), y + 10, brand, R_DIM);
+    gfx_fill(x + 8, y + TITLE_H - 3, MENU_W - 16, 1, C_RULE);
 
     for (unsigned i = 0; i < N_ITEMS; i++) {
         const struct item *it = &ITEMS[i];
         int ry = y + TITLE_H + (int)i * ROW_H;
         int on = i == sel;
         if (on)
-            gfx_box(x + 10, ry + 1, MENU_W - 20, ROW_H - 2, 7, C_BAR, R_BAR_EDGE);
-        gfx_text(x + 22, ry + 8, it->label, on ? R_BAR_TEXT : R_TEXT);
+            gfx_box(x + 6, ry + 1, MENU_W - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
+        gfx_text(x + PAD, ry + 5, it->label, on ? R_BAR_TEXT : R_TEXT);
         const char *v = it->count ? it->names[*it->value] : SYM_RIGHT;
         int vw = gfx_text_width(v);
-        int vx = x + MENU_W - 22 - vw;
+        int vx = x + MENU_W - PAD - vw;
         if (on && state == EDIT) {
             int aw = gfx_text_width(SYM_LEFT);
-            int cw = vw + 2 * aw + 24;
-            int cx = x + MENU_W - 16 - cw;
-            gfx_box(cx, ry + 4, cw, ROW_H - 8, 6, C_CHIP, R_CHIP_EDGE);
-            gfx_text(cx + 6, ry + 8, SYM_LEFT, R_CHIP_TEXT);
-            gfx_text(cx + 12 + aw, ry + 8, v, R_CHIP_TEXT);
-            gfx_text(cx + cw - 6 - aw, ry + 8, SYM_RIGHT, R_CHIP_TEXT);
+            int cw = vw + 2 * aw + 20;
+            int cx = x + MENU_W - 9 - cw;
+            gfx_box(cx, ry + 3, cw, ROW_H - 6, 4, C_CHIP, R_CHIP_EDGE);
+            gfx_text(cx + 5, ry + 5, SYM_LEFT, R_CHIP_TEXT);
+            gfx_text(cx + 10 + aw, ry + 5, v, R_CHIP_TEXT);
+            gfx_text(cx + cw - 5 - aw, ry + 5, SYM_RIGHT, R_CHIP_TEXT);
         } else {
-            gfx_text(vx, ry + 8, v, on ? R_BAR_TEXT : (it->count ? R_ACCENT : R_DIM));
+            gfx_text(vx, ry + 5, v, on ? R_BAR_TEXT : (it->count ? R_ACCENT : R_DIM));
         }
     }
     int fy = y + h - FOOT_H;
-    gfx_fill(x + 16, fy + 4, MENU_W - 32, 1, C_RULE);
-    const char *help = state == EDIT ? "A / B  change      hold B  done"
-                                     : "A / B  move      hold A  change      hold B  close";
-    gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 13, help, R_DIM);
+    gfx_fill(x + 8, fy + 2, MENU_W - 16, 1, C_RULE);
+    const char *help = state == EDIT ? "A / B  change     hold B  done"
+                                     : "A / B  move     hold A  change     hold B  close";
+    gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 8, help, R_DIM);
 }
 
-/* A label and a number (or text) on a status line. */
+#define LINE_H 18
+
+/* A label and a value (text, or a number) on a status line, the value right-aligned in the
+ * monospaced font so that it keeps its place as it changes. */
 static int line(int x, int y, int w, const char *label, const char *text, uint32_t num,
                 uint8_t ramp)
 {
     gfx_text(x, y, label, R_DIM);
     char buf[12];
     const char *v = text ? text : gfx_fmt_num(buf, num);
-    gfx_text(x + w - gfx_text_width(v), y, v, ramp);
-    return y + 22;
+    gfx_mono(x + w - gfx_mono_width(v), y, v, ramp);
+    return y + LINE_H;
 }
 
 /* `s` onto the end of the string at `p`; returns its new end. */
@@ -183,17 +187,18 @@ static char *fmt_dk(char *buf, uint32_t dk)
     put(buf, gfx_fmt_num(num, (uint32_t)dc / 10));
     char frac[3] = { '.', (char)('0' + dc % 10), 0 };
     put(buf, frac);
-    put(buf, " " SYM_DEGREE "C");
+    put(buf, SYM_DEGREE "C");
     return buf;
 }
 
 static void draw_status(void)
 {
     int rows = have_camera ? 10 : 7;
-    int x = 24, y = 24, w = 280, h = 12 + rows * 22 + 34;
-    gfx_panel(x, y, w, h, 10);
-    gfx_text(x + 16, y + 12, "Status", R_TEXT);
-    int ly = y + 40, lx = x + 16, lw = w - 32;
+    int x = 16, y = 16, w = 224, h = 30 + rows * LINE_H + 8;
+    gfx_panel(x, y, w, h, 8);
+    gfx_text(x + 12, y + 8, "Status", R_TEXT);
+    gfx_fill(x + 8, y + 28, w - 16, 1, C_RULE);
+    int ly = y + 33, lx = x + 12, lw = w - 24;
     ly = line(lx, ly, lw, "Camera", have_camera ? (camera.width == 640 ? "Boson 640" : "Boson 320")
                                                 : "none", 0, have_camera ? R_GOOD : R_WARN);
     ly = line(lx, ly, lw, "Display frame", 0, gfx_frames(), R_TEXT);
@@ -206,9 +211,10 @@ static void draw_status(void)
         if (t.ffc_state == 2)
             ly = line(lx, ly, lw, "Last FFC", "now", 0, R_ACCENT);
         else {
-            /* seconds since, at 60 frames a second */
-            gfx_fmt_num(buf, (t.frame - t.ffc_frame) / 60);
-            put(buf, " s ago");
+            /* the time since, at 60 frames a second */
+            uint32_t sec = (t.frame - t.ffc_frame) / 60;
+            gfx_fmt_num(buf, sec < 120 ? sec : sec / 60);
+            put(buf, sec < 120 ? " s ago" : " min ago");
             ly = line(lx, ly, lw, "Last FFC", t.ffc_state ? buf : "never", 0, R_TEXT);
         }
     }
@@ -225,12 +231,12 @@ static void draw_toast(void)
 {
     char num[12];
     const char *n = toast_num != NO_NUM ? gfx_fmt_num(num, toast_num) : "";
-    int tw = gfx_text_width(toast_msg) + (*n ? 8 + gfx_text_width(n) : 0);
-    int w = tw + 40, h = 40, x = (GFX_W - w) / 2, y = GFX_H - 96;
-    gfx_panel(x, y, w, h, 12);
-    int tx = x + 20 + gfx_text(x + 20, y + 12, toast_msg, R_TEXT);
+    int tw = gfx_text_width(toast_msg) + (*n ? 6 + gfx_mono_width(n) : 0);
+    int w = tw + 2 * PAD, h = 30, x = (GFX_W - w) / 2, y = GFX_H - 80;
+    gfx_panel(x, y, w, h, 8);
+    int tx = x + PAD + gfx_text(x + PAD, y + 7, toast_msg, R_TEXT);
     if (*n)
-        gfx_text(tx + 8, y + 12, n, R_ACCENT);
+        gfx_mono(tx + 6, y + 7, n, R_ACCENT);
 }
 
 void ui_redraw(void)
