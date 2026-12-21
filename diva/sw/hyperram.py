@@ -146,11 +146,11 @@ def calibrate(phy, *, window_min=5, steps=64, out=sys.stdout):
     return None
 
 
-def memtest_hw(wb, words, *, seed=1, out=sys.stdout):
-    """The whole of `words` from 0 through the hardware engine. Returns errors."""
+def memtest_hw(wb, words, *, base=0, seed=1, out=sys.stdout):
+    """`words` from word `base` through the hardware engine. Returns errors."""
     t0 = time.time()
-    errors, first = hw_memtest(wb, 0, words, seed, timeout=60)
-    print(f"memtest (hardware): {words} words, {errors} errors"
+    errors, first = hw_memtest(wb, base, words, seed, timeout=60)
+    print(f"memtest (hardware): {words} words from {base:#x}, {errors} errors"
           + (f", first at word {first:#x}" if errors else "")
           + f", {time.time() - t0:.2f} s", file=out)
     return errors
@@ -182,8 +182,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--window", type=int, default=5, help="passing phase steps needed")
-    ap.add_argument("--words", type=int, default=HYPERRAM_SIZE // 4,
-                    help="words for the memory test (default: all)")
+    ap.add_argument("--words", type=int, default=None,
+                    help="words for the memory test (default: from --base to the end)")
+    ap.add_argument("--base", type=lambda v: int(v, 0), default=0,
+                    help="first word of the hardware test. The running app keeps its .data and "
+                         ".bss at the start of the HyperRAM, which a test overwrites (and its "
+                         "variables changing there show as errors): test above them, e.g. "
+                         "--base 0x1000, or hold the CPU in reset (CpuCtrl)")
     ap.add_argument("--sw", action="store_true",
                     help="test from the host word by word instead of with the hardware engine")
     ap.add_argument("--no-calibrate", action="store_true")
@@ -209,8 +214,11 @@ def main():
     if args.regs or args.cr0 is not None or args.cr1 is not None:
         for name in HR_REGS:
             print(f"{name}  {reg_access(wb, name):#06x}")
-    test = memtest if args.sw else memtest_hw
-    errors = test(wb, args.words) if args.words else 0
+    words = args.words if args.words is not None else HYPERRAM_SIZE // 4 - args.base
+    if args.sw:
+        errors = memtest(wb, words) if words else 0
+    else:
+        errors = memtest_hw(wb, words, base=args.base) if words else 0
     print(f"read timeouts: {phy.timeouts()}")
     sys.exit(1 if errors else 0)
 
