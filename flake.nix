@@ -43,6 +43,7 @@
           libusb1           # LUNA's
           pyserial          # LUNA's
           pyusb             # host tools (diva/sw)
+          freetype-py       # diva/fw/tools/make_font.py
           pytest
         ]);
 
@@ -65,6 +66,7 @@
           shellHook = ''
             root="$(git rev-parse --show-toplevel)"
             export PYTHONPATH="$root/diva/vendor/luna:$root"
+            export DIVA_FONT_DIR="${pkgs.inter}/share/fonts"
             [ -f "$root/diva/vendor/luna/luna/__init__.py" ] ||
               echo "warning: diva/vendor/luna is empty: run \`git submodule update --init diva/vendor/luna\`"
           '';
