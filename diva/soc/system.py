@@ -27,6 +27,10 @@ from diva.blocks.memtest import MemtestControl
 from diva.blocks.ram import WishboneRAM
 from diva.blocks.rdl import RdlRegisters
 from diva.blocks.video.pipeline import VideoControl
+from diva.blocks.uart import UART
+from diva.platform import DiVAR0_3Platform
+
+BOSON_BAUD = 921600
 
 __all__ = ["DiVASystem", "BOOTRAM_BASE", "BOOTRAM_SIZE", "CSR_BASE", "DEBUG_BASE",
            "FLASH_BASE", "FLASH_SIZE", "HYPERRAM_BASE", "HYPERRAM_SIZE", "HYPERRAM_SIGNATURE",
@@ -80,7 +84,7 @@ class DiVASystem(wiring.Component):
     PHY and PLL, and `hr_reg_space` HrCtrl's; `hr_locked` and `hr_timeouts` are synchronised
     here. `flash_bb` (enable, cs, clk, mosi) and `flash_miso` are the flash bit-bang port;
     `timer_irq` and `cpu_reset` go to the CPU. `hr_test` controls the HyperRAM memory test,
-    `video` the video pipeline.
+    `video` the video pipeline; `boson_tx`/`boson_rx` are the camera's control UART.
     """
 
     bus:          In(WB_SIGNATURE)
@@ -103,6 +107,8 @@ class DiVASystem(wiring.Component):
     cpu_reset:    Out(1)
     hr_test:      Out(MemtestControl(HYPERRAM_SIGNATURE.addr_width))
     video:        Out(VideoControl())
+    boson_tx:     Out(1, init=1)
+    boson_rx:     In(1, init=1)
 
     TIMEOUT = 256   # sync cycles before an access with no ack is ended
 
@@ -230,6 +236,19 @@ class DiVASystem(wiring.Component):
             r.hr_test_status.f.busy.r_data.eq(t.busy | t.start),
             r.hr_test_errors.f.count.r_data.eq(t.errors),
             r.hr_test_first.f.value.r_data.eq(t.first_error),
+        ]
+
+        # The Boson's control UART.
+        m.submodules.boson_uart = uart = UART(
+            divider=round(DiVAR0_3Platform.SYNC_HZ / BOSON_BAUD))
+        tx, rx, us = r.boson_tx.f, r.boson_rx.f, r.boson_uart.f
+        m.d.comb += [
+            self.boson_tx.eq(uart.tx), uart.rx.eq(self.boson_rx),
+            uart.tx_we.eq(tx.data.w_stb), uart.tx_data.eq(tx.data.w_data),
+            rx.data.r_data.eq(uart.rx_data), rx.valid.r_data.eq(uart.rx_valid),
+            uart.rx_pop.eq(rx.data.r_stb & uart.rx_valid),
+            us.tx_full.r_data.eq(uart.tx_full), us.rx_valid.r_data.eq(uart.rx_valid),
+            us.overruns.r_data.eq(uart.overruns), us.framing.r_data.eq(uart.framing),
         ]
 
         # Video.

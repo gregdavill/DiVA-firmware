@@ -149,4 +149,20 @@ addrmap registers {
     reg { default sw = r; field {} count[20] = 0; } HistCount @ 0xA0;
     reg { default sw = r; field {} frames[16] = 0; field {} missed[16] = 0; } HistFrames @ 0xA4;
     reg { default sw = r; field {} min[16] = 0; field {} max[16] = 0; } HistRange @ 0xA8;
+    // The Boson's control UART (921600 8N1; FLIR's framed command protocol on top). A write
+    // to BosonTx queues a byte; a read of BosonRx returns the oldest byte received with
+    // `valid` set, and takes it.
+    reg { default sw = w; field {} data[8] = 0; } BosonTx @ 0xAC;
+    reg {
+        default sw = r;
+        field {} data[8] = 0;          // [7:0]
+        field {} valid[1] = 0;         // [8]
+    } BosonRx @ 0xB0;
+    reg {
+        default sw = r;
+        field {} tx_full[1] = 0;       // [0]
+        field {} rx_valid[1] = 0;      // [1]
+        field {} overruns[8] = 0;      // [9:2]  bytes lost, the RX FIFO full
+        field {} framing[8] = 0;       // [17:10] bytes with a bad stop bit
+    } BosonUart @ 0xB4;
 };

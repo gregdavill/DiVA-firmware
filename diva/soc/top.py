@@ -133,7 +133,9 @@ class DiVASoC(Elaboratable):
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
 
         # The camera's pixel clock (27 MHz while a Boson is attached; none otherwise).
-        boson = platform.request("boson", 0)
+        # The camera's reset and external sync are left undriven, as the LiteX design left
+        # them (driving reset low would hold the camera in reset).
+        boson = platform.request("boson", 0, dir={"reset": "-", "ext_sync": "-"})
         m.domains.boson = cd_boson = ClockDomain("boson")
         m.d.comb += cd_boson.clk.eq(boson.clk.i)
         m.submodules.boson_rst = ResetSynchronizer(C(0), domain="boson")
@@ -143,6 +145,7 @@ class DiVASoC(Elaboratable):
         # over the colour bars.
         m.submodules.video = video = VideoPipeline(self.video)
         m.d.comb += [
+            boson.tx.o.eq(system.boson_tx), system.boson_rx.eq(boson.rx.i),
             video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),
             video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),
