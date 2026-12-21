@@ -56,9 +56,47 @@ static uint32_t hw_memtest(uint32_t base, uint32_t words, uint32_t seed)
     return HR_TEST_ERRORS;
 }
 
-static int hyperram_init(void)
+#define MARGIN 4
+
+/* The divider slips between search settings `next - 1` and `next`. */
+static void slip(int next)
+{
+    phy_set(SLIP_HR90, next & 1);
+    phy_set(SLIP_HR, next & 2);
+    phy_set(SLIP_HR90 | SLIP_HR, 0);
+}
+
+static int phase_ok(void)
+{
+    return hw_memtest(0, 32, 0x9E3779B9u + (uint32_t)phase) == 0;
+}
+
+/* The preset, checked at the centre and MARGIN steps either side; left at the centre. */
+static int hyperram_preset(void)
+{
+    HR_PHY = phy;
+    for (int next = 1; next <= HR_CAL_SETTING; next++)   /* the search's slips, to this one */
+        slip(next);
+    set_delay(CLK_LOADN, CLK_MOVE, CLK_DIR, HR_CAL_SETTING >> 2);
+    set_delay(IO_LOADN, IO_MOVE, IO_DIR, 0);
+    while (phase < HR_CAL_PHASE)
+        phase_step(0);
+    int ok = phase_ok();
+    for (int i = 0; i < MARGIN; i++)
+        phase_step(1);
+    ok &= phase_ok();
+    for (int i = 0; i < 2 * MARGIN; i++)
+        phase_step(0);
+    ok &= phase_ok();
+    for (int i = 0; i < MARGIN; i++)
+        phase_step(1);
+    return ok;
+}
+
+static int hyperram_search(void)
 {
     int window = 0;
+    phy = IO_LOADN | CLK_LOADN;
     HR_PHY = phy;
     for (int clk_del = 0; clk_del < 128; clk_del++) {
         set_delay(CLK_LOADN, CLK_MOVE, CLK_DIR, clk_del >> 2);
@@ -82,10 +120,7 @@ static int hyperram_init(void)
             return 1;
         }
         window = 0;
-        int next = clk_del + 1;
-        phy_set(SLIP_HR90, next & 1);
-        phy_set(SLIP_HR, next & 2);
-        phy_set(SLIP_HR90 | SLIP_HR, 0);
+        slip(clk_del + 1);
     }
     return 0;
 }
@@ -96,7 +131,15 @@ int main(void)
     LEDS = LED_MANUAL | LED_B;
     LOG("boot: DiVA %08x\n", GIT_REV);
 
-    if (!(HR_STATUS & 1) || !hyperram_init()) {
+    int ok = HR_STATUS & 1;
+    if (ok && HR_CAL_SETTING >= 0 && hyperram_preset()) {
+        LOG("hyperram: preset setting %u phase %d, margin +-%u ok\n", HR_CAL_SETTING,
+            HR_CAL_PHASE, MARGIN);
+    } else if (ok) {
+        LOG("hyperram: preset failed, searching\n");
+        ok = hyperram_search();
+    }
+    if (!ok) {
         LOG("hyperram: calibration failed\n");
         LEDS = LED_MANUAL | LED_R;
         for (;;) {}
