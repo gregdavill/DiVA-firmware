@@ -4,6 +4,10 @@ put them (SystemRDL packs fields without explicit positions contiguously)."""
 from diva.soc.memory_map import memory_map
 
 EXPECTED = {
+    "OverlayCtrl": {"enable": (0, 0), "buffer": (1, 1)},
+    "OverlaySize": {"width": (10, 0), "height": (26, 16)},
+    "OverlayPos": {"x0": (11, 0), "y0": (27, 16)},
+    "OverlayStatus": {"frames": (15, 0), "late": (31, 16)},
     "VideoCtrl": {"enable": (0, 0), "source": (1, 1), "pattern_mode": (3, 2), "scale": (5, 4),
                   "bars": (6, 6)},
     "VideoSize": {"width": (10, 0), "height": (26, 16)},

@@ -249,6 +249,13 @@ class DiVASystem(wiring.Component):
 
         # Video.
         v = self.video
+        # The overlay palette's entry: set by OverlayPalAddr, on by one each OverlayPalData.
+        ov_addr = Signal(8)
+        with m.If(r.overlay_pal_addr.f.addr.w_stb):
+            m.d.sync += ov_addr.eq(r.overlay_pal_addr.f.addr.w_data)
+        with m.Elif(r.overlay_pal_data.f.argb.w_stb):
+            m.d.sync += ov_addr.eq(ov_addr + 1)
+        m.d.comb += v.ov_pal_addr.eq(ov_addr)
         vc, vs, vw = r.video_ctrl.f, r.video_size.f, r.video_window.f
         tr, tl, pal = r.tone_range.f, r.tone_lut.f, r.palette.f
         m.d.comb += [
@@ -263,6 +270,15 @@ class DiVASystem(wiring.Component):
             v.lut_data.eq(tl.value.w_data),
             v.pal_we.eq(pal.rgb.w_stb), v.pal_addr.eq(pal.addr.w_data),
             v.pal_data.eq(pal.rgb.w_data),
+            v.ov_enable.eq(r.overlay_ctrl.f.enable.data),
+            v.ov_buffer.eq(r.overlay_ctrl.f.buffer.data),
+            v.ov_width.eq(r.overlay_size.f.width.data),
+            v.ov_height.eq(r.overlay_size.f.height.data),
+            v.ov_x0.eq(r.overlay_pos.f.x0.data), v.ov_y0.eq(r.overlay_pos.f.y0.data),
+            v.ov_pal_we.eq(r.overlay_pal_data.f.argb.w_stb),
+            v.ov_pal_data.eq(r.overlay_pal_data.f.argb.w_data),
+            r.overlay_status.f.frames.r_data.eq(v.ov_frames),
+            r.overlay_status.f.late.r_data.eq(v.ov_late),
             v.hist_lo.eq(r.hist_ctrl.f.lo.data), v.hist_shift.eq(r.hist_ctrl.f.shift.data),
             v.hist_addr.eq(r.hist_index.f.index.data),
             r.hist_count.f.count.r_data.eq(v.hist_count),

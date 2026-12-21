@@ -178,6 +178,33 @@ addrmap registers {
     // Set by the host tools while they drive the video and the camera: the firmware then
     // leaves both alone (a button press hands control back to it).
     reg { default sw = rw; field {} host[0:0] = 0; } FwCtrl @ 0xC0;
+    // The overlay: an indexed plane (a byte a pixel, packed) in HyperRAM, plane 0 at
+    // HYPERRAM_BASE + 0x200000, plane 1 a MiB above; drawn through a 256-entry ARGB palette
+    // over the picture. `buffer` (the plane shown) is taken at the start of a frame.
+    reg {
+        default sw = rw;
+        field {} enable[0:0] = 0;
+        field {} buffer[1:1] = 0;
+    } OverlayCtrl @ 0xC4;
+    reg {
+        default sw = rw;
+        field {} width[10:0] = 0;      // ≤ 1280
+        field {} height[26:16] = 0;
+    } OverlaySize @ 0xC8;
+    reg {
+        default sw = rw;
+        field {} x0[11:0] = 0;
+        field {} y0[27:16] = 0;
+    } OverlayPos @ 0xCC;
+    // The palette: a write to OverlayPalAddr sets the entry the next OverlayPalData write
+    // goes to; each OverlayPalData write (0xAARRGGBB, alpha 255 opaque) moves it on by one.
+    reg { default sw = w; field {} addr[7:0] = 0; } OverlayPalAddr @ 0xD0;
+    reg { default sw = w; field {} argb[31:0] = 0; } OverlayPalData @ 0xD4;
+    reg {
+        default sw = r;
+        field {} frames[15:0] = 0;     // frames drawn whole
+        field {} late[31:16] = 0;      // lines not ready in time (not drawn)
+    } OverlayStatus @ 0xD8;
 };
 
 // The memory map.
