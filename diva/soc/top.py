@@ -207,6 +207,7 @@ class DiVASoC(Elaboratable):
             clocks.phase.sel.eq(ctl[8:10]), clocks.phase.dir.eq(ctl[10]),
             clocks.phase.step.eq(ctl[11]), clocks.phase.load.eq(ctl[12]),
             system.hr_locked.eq(clocks.lock),
+            system.hr_lock_losses.eq(clocks.lock_losses),
             system.hr_timeouts.eq(hr_core.timeouts),
         ]
 

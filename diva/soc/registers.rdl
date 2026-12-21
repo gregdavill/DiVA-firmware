@@ -55,7 +55,8 @@ addrmap registers {
     } HrPhy @ 0x20;
     reg {
         default sw = r;
-        field {} locked[1] = 0;       // [0] the video/HyperRAM PLL is locked
+        field {} locked[1] = 0;       // [0] the video/HyperRAM PLL has locked (it stays set)
+        field {} lock_losses[15:8] = 0;  // dips of its LOCK since (counted, to 255)
     } HrStatus @ 0x24;
     // Reads that saw no RWDS (acked with junk). Counted in `hr`: a read can tear while it changes.
     reg { default sw = r;  field {} count[16] = 0; } HrTimeouts @ 0x28;

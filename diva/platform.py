@@ -22,6 +22,7 @@ import subprocess
 from pathlib import Path
 
 from amaranth import *
+from amaranth.lib.cdc import FFSynchronizer, ResetSynchronizer
 from amaranth.build import Resource, Subsignal, Pins, PinsN, DiffPairs, Attrs, Clock
 from amaranth.vendor import LatticeECP5Platform
 from amaranth_boards.resources import DirectUSBResource, RGBLEDResource
@@ -148,6 +149,21 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         clk48 = self.request(self.default_clk, dir="i").i
 
         locked = Signal()
+        # The PLL's LOCK, seen from the oscillator (a domain with no reset): `lock_once` is set
+        # the first time it is up and stays, so the domains come out of reset once and a
+        # later dip of LOCK (dynamic phase steps can make one) does not reset them under
+        # their users; `lock_losses` counts the dips seen.
+        m.domains.osc = osc = ClockDomain("osc", reset_less=True)
+        m.d.comb += osc.clk.eq(clk48)
+        lock_s, lock_prev, lock_once = Signal(), Signal(), Signal()
+        lock_losses = Signal(8)
+        m.submodules.lock_sync = FFSynchronizer(locked, lock_s, o_domain="osc")
+        m.d.osc += lock_prev.eq(lock_s)
+        with m.If(lock_s):
+            m.d.osc += lock_once.eq(1)
+        with m.If(lock_prev & ~lock_s & (lock_losses != 255)):
+            m.d.osc += lock_losses.eq(lock_losses + 1)
+
         m.domains.usb_io = usb_io = ClockDomain("usb_io")
         m.domains.usb = usb = ClockDomain("usb")
         usb_div = Signal(2)
@@ -155,13 +171,14 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         m.d.comb += [
             usb_io.clk.eq(clk48),
             usb.clk.eq(usb_div[1]),
-            usb_io.rst.eq(~locked),
-            usb.rst.eq(~locked),
         ]
+        m.submodules.usb_io_reset = ResetSynchronizer(~lock_once, domain="usb_io")
+        m.submodules.usb_reset = ResetSynchronizer(~lock_once, domain="usb")
         self.add_clock_constraint(usb.clk, self.USB_HZ)
 
         clocks = SimpleNamespace(
-            hr2x=Signal(name="hr2x"), hr2x_90=Signal(name="hr2x_90"), lock=locked,
+            hr2x=Signal(name="hr2x"), hr2x_90=Signal(name="hr2x_90"), lock=lock_once,
+            lock_losses=lock_losses,
             phase=SimpleNamespace(sel=Signal(2), dir=Signal(), step=Signal(), load=Signal()))
         outputs = (                         # (EHXPLLL output, divider from the VCO, clock)
             ("OP",  5,  clocks.hr2x),       # 144 MHz, also the feedback
@@ -192,7 +209,8 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         for out, div, clk in outputs:
             if clk is None:
                 m.domains += (cd := ClockDomain(domains[out]))
-                m.d.comb += cd.rst.eq(~locked)
+                m.submodules[f"{domains[out]}_reset"] = ResetSynchronizer(~lock_once,
+                                                                         domain=domains[out])
                 clk = cd.clk
             params[f"a_FREQUENCY_PIN_CLK{out}"] = f"{self.VCO_HZ / div / 1e6:.6f}"
             params[f"p_CLK{out}_ENABLE"] = "ENABLED"

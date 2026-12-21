@@ -95,6 +95,7 @@ class DiVASystem(wiring.Component):
     hr_phy:       Out(13)
     hr_reg_space: Out(1)
     hr_locked:    In(1)
+    hr_lock_losses: In(8)
     hr_timeouts:  In(16)
     flash_bb:     Out(4)
     flash_miso:   In(1)
@@ -205,6 +206,9 @@ class DiVASystem(wiring.Component):
         locked = Signal()
         timeouts = Signal(16)
         m.submodules.hr_locked_sync = FFSynchronizer(self.hr_locked, locked)
+        lock_losses = Signal(8)
+        m.submodules.hr_lock_losses_sync = FFSynchronizer(self.hr_lock_losses, lock_losses)
+        m.d.comb += r.hr_status.f.lock_losses.r_data.eq(lock_losses)
         m.submodules.hr_timeouts_sync = FFSynchronizer(self.hr_timeouts, timeouts)
         m.d.comb += [
             r.hr_status.f.locked.r_data.eq(locked),
