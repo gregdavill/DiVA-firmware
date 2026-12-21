@@ -42,6 +42,9 @@ void gfx_fill(int x, int y, int w, int h, uint8_t c);
 /* Text with its top-left at x, y in a ramp; returns its width. Align right: gfx_text_width. */
 int gfx_text(int x, int y, const char *s, uint8_t ramp);
 int gfx_text_width(const char *s);
+/* The same in the monospaced font (MONO): numbers that change in place keep their width. */
+int gfx_mono(int x, int y, const char *s, uint8_t ramp);
+int gfx_mono_width(const char *s);
 /* A decimal number, as text. */
 int gfx_num(int x, int y, uint32_t v, uint8_t ramp);
 char *gfx_fmt_num(char *buf, uint32_t v);

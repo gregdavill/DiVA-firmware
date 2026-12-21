@@ -34,6 +34,7 @@ static int overflow;
 
 /* Resources for the blitter: the font's coverage and the corners', in 4-bit rows. */
 static uint8_t font_ram[8192];
+static uint8_t mono_ram[4096];
 static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
 static uint16_t corner_off[MAX_R + 1];
 
@@ -204,26 +205,33 @@ void gfx_panel(int x, int y, int w, int h, int r)
     gfx_box(x, y, w, h, r, C_PANEL, R_PANEL_EDGE);
 }
 
-int gfx_text_width(const char *s)
+static int width(const struct font *f, const char *s)
 {
     int w = 0;
     for (; *s; s++)
-        w += FONT.glyphs[(uint8_t)*s & 127].advance;
+        w += f->glyphs[(uint8_t)*s & 127].advance;
     return w;
 }
 
-int gfx_text(int x, int y, const char *s, uint8_t ramp_base)
+/* `ram`: the font's glyph data, copied to the HyperRAM for the blitter. */
+static int text(const struct font *f, const uint8_t *ram, int x, int y, const char *s,
+                uint8_t ramp_base)
 {
     int x0 = x;
     for (; *s; s++) {
-        const struct glyph *g = &FONT.glyphs[(uint8_t)*s & 127];
+        const struct glyph *g = &f->glyphs[(uint8_t)*s & 127];
         if (g->w && g->h)
-            expand(x + g->x, y + g->y, g->w, g->h, hr(font_ram + g->offset), (g->w + 1) / 2,
+            expand(x + g->x, y + g->y, g->w, g->h, hr(ram + g->offset), (g->w + 1) / 2,
                    ramp_base, 0);
         x += g->advance;
     }
     return x - x0;
 }
+
+int gfx_text_width(const char *s) { return width(&FONT, s); }
+int gfx_text(int x, int y, const char *s, uint8_t ramp) { return text(&FONT, font_ram, x, y, s, ramp); }
+int gfx_mono_width(const char *s) { return width(&MONO, s); }
+int gfx_mono(int x, int y, const char *s, uint8_t ramp) { return text(&MONO, mono_ram, x, y, s, ramp); }
 
 char *gfx_fmt_num(char *buf, uint32_t v)
 {
@@ -246,16 +254,19 @@ int gfx_num(int x, int y, uint32_t v, uint8_t ramp_base)
     return gfx_text(x, y, gfx_fmt_num(buf, v), ramp_base);
 }
 
-static uint32_t font_bytes(void)
+static void load_font(const struct font *f, uint8_t *ram, uint32_t room)
 {
     uint32_t n = 0;
     for (int c = 0; c < 128; c++) {
-        const struct glyph *g = &FONT.glyphs[c];
+        const struct glyph *g = &f->glyphs[c];
         uint32_t end = g->offset + (uint32_t)g->h * ((g->w + 1u) / 2u);
         if (end > n)
             n = end;
     }
-    return n;
+    if (n > room)
+        LOG("gfx: font %u bytes, room for %u", n, room);
+    for (uint32_t i = 0; i < n && i < room; i++)
+        ram[i] = f->data[i];
 }
 
 /* Run the list being built (closed here), after `first` clears. */
@@ -286,11 +297,8 @@ static void run(int first)
 void gfx_init(void)
 {
     corners();
-    uint32_t n = font_bytes();
-    if (n > sizeof font_ram)
-        LOG("gfx: font %u bytes, room for %u", n, (uint32_t)sizeof font_ram);
-    for (uint32_t i = 0; i < n && i < sizeof font_ram; i++)
-        font_ram[i] = FONT.data[i];
+    load_font(&FONT, font_ram, sizeof font_ram);
+    load_font(&MONO, mono_ram, sizeof mono_ram);
     OVERLAY_CTRL = 0;
     pal(C_CLEAR, 0);
     pal(C_PANEL, PANEL);

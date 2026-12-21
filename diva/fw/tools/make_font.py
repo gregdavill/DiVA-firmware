@@ -1,9 +1,12 @@
 """Render a TrueType font into the firmware's anti-aliased glyph table (app/font.c):
 
     python diva/fw/tools/make_font.py [--font F] [--face NAME] [--size PX] > diva/fw/app/font.c
+    python diva/fw/tools/make_font.py --mono > diva/fw/app/mono.c
 
-By default Inter (rsms.me/inter, SIL Open Font Licence 1.1) Medium at 13 px on a 16-pixel line,
-from the flake's $DIVA_FONT_DIR. Codes 0x20-0x7E are ASCII; SYMBOLS adds menu symbols in
+By default Inter (rsms.me/inter) Medium at 13 px on a 16-pixel line, from the flake's
+$DIVA_FONT_DIR, as FONT; with --mono, JetBrains Mono (jetbrains.com/lp/mono) Medium from
+$DIVA_MONO_FONT_DIR, as MONO, for numbers that change in place. Both are under the SIL Open
+Font Licence 1.1. Codes 0x20-0x7E are ASCII; SYMBOLS adds menu symbols in
 0x01-0x07. Each glyph is its ink box only, 4-bit coverage (0 none, 15 full), two pixels a
 byte (the left one in the low nibble), rows padded to bytes.
 """
@@ -72,7 +75,14 @@ def pack(rows, w):
     return bytes(out)
 
 
-def emit(glyphs, baseline, font_name):
+CREDITS = {
+    "Inter": "Inter: Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),",
+    "JetBrains Mono": "JetBrains Mono: Copyright 2020 The JetBrains Mono Project Authors "
+                      "(https://github.com/JetBrains/JetBrainsMono),",
+}
+
+
+def emit(glyphs, baseline, font_name, family, symbol):
     data = bytearray()
     entries = []
     for code in range(128):
@@ -85,10 +95,10 @@ def emit(glyphs, baseline, font_name):
         entries.append((g["advance"], g["w"], len(g["rows"]), g["x"], g["y"], off))
     out = [f"/* {font_name}, rendered by tools/make_font.py: do not edit.",
            " *",
-           " * Inter: Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),",
+           f" * {CREDITS[family]}",
            " * licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org). */",
            '#include "font.h"', "",
-           f"const struct font FONT = {{ {LINE}, {baseline}, {{"]
+           f"const struct font {symbol} = {{ {LINE}, {baseline}, {{"]
     for code, (adv, w, h, x, y, off) in enumerate(entries):
         c = chr(code) if 0x20 < code < 0x7F and chr(code) not in "\\'" else f"{code:#04x}"
         out.append(f"    {{ {adv:2}, {w:2}, {h:2}, {x:2}, {y:2}, {off:5} }},  /* {c} */")
@@ -128,19 +138,27 @@ def preview(glyphs, baseline, path, text):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--font", type=Path,
-                    default=Path(os.environ.get("DIVA_FONT_DIR", ".")) / "truetype/Inter.ttc")
+    ap.add_argument("--mono", action="store_true", help="JetBrains Mono, as MONO")
+    ap.add_argument("--font", type=Path)
     ap.add_argument("--face", default="Medium")
-    ap.add_argument("--size", type=int, default=13)
+    ap.add_argument("--size", type=int)
+    ap.add_argument("--name", help="the C symbol (default FONT, or MONO with --mono)")
     ap.add_argument("--preview", type=Path)
     args = ap.parse_args()
+    if args.font is None:
+        args.font = (Path(os.environ.get("DIVA_MONO_FONT_DIR", ".")) /
+                     "truetype/JetBrainsMono-Medium.ttf" if args.mono else
+                     Path(os.environ.get("DIVA_FONT_DIR", ".")) / "truetype/Inter.ttc")
+    args.size = args.size or (12 if args.mono else 13)
+    args.name = args.name or ("MONO" if args.mono else "FONT")
     face = open_face(args.font, args.face)
     glyphs, baseline = render(face, args.size)
     if args.preview:
         preview(glyphs, baseline, args.preview,
                 "Colour Palette  [ Ironbow ]  AGC: Equalise \x01\x02\x03\x04\x05 36.6\x06C \x07 gjpqy")
-    name = f"{face.family_name.decode()} {face.style_name.decode()} {args.size} px"
-    sys.stdout.write(emit(glyphs, baseline, name))
+    family = face.family_name.decode()
+    name = f"{family} {face.style_name.decode()} {args.size} px"
+    sys.stdout.write(emit(glyphs, baseline, name, family, args.name))
 
 
 if __name__ == "__main__":

@@ -67,6 +67,7 @@
             root="$(git rev-parse --show-toplevel)"
             export PYTHONPATH="$root/diva/vendor/luna:$root"
             export DIVA_FONT_DIR="${pkgs.inter}/share/fonts"
+            export DIVA_MONO_FONT_DIR="${pkgs.jetbrains-mono}/share/fonts"
             [ -f "$root/diva/vendor/luna/luna/__init__.py" ] ||
               echo "warning: diva/vendor/luna is empty: run \`git submodule update --init diva/vendor/luna\`"
           '';

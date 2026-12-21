@@ -1,4 +1,4 @@
-/* An anti-aliased proportional font (font.c, from tools/make_font.py). */
+/* Anti-aliased fonts (font.c, mono.c: from tools/make_font.py). */
 #pragma once
 #include <stdint.h>
 
@@ -25,4 +25,5 @@ struct font {
     uint8_t data[];
 };
 
-extern const struct font FONT;
+extern const struct font FONT;    /* Inter: text */
+extern const struct font MONO;    /* JetBrains Mono: numbers that change in place */
