@@ -52,14 +52,24 @@ class Video:
         self.write("VideoWindow", window[0] | window[1] << 16)
         self.write("VideoCtrl", 1 | source << 1 | mode << 2 | scale << 4)
 
+    # The tone mapping changes at a frame's start after a ToneCtrl write (the LUT's writes go
+    # to the bank not in use; `swap` brings it in), once the last change has been taken.
+    def _tone_commit(self, swap):
+        t = time.time()
+        while self.read("ToneStatus") & 1 and time.time() - t < 0.1:
+            pass
+        self.write("ToneCtrl", swap)
+
     def tone(self, lo, hi):
         gain = min(0xFFFF, (1023 << 12) // max(1, hi - lo))
         self.write("ToneRange", lo | gain << 16)
+        self._tone_commit(0)
         return gain
 
     def tone_lut(self, values):
         for n, v in enumerate(values):
             self.write("ToneLut", v | n << 16)
+        self._tone_commit(1)
 
     def palette(self, colours):
         for n, (r, g, b) in enumerate(colours):

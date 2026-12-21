@@ -14,10 +14,12 @@ def tonemap_model(raw, lo, gain, lut):
 
 
 def test_tonemap():
+    """Settings and the LUT change only at a frame's first pixel after a commit."""
     dut = ToneMap()
     sim = Simulator(dut)
     sim.add_clock(1e-6)
     lut = [n >> 2 for n in range(1024)]
+    inv = [255 - (n >> 2) for n in range(1024)]
     raws = [0, 999, 1000, 1001, 1500, 5000, 30000, 65535, 2000, 1234]
     got = []
 
@@ -27,43 +29,61 @@ def test_tonemap():
                 got.append((d.value, d.first, d.last))
     sim.add_process(sink)
 
-    async def tb(ctx):
-        ctx.set(dut.space, 100)
-        for lo, gain in ((1000, 1 << 12), (1000, 300)):
-            ctx.set(dut.lo, lo)
-            ctx.set(dut.gain, gain)
-            for n, r in enumerate(raws):
-                ctx.set(dut.i.payload, {"value": r, "first": n == 0, "last": n == len(raws) - 1})
-                ctx.set(dut.i.valid, 1)
-                await ctx.tick()
-            ctx.set(dut.i.valid, 0)
-            await ctx.tick().repeat(8)
-        # A LUT written at run time (an inverting curve).
-        for n in range(1024):
-            ctx.set(dut.lut_we, 1)
-            ctx.set(dut.lut_addr, n)
-            ctx.set(dut.lut_data, 255 - (n >> 2))
-            await ctx.tick()
-        ctx.set(dut.lut_we, 0)
-        for r in raws:
-            ctx.set(dut.i.payload, {"value": r, "first": 0, "last": 0})
+    async def frame(ctx, first=True):
+        for n, r in enumerate(raws):
+            ctx.set(dut.i.payload, {"value": r, "first": first and n == 0,
+                                    "last": n == len(raws) - 1})
             ctx.set(dut.i.valid, 1)
             await ctx.tick()
         ctx.set(dut.i.valid, 0)
         await ctx.tick().repeat(8)
+
+    async def commit(ctx, swap=0):
+        ctx.set(dut.commit, 1)
+        ctx.set(dut.swap, swap)
+        await ctx.tick()
+        ctx.set(dut.commit, 0)
+        await ctx.tick().repeat(4)
+        assert ctx.get(dut.pending)
+
+    async def tb(ctx):
+        ctx.set(dut.space, 100)
+        ctx.set(dut.lo, 1000)
+        ctx.set(dut.gain, 1 << 12)
+        await commit(ctx)
+        await frame(ctx)                     # 1: taken at its first
+        await ctx.tick().repeat(4)
+        assert not ctx.get(dut.pending)
+        ctx.set(dut.lo, 1000)
+        ctx.set(dut.gain, 300)
+        await commit(ctx)
+        await frame(ctx, first=False)        # 2: no first, still the old settings
+        await frame(ctx)                     # 3: the new ones
+        # A LUT written meanwhile goes to the other bank: shown after a swap, from a first.
+        for n in range(1024):
+            ctx.set(dut.lut_we, 1)
+            ctx.set(dut.lut_addr, n)
+            ctx.set(dut.lut_data, inv[n])
+            await ctx.tick()
+        ctx.set(dut.lut_we, 0)
+        await frame(ctx)                     # 4: not swapped yet
+        await commit(ctx, swap=1)
+        await frame(ctx)                     # 5: inverted
+        await ctx.tick().repeat(4)
+        assert ctx.get(dut.bank) == 1 and not ctx.get(dut.pending)
         # No room downstream: nothing is taken.
         ctx.set(dut.space, ToneMap.LATENCY + 2)
         ctx.set(dut.i.valid, 1)
         assert not ctx.get(dut.i.ready)
     sim.add_testbench(tb)
     sim.run()
-    expect = [(tonemap_model(r, 1000, 1 << 12, lut), int(n == 0), int(n == len(raws) - 1))
-              for n, r in enumerate(raws)]
-    expect += [(tonemap_model(r, 1000, 300, lut), int(n == 0), int(n == len(raws) - 1))
-               for n, r in enumerate(raws)]
-    inv = [255 - (n >> 2) for n in range(1024)]
-    expect += [(tonemap_model(r, 1000, 300, inv), 0, 0) for r in raws]
-    assert got == expect
+
+    def expect(lo, gain, table, first=True):
+        return [(tonemap_model(r, lo, gain, table), int(first and n == 0),
+                 int(n == len(raws) - 1)) for n, r in enumerate(raws)]
+    want = (expect(1000, 1 << 12, lut) + expect(1000, 1 << 12, lut, first=False)
+            + expect(1000, 300, lut) + expect(1000, 300, lut) + expect(1000, 300, inv))
+    assert got == want
 
 
 TIMING = VideoTiming("small", 1e6, 24, 2, 2, 4, 16, 1, 1, 2)

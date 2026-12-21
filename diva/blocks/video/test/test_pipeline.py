@@ -135,6 +135,17 @@ def test_pipeline(scale):
             await ctx.tick().repeat(3)
             bins.append(ctx.get(c.hist_count))
         counts["bins"] = bins
+        # A tone change (with a bank swap) is pending until the next frame's start.
+        counts["pending_before"] = ctx.get(c.tone_pending)
+        ctx.set(c.tone_swap, 1)
+        ctx.set(c.tone_commit, 1)
+        await ctx.tick()
+        ctx.set(c.tone_commit, 0)
+        await ctx.tick().repeat(8)
+        counts["pending_after"] = ctx.get(c.tone_pending)
+        await ctx.delay(2 * frame_s)
+        counts["pending_later"] = ctx.get(c.tone_pending)
+        counts["bank"] = ctx.get(c.tone_bank)
     sim.add_testbench(tb)
     sim.run()
 
@@ -150,6 +161,8 @@ def test_pipeline(scale):
     assert counts["bins"] == [W] * H + [0] * (8 - H)
 
     assert counts["ov_frames"] >= 8 and counts["ov_late"] <= OH
+    assert (counts["pending_before"], counts["pending_after"]) == (0, 1)
+    assert (counts["pending_later"], counts["bank"]) == (0, 1)
 
     def picture(x, y):
         if X0 <= x < X0 + W * scale and Y0 <= y < Y0 + H * scale:

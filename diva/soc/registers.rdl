@@ -217,6 +217,17 @@ addrmap registers {
         field {} scl[0:0] = 0;
         field {} sda[1:1] = 0;
     } I2cIn @ 0xE0;
+    // The tone mapping is changed a frame at a time: ToneRange and ToneLut's writes (which go
+    // to the LUT bank not in use) take effect at the next frame's start after a write here
+    // (`swap` 1: the LUT banks swap too). ToneStatus.pending is set until then: write the LUT
+    // again only once it is clear.
+    reg { default sw = w; field {} swap[0:0] = 0; } ToneCtrl @ 0xE4;
+    reg {
+        default sw = r;
+        field {} pending[0:0] = 0;
+        field {} bank[1:1] = 0;        // the LUT bank in use
+    } ToneStatus @ 0xE8;
+
 };
 
 // The memory map.

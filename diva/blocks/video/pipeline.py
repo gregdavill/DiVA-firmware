@@ -49,7 +49,7 @@ _SETTINGS = {
     "enable": 1, "source": 1, "pattern_mode": 2, "scale": 2, "bars": 1,
     "width": 11, "height": 11, "x0": 12, "y0": 12,
     "frame_cycles": 32, "lo": 16, "gain": 16,
-    "lut_we": 1, "lut_addr": 10, "lut_data": 8,
+    "lut_we": 1, "lut_addr": 10, "lut_data": 8, "tone_commit": 1, "tone_swap": 1,
     "pal_we": 1, "pal_addr": 8, "pal_data": 24,
     "hist_lo": 16, "hist_shift": 4, "hist_addr": 8,
     "ov_enable": 1, "ov_buffer": 1, "ov_width": 11, "ov_height": 11, "ov_x0": 12, "ov_y0": 12,
@@ -70,6 +70,18 @@ class VideoControl(wiring.Signature):
         members = {name: Out(width) for name, width in _SETTINGS.items()}
         members.update({name: In(16) for name in _COUNTERS})
         members["hist_count"] = In(Histogram.COUNT_BITS)    # in `sync`, from hist_addr
+        members["tone_pending"] = In(1)
+        members["tone_bank"] = In(1)
+        # Events, a pulse each in `sync`: the display's vertical blanking starts (the frame
+        # requests: settings written after it are taken at the next); the blitter's chain has
+        # finished; a camera frame's histogram is complete.
+        members["frame_event"] = In(1)
+        members["blit_event"] = In(1)
+        members["hist_event"] = In(1)
+        members["blit_busy"] = In(1)
+        members["blit_error"] = In(1)
+        members["telem_data"] = In(16)   # in `sync`, from telem_addr (a cycle behind)
+        members["ov_shown"] = In(1)      # the overlay buffer the reader took last
         super().__init__(members)
 
 
@@ -188,6 +200,8 @@ class VideoPipeline(wiring.Component):
             unpack.o.ready.eq(tone.i.ready),
             tone.lo.eq(hr["lo"]), tone.gain.eq(hr["gain"]),
             tone.lut_we.eq(c.lut_we), tone.lut_addr.eq(c.lut_addr), tone.lut_data.eq(c.lut_data),
+            tone.commit.eq(c.tone_commit), tone.swap.eq(c.tone_swap),
+            c.tone_pending.eq(tone.pending), c.tone_bank.eq(tone.bank),
             grey.w_en.eq(tone.o_valid), grey.w_data.eq(tone.o_data),
             tone.space.eq(grey.depth - grey.level),
         ]

@@ -28,6 +28,12 @@ __all__ = ["ToneMap", "Compositor"]
 
 
 class ToneMap(wiring.Component):
+    """`clamp((raw - lo) * gain >> 12)` → a 1024-entry LUT, applied a frame at a time: the LUT
+    has two banks and `lo`/`gain` are taken in, at a frame's first pixel only after a `commit`
+    (a pulse in `lut_domain`), so a frame never shows two settings (a seam). The LUT's writes go
+    to the bank not in use; `commit` with `swap` set also swaps the banks. `pending` (in
+    `lut_domain`) is set from a commit until it has been taken: write the LUT again only once it
+    is clear."""
     LATENCY = 4
     GAIN_SHIFT = 12
 
@@ -40,22 +46,54 @@ class ToneMap(wiring.Component):
             "space":    In(range(4096)),  # free FIFO entries
             "lo":       In(16),
             "gain":     In(16),
-            # The LUT's write port, in `lut_domain`.
+            # In `lut_domain`: the LUT's write port, and the commit.
             "lut_we":   In(1),
             "lut_addr": In(10),
             "lut_data": In(8),
+            "commit":   In(1),
+            "swap":     In(1),
+            "pending":  Out(1),
+            "bank":     Out(1),           # the bank in use
         })
 
     def elaborate(self, platform):
         m = Module()
         i = self.i
-        m.submodules.lut = lut = Memory(shape=8, depth=1024, init=[n >> 2 for n in range(1024)])
-        wp = lut.write_port(domain=self._lut_domain)
+        ld = self._lut_domain
+        init = [n >> 2 for n in range(1024)] * 2
+        m.submodules.lut = lut = Memory(shape=8, depth=2048, init=init)
+        wp = lut.write_port(domain=ld)
         rp = lut.read_port(domain="sync")
-        m.d.comb += [wp.en.eq(self.lut_we), wp.addr.eq(self.lut_addr), wp.data.eq(self.lut_data)]
+
+        # The commit across: a toggle (and the swap flag, steady while pending) there, the
+        # same toggle returned once taken.
+        req, req_swap, ack = Signal(), Signal(), Signal()
+        req_s, swap_s, ack_s = Signal(), Signal(), Signal()
+        bank = Signal()
+        bank_l = Signal()
+        with m.If(self.commit & ~self.pending):
+            m.d[ld] += [req.eq(~req), req_swap.eq(self.swap)]
+        m.submodules.req_sync = FFSynchronizer(Cat(req, req_swap), Cat(req_s, swap_s))
+        m.submodules.ack_sync = FFSynchronizer(Cat(ack, bank), Cat(ack_s, bank_l), o_domain=ld)
+        m.d.comb += [self.pending.eq(req != ack_s), self.bank.eq(bank_l)]
+        m.d.comb += [wp.en.eq(self.lut_we), wp.addr.eq(Cat(self.lut_addr, ~bank_l)),
+                     wp.data.eq(self.lut_data)]
+
+        lo, gain = Signal(16), Signal(16, init=64)
 
         m.d.comb += i.ready.eq(self.space > self.LATENCY + 2)
         take = i.valid & i.ready
+        with m.If(take & i.payload.first & (req_s != ack)):
+            m.d.sync += [ack.eq(req_s), lo.eq(self.lo), gain.eq(self.gain)]
+            with m.If(swap_s):
+                m.d.sync += bank.eq(~bank)
+        # The settings in force for this pixel: those just taken, at a first.
+        first_now = take & i.payload.first & (req_s != ack)
+        cur_lo = Mux(first_now, self.lo, lo)
+        cur_gain = Mux(first_now, self.gain, gain)
+        cur_bank = Mux(first_now & swap_s, ~bank, bank)
+        bank_p = Signal(self.LATENCY)
+        m.d.sync += bank_p.eq(Cat(cur_bank, bank_p[:-1]))
 
         v = Signal(self.LATENCY)
         flags = [Signal(2, name=f"flags{n}") for n in range(self.LATENCY)]
@@ -66,14 +104,16 @@ class ToneMap(wiring.Component):
 
         d = Signal(signed(17))
         p = Signal(signed(34))
+        cur_gain_d = Signal(16)
+        m.d.sync += cur_gain_d.eq(cur_gain)
         q = Signal(10)
         m.d.sync += [
-            d.eq(i.payload.value - self.lo),
-            p.eq(d * self.gain),
+            d.eq(i.payload.value - cur_lo),
+            p.eq(d * cur_gain_d),
         ]
         top = p >> self.GAIN_SHIFT
         m.d.sync += q.eq(Mux(p < 0, 0, Mux(top > 1023, 1023, top[:10])))
-        m.d.comb += rp.addr.eq(q)
+        m.d.comb += rp.addr.eq(Cat(q, bank_p[2]))
         m.d.comb += [
             self.o_valid.eq(v[-1]),
             self.o_data.value.eq(rp.data),
