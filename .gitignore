@@ -15,3 +15,6 @@ obj/
 bin/
 *csproj.user
 software/fw-updater/Resources/DiVA.dfu
+build/
+__pycache__/
+.pytest_cache/
