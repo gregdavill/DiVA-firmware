@@ -1,0 +1,401 @@
+#include "gfx.h"
+#include "console.h"
+#include "diva.h"
+#include "font.h"
+#include "timing.h"
+
+#define MAX_PANELS 8
+#define MAX_R 12
+#define MAX_DESC 512
+
+/* The blitter's descriptor (blocks/video/blitter.py): byte offsets in the HyperRAM. */
+struct blit { uint32_t next, ctrl, dst, src, size, strides, value, unused; };
+#define OP_FILL     0u
+#define OP_EXPAND4  1u
+#define OP_COPY8    2u
+#define OPAQUE      (1u << 4)
+#define LAST        (1u << 31)
+
+struct rect { int16_t x, y, w, h; };
+
+static struct rect drawn[2][MAX_PANELS];   /* each plane's panels */
+static int n_drawn[2];
+static struct rect scene[MAX_PANELS];
+static int n_scene;
+static int back;                           /* the plane being drawn */
+static int shown_plane;                    /* the plane last flipped to (when enabled) */
+
+/* Two descriptor lists, one being run while the next is built; the clears of a scene's
+ * dropped panels go first, in their own short list ahead of it. */
+static struct blit list[2][MAX_DESC];
+static struct blit clears[2][MAX_PANELS];
+static int n_desc, cur;
+static int overflow;
+
+/* Resources for the blitter: the font's coverage and the corners', in 4-bit rows. */
+static uint8_t font_ram[8192];
+static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
+static uint16_t corner_off[MAX_R + 1];
+
+/* The flip, done when the chain has finished (from the interrupt). */
+static volatile int blit_running;
+static volatile uint32_t flip_ctrl;
+static volatile int flip_pending;
+static volatile uint32_t frame_events, flip_event = ~0u;
+
+/* The last scene's times, in CPU cycles: laid out (gfx_begin to gfx_end), and drawn (the
+ * blitter's run); with its descriptors. For host tools, by symbol. */
+volatile uint32_t gfx_layout_cycles, gfx_blit_cycles, gfx_blits;
+static uint32_t t_begin, t_run;
+
+static uint32_t hr(const volatile void *p)       /* a CPU address → HyperRAM offset */
+{
+    return (uint32_t)p - HYPERRAM_BASE;
+}
+
+static uint32_t plane_off(int n)
+{
+    return OVERLAY_PLANE_BASE - HYPERRAM_BASE + (uint32_t)n * OVERLAY_PLANE_STRIDE;
+}
+
+static uint32_t lerp(uint32_t a, uint32_t b, uint32_t t)    /* ARGB, t 0..15 */
+{
+    uint32_t out = 0;
+    for (int s = 0; s < 32; s += 8) {
+        uint32_t ca = (a >> s) & 255u, cb = (b >> s) & 255u;
+        out |= ((ca * (15u - t) + cb * t + 7u) / 15u) << s;
+    }
+    return out;
+}
+
+static void pal(uint32_t i, uint32_t argb)
+{
+    OVERLAY_PAL_ADDR = i;
+    OVERLAY_PAL_DATA = argb;
+}
+
+static void ramp(uint32_t base, uint32_t from, uint32_t to)
+{
+    OVERLAY_PAL_ADDR = base;
+    for (uint32_t t = 0; t < 16; t++)
+        OVERLAY_PAL_DATA = lerp(from, to, t);      /* the address moves on by itself */
+}
+
+#define PANEL  0xE0181C24u      /* translucent slate */
+#define BAR    0xF03A6FD8u      /* blue */
+#define CHIP   0xFFFFB020u      /* amber */
+#define TEXT   0xFFF2F4F8u
+#define DIM    0xFF9AA2B0u
+#define ACCENT 0xFFFFB84Au
+#define GOOD   0xFF5AD27Au
+#define WARN   0xFFFF6A5Au
+#define DARK   0xFF141414u
+
+static void nib(uint8_t *img, int stride, int x, int y, uint8_t v)
+{
+    uint8_t *b = &img[y * stride + x / 2];
+    *b = (x & 1) ? (uint8_t)((*b & 0x0F) | v << 4) : (uint8_t)((*b & 0xF0) | v);
+}
+
+static void corners(void)
+{
+    /* Coverage of each pixel of a radius-r corner (the circle centred at (r, r) in the
+     * top-left r x r square), from 4 x 4 samples; stored for each orientation. */
+    uint16_t off = 0;
+    for (int r = 1; r <= MAX_R; r++) {
+        int stride = (r + 1) / 2;
+        corner_off[r] = off;
+        for (int dy = 0; dy < r; dy++)
+            for (int dx = 0; dx < r; dx++) {
+                int in = 0;
+                for (int sy = 0; sy < 4; sy++)
+                    for (int sx = 0; sx < 4; sx++) {
+                        int px = dx * 8 + sx * 2 + 1 - r * 8;   /* x 8 */
+                        int py = dy * 8 + sy * 2 + 1 - r * 8;
+                        in += px * px + py * py <= r * r * 64;
+                    }
+                uint8_t c = (uint8_t)(in == 16 ? 15 : in * 15 / 16);
+                nib(corner_ram[0] + off, stride, dx, dy, c);
+                nib(corner_ram[1] + off, stride, r - 1 - dx, dy, c);
+                nib(corner_ram[2] + off, stride, dx, r - 1 - dy, c);
+                nib(corner_ram[3] + off, stride, r - 1 - dx, r - 1 - dy, c);
+            }
+        off = (uint16_t)(off + r * stride);
+    }
+}
+
+static struct blit *next_desc(void)
+{
+    if (n_desc == MAX_DESC) {
+        overflow = 1;
+        return 0;
+    }
+    struct blit *d = &list[cur][n_desc++];
+    d->next = hr(&list[cur][n_desc]);
+    return d;
+}
+
+static void blit_fill(struct blit *d, int x, int y, int w, int h, uint8_t c)
+{
+    d->ctrl = OP_FILL;
+    d->dst = plane_off(back) + (uint32_t)(y * GFX_W + x);
+    d->src = 0;
+    d->size = (uint32_t)w | (uint32_t)h << 16;
+    d->strides = GFX_W;
+    d->value = c;
+}
+
+static int clip(int *x, int *y, int *w, int *h)
+{
+    if (*x < 0) { *w += *x; *x = 0; }
+    if (*y < 0) { *h += *y; *y = 0; }
+    if (*x + *w > GFX_W) *w = GFX_W - *x;
+    if (*y + *h > GFX_H) *h = GFX_H - *y;
+    return *w > 0 && *h > 0;
+}
+
+void gfx_fill(int x, int y, int w, int h, uint8_t c)
+{
+    if (!clip(&x, &y, &w, &h))
+        return;
+    struct blit *d = next_desc();
+    if (d)
+        blit_fill(d, x, y, w, h, c);
+}
+
+/* A 4-bit image at `src` (rows `stride` bytes) drawn at x, y as `base + n`. */
+static void expand(int x, int y, int w, int h, uint32_t src, int stride, uint8_t base,
+                   uint32_t flags)
+{
+    if (x < 0 || y < 0 || x + w > GFX_W || y + h > GFX_H || w <= 0 || h <= 0)
+        return;                                  /* (text and corners are not clipped) */
+    struct blit *d = next_desc();
+    if (!d)
+        return;
+    d->ctrl = OP_EXPAND4 | flags;
+    d->dst = plane_off(back) + (uint32_t)(y * GFX_W + x);
+    d->src = src;
+    d->size = (uint32_t)w | (uint32_t)h << 16;
+    d->strides = GFX_W | (uint32_t)stride << 16;
+    d->value = base;
+}
+
+void gfx_box(int x, int y, int w, int h, int r, uint8_t fill, uint8_t edge_ramp)
+{
+    if (r > MAX_R) r = MAX_R;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    gfx_fill(x + r, y, w - 2 * r, h, fill);              /* the middle, full height */
+    gfx_fill(x, y + r, r, h - 2 * r, fill);              /* the sides */
+    gfx_fill(x + w - r, y + r, r, h - 2 * r, fill);
+    if (r == 0)
+        return;
+    /* The corners, opaque: coverage 0 the ramp's start (what is under), 15 its end (`fill`). */
+    int stride = (r + 1) / 2;
+    const int cx[4] = { x, x + w - r, x, x + w - r }, cy[4] = { y, y, y + h - r, y + h - r };
+    for (int o = 0; o < 4; o++)
+        expand(cx[o], cy[o], r, r, hr(corner_ram[o] + corner_off[r]), stride, edge_ramp, OPAQUE);
+}
+
+void gfx_panel(int x, int y, int w, int h, int r)
+{
+    if (n_scene < MAX_PANELS)
+        scene[n_scene++] = (struct rect){ (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
+    gfx_box(x, y, w, h, r, C_PANEL, R_PANEL_EDGE);
+}
+
+int gfx_text_width(const char *s)
+{
+    int w = 0;
+    for (; *s; s++)
+        w += FONT.glyphs[(uint8_t)*s & 127].advance;
+    return w;
+}
+
+int gfx_text(int x, int y, const char *s, uint8_t ramp_base)
+{
+    int x0 = x;
+    for (; *s; s++) {
+        const struct glyph *g = &FONT.glyphs[(uint8_t)*s & 127];
+        if (g->w && g->h)
+            expand(x + g->x, y + g->y, g->w, g->h, hr(font_ram + g->offset), (g->w + 1) / 2,
+                   ramp_base, 0);
+        x += g->advance;
+    }
+    return x - x0;
+}
+
+char *gfx_fmt_num(char *buf, uint32_t v)
+{
+    char tmp[11];
+    int n = 0;
+    do {
+        tmp[n++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v);
+    char *p = buf;
+    while (n)
+        *p++ = tmp[--n];
+    *p = 0;
+    return buf;
+}
+
+int gfx_num(int x, int y, uint32_t v, uint8_t ramp_base)
+{
+    char buf[12];
+    return gfx_text(x, y, gfx_fmt_num(buf, v), ramp_base);
+}
+
+static uint32_t font_bytes(void)
+{
+    uint32_t n = 0;
+    for (int c = 0; c < 128; c++) {
+        const struct glyph *g = &FONT.glyphs[c];
+        uint32_t end = g->offset + (uint32_t)g->h * ((g->w + 1u) / 2u);
+        if (end > n)
+            n = end;
+    }
+    return n;
+}
+
+/* Run the list being built (closed here), after `first` clears. */
+static void run(int first)
+{
+    struct blit *head;
+    if (first) {
+        for (int i = 0; i < first - 1; i++)
+            clears[cur][i].next = hr(&clears[cur][i + 1]);
+        clears[cur][first - 1].next = hr(&list[cur][0]);
+        head = &clears[cur][0];
+        if (!n_desc)
+            clears[cur][first - 1].ctrl |= LAST;
+    } else {
+        head = &list[cur][0];
+    }
+    if (n_desc)
+        list[cur][n_desc - 1].ctrl |= LAST;
+    __asm__ volatile ("" ::: "memory");           /* the descriptors written first */
+    blit_running = 1;
+    gfx_blits = (uint32_t)(first + n_desc);
+    t_run = UPTIME;
+    BLIT_HEAD = BLIT_HEAD_ADDR(hr(head));
+    cur ^= 1;
+    n_desc = 0;
+}
+
+void gfx_init(void)
+{
+    corners();
+    uint32_t n = font_bytes();
+    if (n > sizeof font_ram)
+        LOG("gfx: font %u bytes, room for %u", n, (uint32_t)sizeof font_ram);
+    for (uint32_t i = 0; i < n && i < sizeof font_ram; i++)
+        font_ram[i] = FONT.data[i];
+    OVERLAY_CTRL = 0;
+    pal(C_CLEAR, 0);
+    pal(C_PANEL, PANEL);
+    pal(C_BAR, BAR);
+    pal(C_CHIP, CHIP);
+    pal(C_RULE, lerp(PANEL, DIM, 5));
+    ramp(R_PANEL_EDGE, 0, PANEL);
+    ramp(R_TEXT, PANEL, TEXT);
+    ramp(R_DIM, PANEL, DIM);
+    ramp(R_ACCENT, PANEL, ACCENT);
+    ramp(R_BAR_EDGE, PANEL, BAR);
+    ramp(R_BAR_TEXT, BAR, TEXT);
+    ramp(R_CHIP_EDGE, BAR, CHIP);
+    ramp(R_CHIP_TEXT, CHIP, DARK);
+    ramp(R_GOOD, PANEL, GOOD);
+    ramp(R_WARN, PANEL, WARN);
+    OVERLAY_SIZE = OVERLAY_SIZE_WIDTH(GFX_W) | OVERLAY_SIZE_HEIGHT(GFX_H);
+    OVERLAY_POS = 0;
+    IRQ_CLEAR = IRQ_CLEAR_FRAME(1) | IRQ_CLEAR_BLIT(1);
+    IRQ_ENABLE = IRQ_ENABLE_FRAME(1) | IRQ_ENABLE_BLIT(1);
+    /* Both planes cleared, by the blitter. */
+    for (back = 0; back < 2; back++)
+        gfx_fill(0, 0, GFX_W, GFX_H, C_CLEAR);
+    run(0);
+    uint32_t end = deadline_ms(100);
+    while (blit_running && !time_after(end)) {}
+    if (blit_running)
+        LOG("gfx: blitter not done: status %x pending %x enable %x", BLIT_STATUS, IRQ_PENDING, IRQ_ENABLE);
+    blit_running = 0;
+    flip_pending = 0;
+    back = 1;
+    shown_plane = 0;
+}
+
+void gfx_irq(uint32_t pending)
+{
+    if (pending & IRQ_PENDING_FRAME_MASK)
+        frame_events++;
+    if (pending & IRQ_PENDING_BLIT_MASK) {
+        blit_running = 0;
+        gfx_blit_cycles = UPTIME - t_run;
+        if (flip_pending) {
+            OVERLAY_CTRL = flip_ctrl;          /* taken at the next frame's start */
+            flip_event = frame_events;
+            flip_pending = 0;
+        }
+    }
+}
+
+uint32_t gfx_frames(void) { return frame_events; }
+
+void gfx_begin(void)
+{
+    /* The plane to draw is free once the last chain has run, its flip written, and the
+     * display has taken the plane flipped to (if shown; if not, a frame start since). */
+    uint32_t end = deadline_ms(60);
+    while (!time_after(end)) {
+        if (blit_running || flip_pending)
+            continue;
+        if (overlay_ctrl_enable_get() ? overlay_shown_buffer_get() == (uint32_t)shown_plane
+                                      : frame_events != flip_event)
+            break;
+    }
+    n_scene = 0;
+    overflow = 0;
+    t_begin = UPTIME;
+}
+
+static int same(const struct rect *a, const struct rect *b)
+{
+    return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
+}
+
+void gfx_end(void)
+{
+    /* The panels the plane had and this scene has not, cleared first. */
+    int first = 0;
+    for (int i = 0; i < n_drawn[back]; i++) {
+        int kept = 0;
+        for (int j = 0; j < n_scene; j++)
+            kept |= same(&drawn[back][i], &scene[j]);
+        if (!kept) {
+            int x = drawn[back][i].x, y = drawn[back][i].y;
+            int w = drawn[back][i].w, h = drawn[back][i].h;
+            if (clip(&x, &y, &w, &h))
+                blit_fill(&clears[cur][first++], x, y, w, h, C_CLEAR);
+        }
+    }
+    for (int j = 0; j < n_scene; j++)
+        drawn[back][j] = scene[j];
+    n_drawn[back] = n_scene;
+    if (overflow)
+        LOG("gfx: more than %u blits in a scene", (uint32_t)MAX_DESC);
+    /* Show it when drawn (nothing at all: the overlay off, its memory bandwidth saved). */
+    int shown = n_scene != 0;
+    gfx_layout_cycles = UPTIME - t_begin;
+    flip_ctrl = OVERLAY_CTRL_ENABLE(shown) | OVERLAY_CTRL_BUFFER(back);
+    if (shown)
+        shown_plane = back;
+    if (first || n_desc) {
+        flip_pending = 1;
+        run(first);
+    } else {
+        OVERLAY_CTRL = flip_ctrl;
+        flip_event = frame_events;
+    }
+    back ^= 1;
+}

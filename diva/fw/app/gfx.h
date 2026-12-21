@@ -1,0 +1,47 @@
+/* The overlay: a full-screen 8-bit plane in the HyperRAM, two of them (one shown while the
+ * other is drawn), through a 256-entry ARGB palette blended over the picture.
+ *
+ * Drawing is in scenes: gfx_begin(), then panels and what is on them, then gfx_end(), which
+ * clears the panels the last scene in that plane had and this one does not, and shows it. Each
+ * scene is drawn whole. Panels must not overlap. */
+#pragma once
+#include <stdint.h>
+
+#define GFX_W 1280
+#define GFX_H 720
+
+/* Palette: single colours, and 16-entry ramps from one colour (entry 0) to another (15) for the
+ * text's and the corners' coverage. */
+enum {
+    C_CLEAR = 0, C_PANEL, C_BAR, C_CHIP, C_RULE,
+    R_PANEL_EDGE = 16,     /* clear → panel */
+    R_TEXT = 32,           /* panel → text */
+    R_DIM = 48,            /* panel → dim text */
+    R_ACCENT = 64,         /* panel → accent */
+    R_BAR_EDGE = 80,       /* panel → bar */
+    R_BAR_TEXT = 96,       /* bar → text */
+    R_CHIP_EDGE = 112,     /* bar → chip */
+    R_CHIP_TEXT = 128,     /* chip → its text */
+    R_GOOD = 144,          /* panel → green */
+    R_WARN = 160,          /* panel → red */
+};
+
+void gfx_init(void);
+/* From the interrupt handler: IrqPending's bits (frame, blit). */
+void gfx_irq(uint32_t pending);
+/* Frame starts seen (the display's vertical blanking), from the interrupt. */
+uint32_t gfx_frames(void);
+void gfx_begin(void);
+void gfx_end(void);
+
+/* A panel (rounded, on clear), recorded for clearing later. */
+void gfx_panel(int x, int y, int w, int h, int r);
+/* A rounded box on something already drawn: fill `fill`, corners `edge_ramp`. */
+void gfx_box(int x, int y, int w, int h, int r, uint8_t fill, uint8_t edge_ramp);
+void gfx_fill(int x, int y, int w, int h, uint8_t c);
+/* Text with its top-left at x, y in a ramp; returns its width. Align right: gfx_text_width. */
+int gfx_text(int x, int y, const char *s, uint8_t ramp);
+int gfx_text_width(const char *s);
+/* A decimal number, as text. */
+int gfx_num(int x, int y, uint32_t v, uint8_t ramp);
+char *gfx_fmt_num(char *buf, uint32_t v);
