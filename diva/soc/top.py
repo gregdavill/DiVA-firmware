@@ -177,6 +177,7 @@ class DiVASoC(Elaboratable):
         hr_arbiter.add(hr_test.bus)
         hr_arbiter.add(video.write_bus)
         hr_arbiter.add(video.read_bus)
+        hr_arbiter.add(video.overlay_bus)
         wiring.connect(m, system.hyperram, hr_cdc.bus)
         wiring.connect(m, hr_arbiter.bus, hr_core.bus)
         wiring.connect(m, system.hr_test, hr_test.ctrl)

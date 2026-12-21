@@ -8,10 +8,25 @@ from amaranth import *
 from amaranth.sim import Simulator
 
 from diva.blocks.display.timing import VideoTiming, TimingGenerator
-from diva.blocks.video.pipeline import VideoPipeline, FRAME_BASE, FRAME_STRIDE
+from diva.blocks.video.pipeline import VideoPipeline, FRAME_BASE, FRAME_STRIDE, OVERLAY_BASE
 
 TIMING = VideoTiming("small", 1e6, 32, 2, 2, 4, 20, 1, 1, 2)
 W, H = 8, 6
+# The overlay: OW × OH at (OX0, OY0), index (x + y) % 3: transparent, green, half blue.
+OW, OH, OX0, OY0 = 6, 4, 2, 5
+OV_PALETTE = {0: 0x00000000, 1: 0xFF00FF00, 2: 0x800000FF}
+
+
+def ov_index(x, y):
+    return (x + y) % 3
+
+
+def ov_blend(idx, under):
+    c = OV_PALETTE[idx]
+    a = c >> 24
+    a += a >> 7
+    fg = ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff)
+    return tuple(u + (((f - u) * a) >> 8) for f, u in zip(fg, under))
 
 
 class Harness(Elaboratable):
@@ -58,6 +73,10 @@ def test_pipeline(scale):
     rng = random.Random(7)
     sim.add_testbench(memory(v.write_bus, mem, rng), background=True)
     sim.add_testbench(memory(v.read_bus, mem, rng), background=True)
+    plane = [ov_index(n % OW, n // OW) for n in range(OW * OH)] + [0] * 3
+    ov_mem = {OVERLAY_BASE + n // 4: sum(plane[n + k] << (8 * k) for k in range(4))
+              for n in range(0, OW * OH, 4)}
+    sim.add_testbench(memory(v.overlay_bus, ov_mem, rng), background=True)
 
     frames = []
 
@@ -92,11 +111,22 @@ def test_pipeline(scale):
         ctx.set(c.pal_data, 0xFF0000)
         await ctx.tick()
         ctx.set(c.pal_we, 0)
+        for idx, argb in OV_PALETTE.items():
+            ctx.set(c.ov_pal_we, 1)
+            ctx.set(c.ov_pal_addr, idx)
+            ctx.set(c.ov_pal_data, argb)
+            await ctx.tick()
+        ctx.set(c.ov_pal_we, 0)
+        ctx.set(c.ov_width, OW)
+        ctx.set(c.ov_height, OH)
+        ctx.set(c.ov_x0, OX0)
+        ctx.set(c.ov_y0, OY0)
+        ctx.set(c.ov_enable, 1)
         ctx.set(c.enable, 1)
         await ctx.delay(10 * frame_s)
         for name in ("ingest_good", "ingest_bad", "written", "dropped", "read_frames",
                      "abandoned", "shown", "late", "restarts", "hist_frames", "hist_missed",
-                     "hist_min", "hist_max"):
+                     "hist_min", "hist_max", "ov_frames", "ov_late"):
             counts[name] = ctx.get(getattr(c, name))
         # The histogram (shift 8): bin y holds the W pixels of row y.
         bins = []
@@ -119,10 +149,17 @@ def test_pipeline(scale):
     assert (counts["hist_min"], counts["hist_max"]) == (0, (H - 1) << 8 | (W - 1))
     assert counts["bins"] == [W] * H + [0] * (8 - H)
 
-    def want(x, y):
+    assert counts["ov_frames"] >= 8 and counts["ov_late"] <= OH
+
+    def picture(x, y):
         if X0 <= x < X0 + W * scale and Y0 <= y < Y0 + H * scale:
             row = (y - Y0) // scale                 # x/y pattern, gain 64: grey = y
             return (0xFF, 0, 0) if row == 2 else (row, row, row)
         return (0, 0, 0)                            # the raster's own colour (none here)
+
+    def want(x, y):
+        if OX0 <= x < OX0 + OW and OY0 <= y < OY0 + OH:
+            return ov_blend(ov_index(x - OX0, y - OY0), picture(x, y))
+        return picture(x, y)
     good = [f for f in frames if all(f[k] == want(*k) for k in f)]
     assert len(good) >= 6 and frames[-1] in good

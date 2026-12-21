@@ -70,9 +70,10 @@ TIMING = VideoTiming("small", 1e6, 24, 2, 2, 4, 16, 1, 1, 2)
 
 
 class Raster(Elaboratable):
-    def __init__(self):
+    def __init__(self, bg=None, **kwargs):
         self.gen = TimingGenerator(TIMING)
-        self.comp = Compositor(TIMING, palette_domain="sync", fill_domain="sync")
+        self.comp = Compositor(TIMING, palette_domain="sync", fill_domain="sync", **kwargs)
+        self.bg = bg
 
     def elaborate(self, platform):
         m = Module()
@@ -82,6 +83,9 @@ class Raster(Elaboratable):
         m.d.sync += phase.eq(Mux(phase == 4, 0, phase + 1))
         m.d.comb += self.gen.ce.eq((phase == 0) | (phase == 2))   # 2 pixels in 5 cycles
         m.d.sync += self.comp.i.eq(self.gen.out)    # a stage, as ColourBars adds (valid too)
+        if self.bg:
+            m.d.sync += [self.comp.i.r.eq(self.bg[0]), self.comp.i.g.eq(self.bg[1]),
+                         self.comp.i.b.eq(self.bg[2])]
         c = self.comp
         m.d.comb += [c.fill_start.eq(c.request), c.fill_width.eq(c.width),
                      c.fill_height.eq(c.height)]
@@ -92,10 +96,23 @@ def value(sx, sy):
     return (sy * 16 + sx + 1) & 0xff
 
 
-@pytest.mark.parametrize("scale", [1, 2])
-def test_compositor(scale):
+def argb(v):
+    return ((v * 37) & 0xff) << 24 | v << 16 | (255 - v) << 8 | (v ^ 0x55)
+
+
+def blend(v, under):
+    c = argb(v)
+    a = c >> 24
+    a += a >> 7
+    fg = ((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff)
+    return tuple(u + (((f - u) * a) >> 8) for f, u in zip(fg, under))
+
+
+@pytest.mark.parametrize("scale,indexed", [(1, False), (2, False), (1, True)])
+def test_compositor(scale, indexed):
     W, H, X0, Y0 = 8, 6, 4, 2
-    dut = Raster()
+    BG = (10, 200, 77)
+    dut = Raster(bg=BG if indexed else None, indexed=indexed)
     c = dut.comp
     sim = Simulator(dut)
     sim.add_clock(1e-6)
@@ -120,13 +137,20 @@ def test_compositor(scale):
         cur = {}
         async for _, _, o in ctx.tick().sample(c.o):
             if o.valid and o.de:
-                cur[(o.x, o.y)] = o.r
+                cur[(o.x, o.y)] = (o.r, o.g, o.b) if indexed else o.r
                 if o.x == TIMING.h_active - 1 and o.y == TIMING.v_active - 1:
                     frames_out.append(cur)
                     cur = {}
     sim.add_process(sink)
 
     async def tb(ctx):
+        if indexed:
+            for v in range(256):
+                ctx.set(c.pal_we, 1)
+                ctx.set(c.pal_addr, v)
+                ctx.set(c.pal_data, argb(v))
+                await ctx.tick()
+            ctx.set(c.pal_we, 0)
         ctx.set(c.enable, 1)
         ctx.set(c.width, W)
         ctx.set(c.height, H)
@@ -149,5 +173,8 @@ def test_compositor(scale):
     for f in frames_out[1:]:
         for (x, y), r in f.items():
             inside = X0 <= x < X0 + W * scale and Y0 <= y < Y0 + H * scale
-            want = value((x - X0) // scale, (y - Y0) // scale) if inside else 0
+            if indexed:
+                want = blend(value(x - X0, y - Y0), BG) if inside else BG
+            else:
+                want = value((x - X0) // scale, (y - Y0) // scale) if inside else 0
             assert r == want, (x, y, r, want)

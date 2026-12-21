@@ -21,6 +21,7 @@ from amaranth.lib.wiring import In, Out
 from diva.blocks.display.timing import PixelLayout
 
 from .ecp5_ram import BlockRAM
+from .ecp5_dsp import Multiplier
 from .stream import raw_stream, grey_stream, GreyPixel
 
 __all__ = ["ToneMap", "Compositor"]
@@ -98,14 +99,22 @@ class Compositor(wiring.Component):
     """Fills a two-line buffer from the grey stream (in `fill`, the memory's domain) and draws
     it in the raster (in `sync`, the pixel stream's). The line buffer is the crossing: the two
     sides exchange only line counts, Gray coded -- lines filled, and the line on show -- so
-    each side sees the other's late, which only makes it more careful."""
+    each side sees the other's late, which only makes it more careful.
 
-    LATENCY = 3
+    `indexed`: an overlay. The line buffer holds the stream's values as indices, and the
+    display side looks them up in a palette of 256 ARGB colours (alpha 255 opaque, 0
+    transparent), blended over the raster; a late line is not drawn. The palette is then
+    written as `pal_data` = 0xAARRGGBB."""
+
     LATE_COLOUR = (0xff, 0x00, 0xff)
-    MAX_WIDTH = 1024
 
-    def __init__(self, timing, *, palette_domain="cpu", fill_domain="fill"):
+    def __init__(self, timing, *, palette_domain="cpu", fill_domain="fill", max_width=1024,
+                 indexed=False):
         self.timing = timing
+        self.MAX_WIDTH = max_width
+        self.indexed = indexed
+        self.LATENCY = 8 if indexed else 3
+        self._aw = (max_width - 1).bit_length()
         self._pal_domain = palette_domain
         self._fill = fill_domain
         super().__init__({
@@ -126,7 +135,7 @@ class Compositor(wiring.Component):
             # The palette's write port, in `palette_domain`.
             "pal_we":   In(1),
             "pal_addr": In(8),
-            "pal_data": In(24),
+            "pal_data": In(32 if indexed else 24),
             # Counters (frames and late in `sync`, restarts in the fill domain).
             "frames":   Out(16),                 # frames drawn whole
             "late":     Out(16),                 # lines drawn late
@@ -143,12 +152,24 @@ class Compositor(wiring.Component):
 
         # The palette is applied as lines are filled, so the line buffer holds colours and the
         # fast side only reads it.
-        m.submodules.lines = lines = BlockRAM(24, w_domain=fd, r_domain="sync")
-        m.submodules.palette = pal = Memory(shape=24, depth=256,
-                                            init=[n * 0x010101 for n in range(256)])
-        pw = pal.write_port(domain=self._pal_domain)
-        pr = pal.read_port(domain=fd)
-        m.d.comb += [pw.en.eq(self.pal_we), pw.addr.eq(self.pal_addr), pw.data.eq(self.pal_data)]
+        aw = self._aw
+        if self.indexed:
+            # Indices in the line buffer; the palette on the display side.
+            m.submodules.lines = lines = BlockRAM(8, w_domain=fd, r_domain="sync",
+                                                  depth=2 << aw)
+            m.submodules.palette = pal = BlockRAM(32, w_domain=self._pal_domain,
+                                                  r_domain="sync", depth=1024)
+            m.d.comb += [pal.w_en.eq(self.pal_we), pal.w_addr.eq(self.pal_addr),
+                         pal.w_data.eq(self.pal_data)]
+        else:
+            m.submodules.lines = lines = BlockRAM(24, w_domain=fd, r_domain="sync",
+                                                  depth=2 << aw)
+            m.submodules.palette = pal = Memory(shape=24, depth=256,
+                                                init=[n * 0x010101 for n in range(256)])
+            pw = pal.write_port(domain=self._pal_domain)
+            pr = pal.read_port(domain=fd)
+            m.d.comb += [pw.en.eq(self.pal_we), pw.addr.eq(self.pal_addr),
+                         pw.data.eq(self.pal_data)]
 
         # --- Line counts across: filled (fill → display), shown (display → fill).
         filled = Signal(11)               # source lines in the buffer, this frame
@@ -250,7 +271,7 @@ class Compositor(wiring.Component):
                     m.d.sync += [h_in.eq(1), half.eq(1), sx.eq(cur_sx)]
                 with m.Else():
                     m.d.sync += [h_in.eq(~cur_last), half.eq(0), sx.eq(cur_sx + 1)]
-        m.d.comb += lines.r_addr.eq(Cat(cur_sx[:10], disp_line[0]))
+        m.d.comb += lines.r_addr.eq(Cat(cur_sx[:aw], disp_line[0]))
         in_win = cur_in & v_in
 
         # --- The fill side: source lines into the buffer, up to one ahead of the display.
@@ -262,13 +283,17 @@ class Compositor(wiring.Component):
         px = g.payload
         # A pixel taken looks up its colour, which is written a cycle later.
         wr_en = Signal()
-        wr_addr = Signal(11)
+        wr_addr = Signal(aw + 1)
         wr_en_d = Signal()
-        wr_addr_d = Signal(11)
-        m.d.comb += pr.addr.eq(px.value)
+        wr_addr_d = Signal(aw + 1)
         m.d[fd] += [wr_en_d.eq(wr_en), wr_addr_d.eq(wr_addr)]
-        m.d.comb += [lines.w_en.eq(wr_en_d), lines.w_addr.eq(wr_addr_d),
-                     lines.w_data.eq(pr.data)]
+        m.d.comb += [lines.w_en.eq(wr_en_d), lines.w_addr.eq(wr_addr_d)]
+        if self.indexed:
+            value_d = Signal(8)
+            m.d[fd] += value_d.eq(px.value)
+            m.d.comb += lines.w_data.eq(value_d)
+        else:
+            m.d.comb += [pr.addr.eq(px.value), lines.w_data.eq(pr.data)]
         with m.If(self.fill_start):
             m.d[fd] += [fill_on.eq(0), filled.eq(0), room.eq(0)]
         # Before a frame's `first`, pixels are discarded; a `first` is taken at any time.
@@ -282,11 +307,15 @@ class Compositor(wiring.Component):
                 with m.If(self.fill_width == 1):
                     m.d[fd] += [fill_x.eq(0), filled.eq(1)]
             with m.Elif(fill_on):
-                m.d.comb += [wr_en.eq(1), wr_addr.eq(Cat(fill_x[:10], filled[0]))]
+                m.d.comb += [wr_en.eq(1), wr_addr.eq(Cat(fill_x[:aw], filled[0]))]
                 with m.If(fill_x == self.fill_width - 1):
                     m.d[fd] += [fill_x.eq(0), filled.eq(filled + 1), room.eq(0)]
                 with m.Else():
                     m.d[fd] += fill_x.eq(fill_x + 1)
+
+        if self.indexed:
+            self._blend(m, lines, pal, in_win, late_line)
+            return m
 
         # --- Output: line buffer, register, colour.
         pipe = [Signal(PixelLayout(), name=f"s{n}") for n in range(2)]
@@ -303,3 +332,34 @@ class Compositor(wiring.Component):
             with m.Else():
                 m.d.sync += [self.o.r.eq(rgb[16:]), self.o.g.eq(rgb[8:16]), self.o.b.eq(rgb[:8])]
         return m
+
+    def _blend(self, m, lines, pal, in_win, late_line):
+        """Line buffer (2 cycles), palette (2), then `under + (colour − under)·α / 256` per
+        channel over four: the difference, the product (two, in the DSP's registers), the
+        sum."""
+        n = 4
+        pipe = [Signal(PixelLayout(), name=f"s{k}") for k in range(n)]
+        draw = [Signal(name=f"draw{k}") for k in range(n)]
+        m.d.sync += [pipe[0].eq(self.i), draw[0].eq(in_win & ~late_line)]
+        for k in range(1, n):
+            m.d.sync += [pipe[k].eq(pipe[k - 1]), draw[k].eq(draw[k - 1])]
+        m.d.comb += pal.r_addr.eq(lines.r_data)
+        argb = pal.r_data                         # with pipe[3], draw[3]
+        under = pipe[n - 1]
+        alpha = argb[24:32]
+        a = Signal(9)
+        m.d.sync += a.eq(Mux(draw[n - 1], alpha + alpha[7], 0))   # 0..256
+        chans = (("r", 16), ("g", 8), ("b", 0))
+        diff = {c: Signal(signed(9), name=f"d_{c}") for c, _ in chans}
+        for c, lsb in chans:
+            m.d.sync += diff[c].eq(argb[lsb:lsb + 8] - getattr(under, c))
+        p5, p6, p7 = (Signal(PixelLayout(), name=f"u{k}") for k in (5, 6, 7))
+        m.d.sync += [p5.eq(under), p6.eq(p5), p7.eq(p6)]
+        prod = {}
+        for c, _ in chans:
+            mul = m.submodules[f"mul_{c}"] = Multiplier(9, 10)
+            m.d.comb += [mul.a.eq(diff[c]), mul.b.eq(a)]
+            prod[c] = mul.p
+        m.d.sync += self.o.eq(p7)
+        for c, _ in chans:
+            m.d.sync += getattr(self.o, c).eq(getattr(p7, c) + (prod[c] >> 8))
