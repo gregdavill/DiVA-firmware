@@ -105,7 +105,8 @@ class DiVASystem(wiring.Component):
     boson_tx:     Out(1, init=1)
     boson_rx:     In(1, init=1)
 
-    TIMEOUT = 256   # sync cycles before an access with no ack is ended
+    TIMEOUT = 8192  # sync cycles (137 us) before an access with no ack is ended: well over
+                    # a HyperRAM access queued behind every video engine's burst (~10 us)
 
     def __init__(self, *, git_rev=0, boot_image=()):
         self._git_rev = git_rev

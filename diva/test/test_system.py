@@ -111,8 +111,9 @@ class SystemBusTest(unittest.TestCase):
 
     def test_unmapped_reads_zero_and_counts(self):
         async def tb(ctx, bus):
-            self.assertEqual(await access(ctx, bus, 0x1000_0000), 0)
-            await access(ctx, bus, 0x2000_0000, write=1)
+            wait = DiVASystem.TIMEOUT + 100
+            self.assertEqual(await access(ctx, bus, 0x1000_0000, max_cycles=wait), 0)
+            await access(ctx, bus, 0x2000_0000, write=1, max_cycles=wait)
             self.assertEqual(await access(ctx, bus, REG["BusErrors"]), 2)
             # The bus still works afterwards.
             self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
