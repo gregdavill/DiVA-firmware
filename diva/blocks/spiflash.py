@@ -94,7 +94,9 @@ class SPIFlash(wiring.Component):
                 with m.Elif(req & bus.we):
                     m.d.comb += bus.ack.eq(1)
                 with m.Elif(req & is_open & (bus.adr == next_adr)):
-                    m.d.sync += [bits.eq(0), phase.eq(0), idle.eq(0)]
+                    # Carrying on: chip select stays low, even when this is the cycle the
+                    # idle release (above) would have ended the read.
+                    m.d.sync += [bits.eq(0), phase.eq(0), idle.eq(0), x_cs.eq(1), is_open.eq(1)]
                     m.next = "DATA"
                 with m.Elif(req & is_open):
                     m.d.sync += [x_cs.eq(0), is_open.eq(0), bits.eq(0)]

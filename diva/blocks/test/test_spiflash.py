@@ -115,3 +115,20 @@ def test_bitbang_takes_the_pins():
     assert out["read"] == 0
     assert out["after"] == word(4)
     assert model.commands[-1] == (0x0B, 4)    # the open read was closed, so a new command
+
+
+def test_sequential_read_at_the_release():
+    """A sequential read arriving on any cycle around the idle release (the race where the
+    release closed chip select under a read carrying on) reads the right word."""
+    gaps = range(SPIFlash.IDLE_RELEASE - 6, SPIFlash.IDLE_RELEASE + 4)
+
+    async def body(read, ctx, dut, out):
+        out["words"] = []
+        for n, gap in enumerate(gaps):
+            base = 0x60 * n
+            await read(base)
+            for _ in range(gap):
+                await ctx.tick()
+            out["words"].append(await read(base + 1))
+    _, out = run(body)
+    assert out["words"] == [word(4 * (0x60 * n + 1)) for n in range(len(gaps))]
