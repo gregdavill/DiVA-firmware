@@ -33,6 +33,7 @@ static int n_desc, cur;
 static int overflow;
 
 /* Resources for the blitter: the font's coverage and the corners', in 4-bit rows. */
+int gfx_w = GFX_MAX_W, gfx_h = GFX_MAX_H;
 static uint8_t font_ram[8192];
 static uint8_t mono_ram[4096];
 static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
@@ -139,10 +140,10 @@ static struct blit *next_desc(void)
 static void blit_fill(struct blit *d, int x, int y, int w, int h, uint8_t c)
 {
     d->ctrl = OP_FILL;
-    d->dst = plane_off(back) + (uint32_t)(y * GFX_W + x);
+    d->dst = plane_off(back) + (uint32_t)(y * gfx_w + x);
     d->src = 0;
     d->size = (uint32_t)w | (uint32_t)h << 16;
-    d->strides = GFX_W;
+    d->strides = gfx_w;
     d->value = c;
 }
 
@@ -150,8 +151,8 @@ static int clip(int *x, int *y, int *w, int *h)
 {
     if (*x < 0) { *w += *x; *x = 0; }
     if (*y < 0) { *h += *y; *y = 0; }
-    if (*x + *w > GFX_W) *w = GFX_W - *x;
-    if (*y + *h > GFX_H) *h = GFX_H - *y;
+    if (*x + *w > gfx_w) *w = gfx_w - *x;
+    if (*y + *h > gfx_h) *h = gfx_h - *y;
     return *w > 0 && *h > 0;
 }
 
@@ -168,16 +169,16 @@ void gfx_fill(int x, int y, int w, int h, uint8_t c)
 static void expand(int x, int y, int w, int h, uint32_t src, int stride, uint8_t base,
                    uint32_t flags)
 {
-    if (x < 0 || y < 0 || x + w > GFX_W || y + h > GFX_H || w <= 0 || h <= 0)
+    if (x < 0 || y < 0 || x + w > gfx_w || y + h > gfx_h || w <= 0 || h <= 0)
         return;                                  /* (text and corners are not clipped) */
     struct blit *d = next_desc();
     if (!d)
         return;
     d->ctrl = OP_EXPAND4 | flags;
-    d->dst = plane_off(back) + (uint32_t)(y * GFX_W + x);
+    d->dst = plane_off(back) + (uint32_t)(y * gfx_w + x);
     d->src = src;
     d->size = (uint32_t)w | (uint32_t)h << 16;
-    d->strides = GFX_W | (uint32_t)stride << 16;
+    d->strides = gfx_w | (uint32_t)stride << 16;
     d->value = base;
 }
 
@@ -315,15 +316,29 @@ void gfx_init(void)
     ramp(R_CHIP_TEXT, CHIP, DARK);
     ramp(R_GOOD, PANEL, GOOD);
     ramp(R_WARN, PANEL, WARN);
-    OVERLAY_SIZE = OVERLAY_SIZE_WIDTH(GFX_W) | OVERLAY_SIZE_HEIGHT(GFX_H);
     OVERLAY_POS = 0;
     IRQ_CLEAR = IRQ_CLEAR_FRAME(1) | IRQ_CLEAR_BLIT(1);
     IRQ_ENABLE = IRQ_ENABLE_FRAME(1) | IRQ_ENABLE_BLIT(1);
-    /* Both planes cleared, by the blitter. */
-    for (back = 0; back < 2; back++)
-        gfx_fill(0, 0, GFX_W, GFX_H, C_CLEAR);
-    run(0);
+    gfx_resize(gfx_w, gfx_h);
+}
+
+void gfx_resize(int w, int h)
+{
+    /* The last chain done, and the overlay off while the planes change shape. */
     uint32_t end = deadline_ms(100);
+    while ((blit_running || flip_pending) && !time_after(end)) {}
+    OVERLAY_CTRL = 0;
+    gfx_w = w < GFX_MAX_W ? w : GFX_MAX_W;
+    gfx_h = h < GFX_MAX_H ? h : GFX_MAX_H;
+    OVERLAY_SIZE = OVERLAY_SIZE_WIDTH(gfx_w) | OVERLAY_SIZE_HEIGHT(gfx_h);
+    /* Both planes cleared, by the blitter. */
+    n_desc = 0;
+    for (back = 0; back < 2; back++) {
+        gfx_fill(0, 0, gfx_w, gfx_h, C_CLEAR);
+        n_drawn[back] = 0;
+    }
+    run(0);
+    end = deadline_ms(100);
     while (blit_running && !time_after(end)) {}
     if (blit_running)
         LOG("gfx: blitter not done: status %x pending %x enable %x", BLIT_STATUS, IRQ_PENDING, IRQ_ENABLE);

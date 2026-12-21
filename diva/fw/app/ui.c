@@ -9,7 +9,6 @@
 #include "timing.h"
 
 static const char *const OFF_ON[] = { "Off", "On" };
-static const char *const ZOOM[] = { "1x", "2x" };
 
 struct item {
     const char *label;
@@ -19,14 +18,18 @@ struct item {
     void (*apply)(void);
 };
 
-static const struct item ITEMS[] = {
+static struct item ITEMS[] = {
     { "Colour palette", PALETTE_NAMES, N_PALETTES, &settings.palette, app_apply_palette },
     { "Contrast",       AGC_NAMES,     N_AGC,      &settings.agc,     app_apply_agc },
-    { "Zoom",           ZOOM,          2,          &settings.zoom,    app_apply_zoom },
+    { "Scaling",        SCALE_NAMES,   N_SCALE,    &settings.scaling, app_apply_scaling },
+    { "Smoothing",      OFF_ON,        2,          &settings.smooth,  app_apply_scaling },
+    { "Output",         OUTPUT_NAMES,  0,          &settings.output,  app_apply_output },
     { "Averager",       OFF_ON,        2,          &settings.averager, app_apply_averager },
-    { "Flat field correction", 0,      0,          0,                 app_run_ffc },
-    { "Status panel",   OFF_ON,        2,          &settings.debug,   app_apply_debug },
+    { "Auto FFC",       FFC_NAMES,     N_FFC,      &settings.ffc,     app_apply_ffc },
+    { "Run FFC now",    0,             0,          0,                 app_run_ffc },
+    { "Status",         STATUS_NAMES,  N_STATUS,   &settings.status,  app_apply_debug },
 };
+#define OUTPUT_ITEM 4
 #define N_ITEMS (sizeof ITEMS / sizeof ITEMS[0])
 
 enum { HIDDEN, BROWSE, EDIT };
@@ -41,7 +44,13 @@ static uint32_t status_frame;
 
 #define MENU_IDLE_MS 20000u
 
-void ui_init(void) { dirty = 1; }
+void ui_init(void)
+{
+    ITEMS[OUTPUT_ITEM].count = app_output_count();
+    dirty = 1;
+}
+
+static uint8_t last_status = STATUS_PANEL;
 
 void ui_toast(const char *msg, uint32_t num, uint32_t ms)
 {
@@ -71,8 +80,10 @@ void ui_event(uint32_t ev)
     case HIDDEN:
         if (ev & BTN_A_HOLD)
             state = BROWSE;
-        else if (ev & BTN_B_HOLD) {
-            settings.debug ^= 1;
+        else if (ev & BTN_B_HOLD) {          /* the status readout on and off */
+            if (settings.status)
+                last_status = settings.status;
+            settings.status = settings.status ? STATUS_OFF : last_status;
             app_apply_debug();
         }
         break;
@@ -82,7 +93,7 @@ void ui_event(uint32_t ev)
         if ((ev & BTN_B_PRESS) && sel + 1 < N_ITEMS)
             sel++;
         if (ev & BTN_A_HOLD) {
-            if (ITEMS[sel].count)
+            if (ITEMS[sel].names)
                 state = EDIT;
             else
                 ITEMS[sel].apply();
@@ -105,20 +116,24 @@ void ui_event(uint32_t ev)
 
 /* ---- Drawing ---- */
 
-#define MENU_W   360
-#define TITLE_H  34
-#define ROW_H    26
-#define FOOT_H   28
-#define PAD      14             /* text from a panel's edge */
+#define MENU_W   400
+#define STATUS_RIGHT (16 + 264)  /* the status panel's right edge */
+#define TITLE_H  40
+#define ROW_H    30
+#define FOOT_H   32
+#define PAD      16             /* text from a panel's edge */
+#define TEXT_DY  6              /* text's top in a row */
 
 static void draw_menu(void)
 {
     int h = TITLE_H + (int)N_ITEMS * ROW_H + FOOT_H;
-    int x = (GFX_W - MENU_W) / 2, y = (GFX_H - h) / 2;
+    int x = (gfx_w - MENU_W) / 2, y = (gfx_h - h) / 2;
+    if (settings.status == STATUS_PANEL && x < STATUS_RIGHT + 16)
+        x = STATUS_RIGHT + 16;                /* beside the status panel (panels never overlap) */
     gfx_panel(x, y, MENU_W, h, 8);
-    gfx_text(x + PAD, y + 10, "Settings", R_TEXT);
+    gfx_text(x + PAD, y + 11, "Settings", R_TEXT);
     const char *brand = "DiVA";
-    gfx_text(x + MENU_W - PAD - gfx_text_width(brand), y + 10, brand, R_DIM);
+    gfx_text(x + MENU_W - PAD - gfx_text_width(brand), y + 11, brand, R_DIM);
     gfx_fill(x + 8, y + TITLE_H - 3, MENU_W - 16, 1, C_RULE);
 
     for (unsigned i = 0; i < N_ITEMS; i++) {
@@ -127,8 +142,8 @@ static void draw_menu(void)
         int on = i == sel;
         if (on)
             gfx_box(x + 6, ry + 1, MENU_W - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
-        gfx_text(x + PAD, ry + 5, it->label, on ? R_BAR_TEXT : R_TEXT);
-        const char *v = it->count ? it->names[*it->value] : SYM_RIGHT;
+        gfx_text(x + PAD, ry + TEXT_DY, it->label, on ? R_BAR_TEXT : R_TEXT);
+        const char *v = it->names ? it->names[*it->value] : SYM_RIGHT;
         int vw = gfx_text_width(v);
         int vx = x + MENU_W - PAD - vw;
         if (on && state == EDIT) {
@@ -136,21 +151,21 @@ static void draw_menu(void)
             int cw = vw + 2 * aw + 20;
             int cx = x + MENU_W - 9 - cw;
             gfx_box(cx, ry + 3, cw, ROW_H - 6, 4, C_CHIP, R_CHIP_EDGE);
-            gfx_text(cx + 5, ry + 5, SYM_LEFT, R_CHIP_TEXT);
-            gfx_text(cx + 10 + aw, ry + 5, v, R_CHIP_TEXT);
-            gfx_text(cx + cw - 5 - aw, ry + 5, SYM_RIGHT, R_CHIP_TEXT);
+            gfx_text(cx + 5, ry + TEXT_DY, SYM_LEFT, R_CHIP_TEXT);
+            gfx_text(cx + 10 + aw, ry + TEXT_DY, v, R_CHIP_TEXT);
+            gfx_text(cx + cw - 5 - aw, ry + TEXT_DY, SYM_RIGHT, R_CHIP_TEXT);
         } else {
-            gfx_text(vx, ry + 5, v, on ? R_BAR_TEXT : (it->count ? R_ACCENT : R_DIM));
+            gfx_text(vx, ry + TEXT_DY, v, on ? R_BAR_TEXT : (it->names ? R_ACCENT : R_DIM));
         }
     }
     int fy = y + h - FOOT_H;
     gfx_fill(x + 8, fy + 2, MENU_W - 16, 1, C_RULE);
     const char *help = state == EDIT ? "A / B  change     hold B  done"
                                      : "A / B  move     hold A  change     hold B  close";
-    gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 8, help, R_DIM);
+    gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 9, help, R_DIM);
 }
 
-#define LINE_H 18
+#define LINE_H 21
 
 /* A label and a value (text, or a number) on a status line, the value right-aligned in the
  * monospaced font so that it keeps its place as it changes. */
@@ -225,49 +240,106 @@ static char *fmt_dk(char *buf, uint32_t dk)
     return buf;
 }
 
-static void draw_status(void)
+/* The readouts: a label, and a value (text, or a number) in a ramp. */
+struct readout {
+    const char *label, *text;
+    uint32_t num;
+    uint8_t ramp;
+};
+#define MAX_READOUTS 12
+
+static int readouts(struct readout *r, char bufs[][28], int bar)
 {
+    int n = 0;
     int telem = have_camera && camera.telemetry;
-    int rows = telem ? 11 : 8;
-    int x = 16, y = 16, w = 224, h = 30 + rows * LINE_H + 8;
-    gfx_panel(x, y, w, h, 8);
-    gfx_text(x + 12, y + 8, "Status", R_TEXT);
-    gfx_fill(x + 8, y + 28, w - 16, 1, C_RULE);
-    int ly = y + 33, lx = x + 12, lw = w - 24;
-    ly = line(lx, ly, lw, "Camera", have_camera ? (camera.width == 640 ? (camera.ext_sync ? "Boson 640, synced" : "Boson 640")
-                                                                   : (camera.ext_sync ? "Boson 320, synced" : "Boson 320"))
-                                                : "none", 0, have_camera ? R_GOOD : R_WARN);
-    ly = line(lx, ly, lw, "Display frame", 0, gfx_frames(), R_TEXT);
+#define ADD(l, t, v, c) (r[n] = (struct readout){ (l), (t), (v), (c) }, n++)
+    if (!bar || !have_camera)
+        ADD("Camera", have_camera ? (camera.width == 640 ? (camera.ext_sync ? "Boson 640, synced" : "Boson 640")
+                                                        : (camera.ext_sync ? "Boson 320, synced" : "Boson 320"))
+                                  : "none", 0, have_camera ? R_GOOD : R_WARN);
+    ADD(bar ? "Display" : "Display frame", 0, gfx_frames(), R_TEXT);
     if (telem) {
         struct boson_telem t;
-        char buf[24];
         boson_telemetry(&t);
-        ly = line(lx, ly, lw, "Camera frame", 0, t.frame, R_TEXT);
-        ly = line(lx, ly, lw, "Sensor", fmt_dk(buf, t.fpa_dk), 0, R_TEXT);
+        ADD(bar ? "Camera" : "Camera frame", 0, t.frame, R_TEXT);
+        ADD("Sensor", fmt_dk(bufs[0], t.fpa_dk), 0, R_TEXT);
+        int32_t age = app_ffc_age_s();
         if (t.ffc_state == 2)
-            ly = line(lx, ly, lw, "Last FFC", "now", 0, R_ACCENT);
+            ADD("Last FFC", "now", 0, R_ACCENT);
+        else if (age < 0)
+            ADD("Last FFC", "never", 0, R_TEXT);
         else {
-            /* the time since, at 60 frames a second */
-            uint32_t sec = (t.frame - t.ffc_frame) / 60;
-            gfx_fmt_num(buf, sec < 120 ? sec : sec / 60);
-            put(buf, sec < 120 ? " s ago" : " min ago");
-            ly = line(lx, ly, lw, "Last FFC", t.ffc_state ? buf : "never", 0, R_TEXT);
+            uint32_t sec = (uint32_t)age;
+            bufs[1][0] = 0;
+            gfx_fmt_num(bufs[1], sec < 120 ? sec : sec / 60);
+            put(bufs[1], sec < 120 ? " s ago" : " min ago");
+            ADD("Last FFC", bufs[1], 0, R_TEXT);
         }
     }
-    ly = line(lx, ly, lw, "Camera frames", 0, boson_status_frames_get(), R_TEXT);
-    ly = line(lx, ly, lw, "Shown", 0, video_show_shown_get(), R_TEXT);
-    char pair[28];
+    if (!bar)
+        ADD("Camera frames", 0, boson_status_frames_get(), R_TEXT);
+    ADD("Shown", 0, video_show_shown_get(), R_TEXT);
     uint32_t late = count_since(C_LATE), dropped = count_since(C_DROPPED);
-    pair[0] = 0;
-    put(put(gfx_fmt_num(pair, late), " / "), gfx_fmt_num(pair + 20, dropped));
-    ly = line(lx, ly, lw, "Late / dropped", pair, 0, late | dropped ? R_WARN : R_TEXT);
+    bufs[2][0] = 0;
+    put(put(gfx_fmt_num(bufs[2], late), " / "), gfx_fmt_num(bufs[3], dropped));
+    ADD("Late / dropped", bufs[2], 0, late | dropped ? R_WARN : R_TEXT);
     uint32_t skipped = count_since(C_SKIPPED), repeated = count_since(C_REPEATED);
-    put(put(gfx_fmt_num(pair, skipped), " / "), gfx_fmt_num(pair + 20, repeated));
-    ly = line(lx, ly, lw, "Skipped / repeated",
-              pair, 0, skipped | repeated ? R_WARN : R_TEXT);
-    const struct agc_stats *a = agc_stats();
-    ly = line(lx, ly, lw, "Range low", 0, a->lo, R_TEXT);
-    line(lx, ly, lw, "Range high", 0, a->hi, R_TEXT);
+    bufs[4][0] = 0;
+    put(put(gfx_fmt_num(bufs[4], skipped), " / "), gfx_fmt_num(bufs[5], repeated));
+    ADD(bar ? "Skipped / rep." : "Skipped / repeated", bufs[4], 0,
+        skipped | repeated ? R_WARN : R_TEXT);
+    if (!bar) {
+        const struct agc_stats *a = agc_stats();
+        ADD("Range low", 0, a->lo, R_TEXT);
+        ADD("Range high", 0, a->hi, R_TEXT);
+    }
+#undef ADD
+    return n;
+}
+
+static void draw_status(void)
+{
+    struct readout r[MAX_READOUTS];
+    char bufs[6][28];
+    int n = readouts(r, bufs, 0);
+    int x = 16, y = 16, w = 264, h = 34 + n * LINE_H + 8;
+    gfx_panel(x, y, w, h, 8);
+    gfx_text(x + 12, y + 8, "Status", R_TEXT);
+    gfx_fill(x + 8, y + 31, w - 16, 1, C_RULE);
+    int ly = y + 37, lx = x + 12, lw = w - 24;
+    for (int i = 0; i < n; i++)
+        ly = line(lx, ly, lw, r[i].label, r[i].text, r[i].num, r[i].ramp);
+}
+
+/* The frame counters along the top or the bottom of the screen: as many rows as they need,
+ * each readout "label value", the value in the monospaced font. */
+#define BAR_GAP   28
+#define BAR_EDGE  12
+static void draw_bar(int bottom)
+{
+    struct readout r[MAX_READOUTS];
+    char bufs[6][28], nums[MAX_READOUTS][12];
+    int n = readouts(r, bufs, 1);
+    int rx[MAX_READOUTS], row[MAX_READOUTS], rows = 1, cx = BAR_EDGE;
+    for (int i = 0; i < n; i++) {
+        if (!r[i].text)
+            r[i].text = gfx_fmt_num(nums[i], r[i].num);
+        int w = gfx_text_width(r[i].label) + 8 + gfx_mono_width(r[i].text);
+        if (cx > BAR_EDGE && cx + w > gfx_w - BAR_EDGE) {
+            rows++;
+            cx = BAR_EDGE;
+        }
+        rx[i] = cx;
+        row[i] = rows - 1;
+        cx += w + BAR_GAP;
+    }
+    int h = rows * LINE_H + 10, y = bottom ? gfx_h - h : 0;
+    gfx_panel(0, y, gfx_w, h, 0);
+    for (int i = 0; i < n; i++) {
+        int ty = y + 5 + row[i] * LINE_H;
+        int lw = gfx_text(rx[i], ty, r[i].label, R_DIM);
+        gfx_mono(rx[i] + lw + 8, ty, r[i].text, r[i].ramp);
+    }
 }
 
 static void draw_toast(void)
@@ -275,18 +347,20 @@ static void draw_toast(void)
     char num[12];
     const char *n = toast_num != NO_NUM ? gfx_fmt_num(num, toast_num) : "";
     int tw = gfx_text_width(toast_msg) + (*n ? 6 + gfx_mono_width(n) : 0);
-    int w = tw + 2 * PAD, h = 30, x = (GFX_W - w) / 2, y = GFX_H - 80;
+    int w = tw + 2 * PAD, h = 34, x = (gfx_w - w) / 2, y = gfx_h - 90;
     gfx_panel(x, y, w, h, 8);
-    int tx = x + PAD + gfx_text(x + PAD, y + 7, toast_msg, R_TEXT);
+    int tx = x + PAD + gfx_text(x + PAD, y + 8, toast_msg, R_TEXT);
     if (*n)
-        gfx_mono(tx + 6, y + 7, n, R_ACCENT);
+        gfx_mono(tx + 6, y + 8, n, R_ACCENT);
 }
 
 void ui_redraw(void)
 {
     gfx_begin();
-    if (settings.debug)
+    if (settings.status == STATUS_PANEL)
         draw_status();
+    else if (settings.status == STATUS_TOP || settings.status == STATUS_BOTTOM)
+        draw_bar(settings.status == STATUS_BOTTOM);
     if (state != HIDDEN)
         draw_menu();
     if (toast_on)
@@ -306,7 +380,7 @@ void ui_poll(void)
         dirty = 1;
     }
     /* The status panel, every frame: drawn for each frame start (the scene takes a few ms). */
-    if (settings.debug && gfx_frames() != status_frame) {
+    if (settings.status && gfx_frames() != status_frame) {
         status_frame = gfx_frames();
         dirty = 1;
     }

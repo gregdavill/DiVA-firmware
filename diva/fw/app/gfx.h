@@ -7,8 +7,11 @@
 #pragma once
 #include <stdint.h>
 
-#define GFX_W 1280
-#define GFX_H 720
+#define GFX_MAX_W 1280         /* a plane's room */
+#define GFX_MAX_H 720
+
+/* The screen: the raster's active size (gfx_resize), the planes' rows that many bytes. */
+extern int gfx_w, gfx_h;
 
 /* Palette: single colours, and 16-entry ramps from one colour (entry 0) to another (15) for the
  * text's and the corners' coverage. */
@@ -27,6 +30,8 @@ enum {
 };
 
 void gfx_init(void);
+/* A new screen size: both planes cleared, the overlay sized to it; draw the scene again. */
+void gfx_resize(int w, int h);
 /* From the interrupt handler: IrqPending's bits (frame, blit). */
 void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */

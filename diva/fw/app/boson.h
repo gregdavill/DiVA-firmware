@@ -5,6 +5,7 @@
 #define BOSON_GETCAMERASN          0x00050002u
 #define BOSON_GETCAMERAPN          0x00050004u
 #define BOSON_RUNFFC               0x00050007u
+#define BOSON_SETFFCMODE           0x00050012u   /* 0: manual (on command), 1: automatic */
 #define BOSON_GETSOFTWAREREV       0x00050022u
 #define TELEMETRY_SETSTATE         0x00040001u
 #define BOSON_SETEXTSYNCMODE       0x00050098u   /* 0: off, 1: master, 2: slave */

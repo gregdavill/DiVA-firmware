@@ -10,6 +10,7 @@
 #include "buttons.h"
 #include "console.h"
 #include "diva.h"
+#include "font.h"
 #include "gfx.h"
 #include "palettes.h"
 #include "settings.h"
@@ -20,7 +21,38 @@
 
 volatile uint32_t ticks;
 
-static const struct settings DEFAULTS = { .palette = 4, .agc = AGC_EQUALISE, .zoom = 1 };
+static const struct settings DEFAULTS = {
+    .palette = 4, .agc = AGC_EQUALISE, .scaling = SCALE_FIT, .smooth = 1,
+};
+
+const char *const SCALE_NAMES[N_SCALE] = { "1:1", "Integer", "Fit", "Fill", "Stretch" };
+const char *const STATUS_NAMES[N_STATUS] = { "Off", "Panel", "Top bar", "Bottom bar" };
+const char *const FFC_NAMES[N_FFC] = {
+    "Camera", "Off", "Every 1 min", "Every 5 min", "Every 15 min",
+    "At 0.5" SYM_DEGREE "C", "At 1" SYM_DEGREE "C", "At 2" SYM_DEGREE "C",
+};
+
+/* The output modes: CEA-861 720p at 74.25 MHz (the lower rates by a longer front porch, so
+ * one pixel clock serves all of them), and VESA 800x600 at 40 MHz where the pixel clock is
+ * the NCO's (Features.nco). `inc` is its NcoInc: pclk * 5 / 16 / 180 MHz * 2^32. */
+struct output {
+    uint16_t h[4], v[4];        /* active, front porch, sync, back porch */
+    uint32_t inc;
+};
+#define INC_74M25 553648128u
+static const struct output OUTPUTS[] = {
+    { { 1280,  110, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
+    { { 1280,  440, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
+    { { 1280, 1760, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
+    { { 1280, 2420, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
+    { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
+    { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, 298261618u },
+};
+const char *const OUTPUT_NAMES[] = {
+    "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
+};
+
+uint8_t app_output_count(void) { return (FEATURES & FEATURES_NCO_MASK) ? 6 : 5; }
 struct settings settings;
 static struct settings saved;
 struct boson_info camera;
@@ -54,22 +86,165 @@ void trap(void)
     }
 }
 
+/* The output's raster from settings.output, taken at the end of the frame being sent. */
+static void raster_setup(void)
+{
+    if (settings.output >= app_output_count())
+        settings.output = 0;
+    const struct output *o = &OUTPUTS[settings.output];
+    RASTER_H0 = RASTER_H0_ACTIVE(o->h[0]) | RASTER_H0_FRONT(o->h[1]);
+    RASTER_H1 = RASTER_H1_SYNC(o->h[2]) | RASTER_H1_BACK(o->h[3]) | RASTER_H1_POSITIVE(1);
+    RASTER_V0 = RASTER_V0_ACTIVE(o->v[0]) | RASTER_V0_FRONT(o->v[1]);
+    RASTER_V1 = RASTER_V1_SYNC(o->v[2]) | RASTER_V1_BACK(o->v[3]) | RASTER_V1_POSITIVE(1);
+    NCO_INC = o->inc;
+    RASTER_COMMIT = 1;
+}
+
+/* Output pixel (line) n samples the picture at start + n * step (16.16): sample centres lined
+ * up, so the picture's edges are the window's. */
+static uint32_t step_for(uint32_t size, uint32_t out) { return (size * 65536u + out / 2) / out; }
+
+/* The picture into the raster, by settings.scaling: unscaled; the largest whole multiple that
+ * fits; the largest size that fits (its aspect kept: bars at two sides, the inside edge); the
+ * smallest that covers the raster (the outside edge, the rest cropped); or the raster's size. */
 static void video_setup(void)
 {
     uint32_t w = have_camera ? camera.width : 640, h = have_camera ? camera.height : 512;
-    uint32_t scale = (w <= 320 && settings.zoom) ? 2 : 1;
-    VIDEO_CTRL = 0;                      /* sizes change with the pipeline stopped */
+    uint32_t rw = raster_h0_active_get(), rh = raster_v0_active_get();
+    uint32_t ow = w, oh = h;                 /* the picture's whole size on the output */
+    switch (settings.scaling) {
+    case SCALE_INTEGER: {
+        uint32_t k = rw / w < rh / h ? rw / w : rh / h;
+        ow = w * (k ? k : 1);
+        oh = h * (k ? k : 1);
+        break;
+    }
+    case SCALE_FIT:
+    case SCALE_FILL:
+        if ((rw * h <= rh * w) == (settings.scaling == SCALE_FIT)) {
+            ow = rw;
+            oh = (h * rw + w / 2) / w;
+        } else {
+            oh = rh;
+            ow = (w * rh + h / 2) / h;
+        }
+        break;
+    case SCALE_STRETCH:
+        ow = rw;
+        oh = rh;
+        break;
+    }
+    uint32_t vw = ow < rw ? ow : rw, vh = oh < rh ? oh : rh;      /* what is shown of it */
+    uint32_t hs = step_for(w, ow), vs = step_for(h, oh);
+    int32_t h0 = ((int32_t)hs - 65536) / 2 + (int32_t)((ow - vw) / 2 * hs);
+    int32_t v0 = ((int32_t)vs - 65536) / 2 + (int32_t)((oh - vh) / 2 * vs);
+    if (!settings.smooth) {                  /* the nearest pixel: round, not floor */
+        h0 += 32768;
+        v0 += 32768;
+    }
+    VIDEO_CTRL = 0;                          /* sizes change with the pipeline stopped */
     VIDEO_SIZE = VIDEO_SIZE_WIDTH(w) | VIDEO_SIZE_HEIGHT(h);
-    VIDEO_WINDOW = VIDEO_WINDOW_X0((1280 - w * scale) / 2) | VIDEO_WINDOW_Y0((720 - h * scale) / 2);
-    SCALE_OUT = SCALE_OUT_OUT_W(w * scale) | SCALE_OUT_OUT_H(h * scale);
-    SCALE_H_STEP = SCALE_V_STEP = 0x10000u / scale;
+    VIDEO_WINDOW = VIDEO_WINDOW_X0((rw - vw) / 2) | VIDEO_WINDOW_Y0((rh - vh) / 2);
+    SCALE_OUT = SCALE_OUT_OUT_W(vw) | SCALE_OUT_OUT_H(vh);
+    SCALE_H_STEP = SCALE_H_STEP_STEP(hs);
+    SCALE_V_STEP = SCALE_V_STEP_STEP(vs);
+    SCALE_H_START = SCALE_H_START_START((uint32_t)h0);
+    SCALE_V_START = SCALE_V_START_START((uint32_t)v0);
+    int32_t top = (v0 >> 16) - 1;            /* the first line the picture shown uses */
+    SCALE_SKIP = SCALE_SKIP_LINES(top > 0 ? (uint32_t)top : 0);
     VIDEO_CTRL = VIDEO_CTRL_ENABLE(1) | VIDEO_CTRL_SOURCE(have_camera ? 1 : 0)
-               | VIDEO_CTRL_PATTERN_MODE(1);
+               | VIDEO_CTRL_PATTERN_MODE(1) | VIDEO_CTRL_SMOOTH(settings.smooth);
+}
+
+/* The raster changed (here or from the host): the overlay, the picture and the sync to suit. */
+static uint32_t raster_seen;
+static void raster_changed(void)
+{
+    raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
+    gfx_resize(raster_h0_active_get(), raster_v0_active_get());
+    if (!fw_ctrl_host_get())
+        video_setup();
+    app_apply_sync();
+    ui_reset_counts();
+    ui_init();
 }
 
 void app_apply_palette(void) { palette_load(settings.palette); }
 void app_apply_agc(void) { agc_mode(settings.agc); }
-void app_apply_zoom(void) { video_setup(); ui_reset_counts(); }
+void app_apply_scaling(void) { video_setup(); ui_reset_counts(); }
+void app_apply_output(void)
+{
+    raster_setup();
+    raster_changed();
+}
+
+/* ---- Flat field corrections ---- */
+
+/* Milliseconds from the 100 Hz tick (UPTIME wraps every 71 s; this, after 497 days). */
+static uint32_t now_ms(void) { return ticks * 10u; }
+
+static uint32_t ffc_seen_frame, ffc_seen_ms, ffc_asked_ms, ffc_poll_ms;
+static int ffc_seen;
+static uint32_t rate_frame, rate_ms, rate_hz = 60;   /* the camera core's frame rate */
+
+void app_apply_ffc(void)
+{
+    if (have_camera && boson_set(BOSON_SETFFCMODE, settings.ffc == FFC_CAMERA ? 1 : 0) != 0)
+        ui_toast("Camera did not answer", NO_NUM, 2000);
+    ffc_asked_ms = now_ms();
+}
+
+int32_t app_ffc_age_s(void)
+{
+    if (!have_camera || !camera.telemetry)
+        return -1;
+    struct boson_telem t;
+    boson_telemetry(&t);
+    if (!t.ffc_state)
+        return -1;
+    return (int32_t)((t.frame - t.ffc_frame) / rate_hz);
+}
+
+/* A few times a second: the camera's rate, and our own corrections when they are due. */
+static void ffc_poll(void)
+{
+    uint32_t now = now_ms();
+    if (!have_camera || now - ffc_poll_ms < 250)
+        return;
+    ffc_poll_ms = now;
+    struct boson_telem t = { 0 };
+    if (camera.telemetry) {
+        boson_telemetry(&t);
+        if (now - rate_ms >= 2000) {
+            uint32_t df = t.frame - rate_frame;
+            if (rate_ms && df > 10 && df < 1000)
+                rate_hz = (df * 1000 + (now - rate_ms) / 2) / (now - rate_ms);
+            rate_frame = t.frame;
+            rate_ms = now;
+        }
+        if (!ffc_seen || t.ffc_frame != ffc_seen_frame) {
+            ffc_seen = 1;
+            ffc_seen_frame = t.ffc_frame;
+            ffc_seen_ms = now;
+        }
+    }
+    if (settings.ffc <= FFC_OFF || t.ffc_state == 2 || now - ffc_asked_ms < 10000)
+        return;
+    static const uint16_t MINUTES[] = { 1, 5, 15 }, DECI_C[] = { 5, 10, 20 };
+    int due = 0;
+    if (settings.ffc <= FFC_15MIN) {
+        uint32_t last = ffc_seen && ffc_seen_ms > ffc_asked_ms ? ffc_seen_ms : ffc_asked_ms;
+        due = now - last >= MINUTES[settings.ffc - FFC_1MIN] * 60000u;
+    } else if (camera.telemetry && t.ffc_state) {
+        int32_t d = (int32_t)t.fpa_dk - (int32_t)t.ffc_fpa_dk;
+        due = (uint32_t)(d < 0 ? -d : d) >= DECI_C[settings.ffc - FFC_HALF_C];
+    }
+    if (due) {
+        ffc_asked_ms = now;
+        if (boson_run(BOSON_RUNFFC) != 0)
+            LOG("ffc: no answer");
+    }
+}
 void app_apply_debug(void) {}
 
 void app_apply_averager(void)
@@ -79,15 +254,16 @@ void app_apply_averager(void)
     app_apply_sync();
 }
 
-/* The output's frame rate in mHz, from the raster registers (at the built pixel clock). */
-#define PIXEL_HZ 74250000u
+/* The output's frame rate in mHz, from the raster registers and the pixel clock: NcoInc's,
+ * or the built 74.25 MHz. */
 uint32_t app_display_mhz(void)
 {
+    uint32_t khz = (FEATURES & FEATURES_NCO_MASK) ? (NCO_INC >> 13) * 1125u / 1024u : 74250u;
     uint32_t h = raster_h0_active_get() + raster_h0_front_get() + raster_h1_sync_get()
                  + raster_h1_back_get();
     uint32_t v = raster_v0_active_get() + raster_v0_front_get() + raster_v1_sync_get()
                  + raster_v1_back_get();
-    return PIXEL_HZ / h * 1000u / v;    /* the line rate first: 32-bit, no 64-bit divide */
+    return khz * 1000u / h * 1000u / v;  /* the line rate first: 32-bit, no 64-bit divide */
 }
 
 /* The averaging core takes every other sync pulse: two a frame keep it at our rate, where
@@ -150,7 +326,9 @@ int main(void)
     }
     saved = settings;
 
+    raster_setup();
     gfx_init();
+    gfx_resize(raster_h0_active_get(), raster_v0_active_get());
     app_apply_palette();
     app_apply_agc();
     ui_init();
@@ -161,21 +339,19 @@ int main(void)
     have_camera = boson_init(&camera, 10000) == 0;
     if (have_camera) {
         app_apply_averager();
+        app_apply_ffc();
         ui_toast("Boson found, serial", camera.serial, 3000);
     } else {
         ui_toast("No camera: showing a test pattern", NO_NUM, 5000);
     }
     video_setup();
     ui_reset_counts();
+    raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
 
     int was_host = 0;
-    uint32_t raster_seen = RASTER_V1 ^ RASTER_H0;
     for (;;) {
-        uint32_t raster_now = RASTER_V1 ^ RASTER_H0;
-        if (raster_now != raster_seen) {           /* the output's rate may have changed */
-            raster_seen = raster_now;
-            app_apply_sync();
-        }
+        if ((RASTER_V1 ^ RASTER_H0 ^ RASTER_H1) != raster_seen)   /* by the host */
+            raster_changed();
         uint32_t ev = buttons_take();
         uint32_t injected = fw_ctrl_buttons_get();     /* from the host, for testing */
         if (injected) {
@@ -198,8 +374,10 @@ int main(void)
         was_host = host;
         if (ev)
             ui_event(ev);
-        if (!host && have_camera)
+        if (!host && have_camera) {
             agc_frame();
+            ffc_poll();
+        }
         ui_poll();
     }
 }

@@ -8,7 +8,7 @@
 #define ALEN          2       /* the board's EEPROM (a 24LC32 or larger): 16-bit addresses */
 #define MAGIC0 'D'
 #define MAGIC1 'V'
-#define VERSION 1
+#define VERSION 2       /* 2: scaling, smoothing, output, FFC policy */
 #define LEN (3 + sizeof(struct settings) + 2)
 
 static uint16_t crc16(const uint8_t *p, uint32_t n)
