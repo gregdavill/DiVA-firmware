@@ -3,7 +3,7 @@
     python diva/fw/tools/make_font.py [--font F] [--face NAME] [--size PX] > diva/fw/app/font.c
     python diva/fw/tools/make_font.py --mono > diva/fw/app/mono.c
 
-By default Inter (rsms.me/inter) Medium at 13 px on a 16-pixel line, from the flake's
+By default Inter (rsms.me/inter) Medium at 15 px on a 19-pixel line, from the flake's
 $DIVA_FONT_DIR, as FONT; with --mono, JetBrains Mono (jetbrains.com/lp/mono) Medium from
 $DIVA_MONO_FONT_DIR, as MONO, for numbers that change in place. Both are under the SIL Open
 Font Licence 1.1. Codes 0x20-0x7E are ASCII; SYMBOLS adds menu symbols in
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import freetype
 
-LINE = 16
+LINE = 19
 SYMBOLS = {0x01: 0x2190, 0x02: 0x2192, 0x03: 0x25B2, 0x04: 0x25BC, 0x05: 0x2022,
            0x06: 0x00B0, 0x07: 0x2713}    # ← → ▲ ▼ • ° ✓
 NAMES = {0x01: "LEFT", 0x02: "RIGHT", 0x03: "UP", 0x04: "DOWN", 0x05: "BULLET",
@@ -149,7 +149,7 @@ def main():
         args.font = (Path(os.environ.get("DIVA_MONO_FONT_DIR", ".")) /
                      "truetype/JetBrainsMono-Medium.ttf" if args.mono else
                      Path(os.environ.get("DIVA_FONT_DIR", ".")) / "truetype/Inter.ttc")
-    args.size = args.size or (12 if args.mono else 13)
+    args.size = args.size or (14 if args.mono else 15)
     args.name = args.name or ("MONO" if args.mono else "FONT")
     face = open_face(args.font, args.face)
     glyphs, baseline = render(face, args.size)
