@@ -1,0 +1,30 @@
+// DiVA system control registers, at CSR_BASE (0xF000_0000) in the Wishbone address space.
+// Byte offsets; the USB bridge and the CPU address them as bytes.
+
+addrmap registers {
+    default regwidth = 32;
+
+    reg { default sw = r;  field {} value[32] = 0; } Id      @ 0x00;  // 0xD1FA0001
+    reg { default sw = r;  field {} value[32] = 0; } GitRev  @ 0x04;  // build commit, 7 hex digits
+    reg { default sw = rw; field {} value[32] = 0; } Scratch @ 0x08;
+    reg { default sw = r;  field {} value[32] = 0; } Uptime  @ 0x0C;  // sync cycles since reset
+
+    reg {
+        default sw = rw;
+        field {} rgb[3]   = 0;    // [2:0] R/G/B
+        field {} manual[1] = 0;   // [3]   1: the LED shows rgb; 0: the status blink
+    } Leds @ 0x10;
+
+    reg {
+        default sw = r;
+        field {} a[1] = 0;        // [0] top button, 1 = pressed
+        field {} b[1] = 0;        // [1] second button, 1 = pressed
+    } Buttons @ 0x14;
+
+    // Write 0xAC to reboot into the application, 0xB0 to reboot and stay in the bootloader
+    // (needs the DiVA-bootloader; foboot boots the application either way).
+    reg { default sw = w;  field {} key[8] = 0; } Reboot @ 0x18;
+
+    // Wishbone accesses that no target acknowledged (timed out, read as 0).
+    reg { default sw = r;  field {} count[16] = 0; } BusErrors @ 0x1C;
+};
