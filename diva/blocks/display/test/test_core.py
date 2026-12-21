@@ -14,12 +14,15 @@ TINY = VideoTiming("tiny", 0, 24, 2, 3, 3, 4, 1, 1, 2)
 def expected_raster(t):
     """One frame of (de, hsync, vsync, r, g, b) in raster order, as the core should produce it."""
     bar_width = t.h_active // len(BAR_COLOURS)
+    total = t.h_total * t.v_total
+    # vsync starts on the hsync leading edge of its first line and lasts v_sync lines.
+    vs_start = (t.v_active + t.v_front) * t.h_total + t.h_active + t.h_front
     frame = []
     for v in range(t.v_total):
         for h in range(t.h_total):
             de = h < t.h_active and v < t.v_active
             hs = (t.h_active + t.h_front <= h < t.h_active + t.h_front + t.h_sync) == t.h_sync_pos
-            vs = (t.v_active + t.v_front <= v < t.v_active + t.v_front + t.v_sync) == t.v_sync_pos
+            vs = (((v * t.h_total + h) - vs_start) % total < t.v_sync * t.h_total) == t.v_sync_pos
             if not de:
                 rgb = None
             elif h in (0, t.h_active - 1) or v in (0, t.v_active - 1):

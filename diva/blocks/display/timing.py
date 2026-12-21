@@ -94,8 +94,6 @@ class TimingGenerator(wiring.Component):
         v_marks = {
             "wrap":       t.v_total - 1,
             "de_end":     t.v_active - 1,
-            "sync_start": t.v_active + t.v_front - 1,
-            "sync_end":   t.v_active + t.v_front + t.v_sync - 1,
         }
         h_at = _registered_marks(m, h, t.h_total, h_marks, advance=self.ce)
         v_advance = self.ce & h_at["wrap"]
@@ -117,16 +115,25 @@ class TimingGenerator(wiring.Component):
             with m.If(h_at["sync_end"]):
                 m.d.sync += hs.eq(not t.h_sync_pos)
 
-        # Vertical state changes at the start of a line.
+        # The line count and vertical blanking change at the start of a line; vsync changes on
+        # the leading edge of hsync, as CEA-861 and VESA place it. `v` holds
+        # for the whole line, so a compare registered from it is ready long before hsync.
+        v_sync_first = Signal()
+        v_sync_after = Signal()
+        m.d.sync += [
+            v_sync_first.eq(v == (t.v_active + t.v_front) % t.v_total),
+            v_sync_after.eq(v == (t.v_active + t.v_front + t.v_sync) % t.v_total),
+        ]
         with m.If(v_advance):
             m.d.sync += v.eq(Mux(v_at["wrap"], 0, v + 1))
             with m.If(v_at["de_end"]):
                 m.d.sync += v_de.eq(0)
             with m.If(v_at["wrap"]):
                 m.d.sync += v_de.eq(1)
-            with m.If(v_at["sync_start"]):
+        with m.If(self.ce & h_at["sync_start"]):
+            with m.If(v_sync_first):
                 m.d.sync += vs.eq(t.v_sync_pos)
-            with m.If(v_at["sync_end"]):
+            with m.If(v_sync_after):
                 m.d.sync += vs.eq(not t.v_sync_pos)
 
         # The registers above hold the state of the pixel emitted in the cycle after ce.
