@@ -150,8 +150,9 @@ class DiVASoC(Elaboratable):
             video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),
             video.raster_i.eq(bars.o),
-            hdmi.core.pixels.eq(video.raster_o),
         ]
+
+        m.d.comb += hdmi.core.pixels.eq(video.raster_o)
         wiring.connect(m, system.video, video.ctrl)
 
         # --- HyperRAM -------------------------------------------------------------------

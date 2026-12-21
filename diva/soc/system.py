@@ -258,6 +258,7 @@ class DiVASystem(wiring.Component):
         m.d.comb += [
             v.enable.eq(vc.enable.data), v.source.eq(vc.source.data),
             v.pattern_mode.eq(vc.pattern_mode.data), v.scale.eq(vc.scale.data),
+            v.bars.eq(vc.bars.data),
             v.width.eq(vs.width.data), v.height.eq(vs.height.data),
             v.x0.eq(vw.x0.data), v.y0.eq(vw.y0.data),
             v.frame_cycles.eq(r.pattern_period.f.cycles.data),

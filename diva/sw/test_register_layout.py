@@ -7,7 +7,8 @@ from systemrdl.node import AddrmapNode
 from diva.sw.wb import RDL_PATH
 
 EXPECTED = {
-    "VideoCtrl": {"enable": (0, 0), "source": (1, 1), "pattern_mode": (3, 2), "scale": (5, 4)},
+    "VideoCtrl": {"enable": (0, 0), "source": (1, 1), "pattern_mode": (3, 2), "scale": (5, 4),
+                  "bars": (6, 6)},
     "VideoSize": {"width": (10, 0), "height": (26, 16)},
     "VideoWindow": {"x0": (11, 0), "y0": (27, 16)},
     "ToneRange": {"lo": (15, 0), "gain": (31, 16)},

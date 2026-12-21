@@ -97,7 +97,8 @@ addrmap registers {
         field {} enable[1] = 0;        // [0] capture into the frame buffers and show them
         field {} source[1] = 0;        // [1] 0: test pattern, 1: the Boson
         field {} pattern_mode[2] = 0;  // [3:2] 0: x/y (y[7:0] << 8 | x[7:0]), 1: ramp
-        field {} scale[2] = 1;         // [5:4] 1 or 2
+        field {} scale[5:4] = 1;       // [5:4] 1 or 2
+        field {} bars[6:6] = 0;        // [6] colour bars around the picture (else black)
     } VideoCtrl @ 0x60;
     reg {
         default sw = rw;

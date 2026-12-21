@@ -36,7 +36,7 @@ BURST = 64
 MAX_PIXELS = 640 * 512
 
 _SETTINGS = {
-    "enable": 1, "source": 1, "pattern_mode": 2, "scale": 2,
+    "enable": 1, "source": 1, "pattern_mode": 2, "scale": 2, "bars": 1,
     "width": 11, "height": 11, "x0": 12, "y0": 12,
     "frame_cycles": 32, "lo": 16, "gain": 16,
     "lut_we": 1, "lut_addr": 10, "lut_data": 8,
@@ -95,7 +95,7 @@ class VideoPipeline(wiring.Component):
         cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height))}
         px = {n: sync_to("sclk", v, n) for n, v in (
             ("enable", c.enable), ("width", c.width), ("height", c.height),
-            ("x0", c.x0), ("y0", c.y0), ("scale", c.scale))}
+            ("x0", c.x0), ("y0", c.y0), ("scale", c.scale), ("bars", c.bars))}
 
         # --- Sources -------------------------------------------------------------------
         m.submodules.boson = boson = DomainRenamer("boson")(BosonRx(max_pixels=MAX_PIXELS))
@@ -179,6 +179,10 @@ class VideoPipeline(wiring.Component):
             comp.g.valid.eq(grey.r_rdy), comp.g.payload.eq(grey.r_data),
             grey.r_en.eq(comp.g.ready),
             comp.i.eq(self.raster_i), self.raster_o.eq(comp.o),
+            # Around the picture: the raster's colour (the bars), or black.
+            comp.i.r.eq(Mux(px["bars"], self.raster_i.r, 0)),
+            comp.i.g.eq(Mux(px["bars"], self.raster_i.g, 0)),
+            comp.i.b.eq(Mux(px["bars"], self.raster_i.b, 0)),
             comp.enable.eq(px["enable"]), comp.width.eq(px["width"]),
             comp.height.eq(px["height"]), comp.x0.eq(px["x0"]), comp.y0.eq(px["y0"]),
             comp.scale.eq(px["scale"]),
