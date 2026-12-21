@@ -7,7 +7,7 @@ Makefile makes it at build time:
 For a register `Leds` with a field `rgb`:
 
     LEDS_ADDRESS, LEDS          its address; the register itself (an lvalue)
-    LEDS_RGB_SHIFT/_WIDTH/_MASK the field (the mask unshifted)
+    LEDS_RGB_SHIFT/_WIDTH/_MASK the field (the mask in place: `LEDS & LEDS_RGB_MASK` tests it)
     LEDS_RGB_RESET              its reset value; LEDS_RGB_<MEMBER> for an enum's members
     LEDS_RGB(v)                 v placed in the field, to build a whole register's value
     leds_read(), leds_write(v)  the register (if readable / writable)
@@ -53,19 +53,19 @@ def header():
             F, fl = f"{R}_{f.name.upper()}", f"{low}_{f.name}"
             out += [f"#define {F + '_SHIFT':32} {f.lsb}",
                     f"#define {F + '_WIDTH':32} {f.width}",
-                    f"#define {F + '_MASK':32} {_hex(f.mask)}",
+                    f"#define {F + '_MASK':32} {_hex(f.mask << f.lsb)}",
                     f"#define {F + '_RESET':32} {_hex(f.reset)}"]
             for member, value in f.enum.items():
                 out.append(f"#define {F + '_' + member.upper():32} {_hex(value)}")
             if whole:
                 continue
-            out.append(f"#define {F}(v) (((uint32_t)(v) & {F}_MASK) << {F}_SHIFT)")
+            out.append(f"#define {F}(v) (((uint32_t)(v) << {F}_SHIFT) & {F}_MASK)")
             if f.readable:
                 out.append(f"static inline uint32_t {fl}_get(void) "
-                           f"{{ return ({R} >> {F}_SHIFT) & {F}_MASK; }}")
+                           f"{{ return ({R} & {F}_MASK) >> {F}_SHIFT; }}")
             if f.readable and f.writable:
                 out.append(f"static inline void {fl}_set(uint32_t v) "
-                           f"{{ {R} = ({R} & ~({F}_MASK << {F}_SHIFT)) | {F}(v); }}")
+                           f"{{ {R} = ({R} & ~{F}_MASK) | {F}(v); }}")
     # Every name once: a field's name must not make another's (e.g. a field `address`).
     names = [line.split()[1].split("(")[0] for line in out if line.startswith("#define")]
     dup = sorted({n for n in names if names.count(n) > 1})
