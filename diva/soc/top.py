@@ -96,10 +96,14 @@ class DiVASoC(Elaboratable):
         wiring.connect(m, cpu.ibus, system.ibus)
         wiring.connect(m, cpu.dbus, system.dbus)
         wiring.connect(m, system.debug, cpu.debug)
+        # The CPU is held in reset once a reboot is pending: it runs from the flash, and a fetch
+        # cutting into the re-entry's WREN would boot the application, not stay in the
+        # bootloader.
+        cpu_hold = Signal()
         m.d.comb += [
             cpu.timer_irq.eq(system.timer_irq),
             cpu.irq.eq(system.irq),
-            cpu.reset.eq(system.cpu_reset),
+            cpu.reset.eq(system.cpu_reset | cpu_hold),
         ]
 
         # The configuration flash: XIP reads at 0x2000_0000, the FLASH register's bit-bang
@@ -275,6 +279,7 @@ class DiVASoC(Elaboratable):
         with m.If(system.reboot):
             m.d.sync += to_app.eq(1)
         leaving = to_bootloader | to_app
+        m.d.sync += cpu_hold.eq(leaving)
 
         detach_cycles = int(sync_hz * self.detach_delay)
         detach_count = Signal(range(detach_cycles + 1))
