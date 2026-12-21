@@ -11,7 +11,7 @@ from amaranth.lib.cdc import FFSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
 
-from diva.blocks.display import VIDEO_720P60, ColourBars, ECP5DVITransmitter
+from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, ColourBars, ECP5DVITransmitter
 from diva.blocks.reentry import BootloaderReentry
 from diva.platform import HDMI_INVERT
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
@@ -33,6 +33,11 @@ class DiVASoC(Elaboratable):
     product      = "Boson DiVA r0.3"
     attach_delay = 0.5      # s off the bus after start-up, so the host sees a clean replug
     detach_delay = 0.1      # s off the bus after DFU_DETACH before reconfiguring
+
+    VIDEO_MODES = {"720p": VIDEO_720P60, "480p": VIDEO_480P60}
+
+    def __init__(self, *, video="720p"):
+        self.video = self.VIDEO_MODES[video]
 
     def usb_descriptors(self):
         descriptors = DeviceDescriptorCollection()
@@ -89,13 +94,13 @@ class DiVASoC(Elaboratable):
 
         # --- Video ----------------------------------------------------------------------
 
-        # 720p60 DVI: the second PLL makes the 5x bit clock (ECLK) from `vref`,
-        # 11.25 MHz x 33 = 371.25 MHz (74.25 MHz pixels exactly); the pixel stream
+        # DVI (720p60 by default): the second PLL makes the 5x bit clock (ECLK) from `vref`,
+        # 11.25 MHz x 33 = 371.25 MHz for 720p (74.25 MHz pixels exactly); the pixel stream
         # runs in `sclk` (ECLK / 2 = 2.5x the pixel clock).
         m.submodules.hdmi = hdmi = ECP5DVITransmitter(
-            platform.request("hdmi", 0, dir="-"), VIDEO_720P60,
+            platform.request("hdmi", 0, dir="-"), self.video,
             clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT)
-        m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(VIDEO_720P60))
+        m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
         m.d.comb += [
             bars.i.eq(hdmi.core.timing),
             hdmi.core.pixels.eq(bars.o),

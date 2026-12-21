@@ -15,12 +15,14 @@ def main():
     ap = argparse.ArgumentParser(prog="python -m diva")
     ap.add_argument("--build-dir", default="build/diva")
     ap.add_argument("--program", action="store_true", help="flash over DFU after building")
+    ap.add_argument("--video", choices=sorted(DiVASoC.VIDEO_MODES), default="720p",
+                    help="DVI output mode (default 720p)")
     ap.add_argument("--no-build", action="store_true",
                     help="elaborate and write the build files only")
     args = ap.parse_args()
 
     platform = DiVAR0_3Platform()
-    platform.build(DiVASoC(), name="top", build_dir=args.build_dir,
+    platform.build(DiVASoC(video=args.video), name="top", build_dir=args.build_dir,
                    do_build=not args.no_build)
     if args.no_build:
         return
