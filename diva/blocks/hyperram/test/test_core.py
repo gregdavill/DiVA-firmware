@@ -1,0 +1,154 @@
+"""HyperRAMCore against a word-level HyperRAM model (four beats per `hr` cycle, no PHY)."""
+
+import random
+
+import pytest
+from amaranth.sim import Simulator
+
+from diva.blocks.hyperram import HyperRAMCore
+
+WRITE_DATA_CYCLE = 7   # cycles after the first command cycle that write data goes out
+READ_DATA_CYCLE = 8    # ... and that the model starts returning read data
+
+
+class HyperRAMModel:
+    """Decodes the command from the first two clocked cycles, takes write data
+    `WRITE_DATA_CYCLE` cycles after the first, and returns read data from cycle
+    `READ_DATA_CYCLE`, starting `offset` beats into that cycle, with RWDS high on each
+    halfword's first beat. Memory is a dict of halfword address -> (hi, lo) bytes."""
+
+    def __init__(self, dut, *, offset=2, respond=True):
+        self.dut, self.phy = dut, dut.phy
+        self.offset = offset
+        self.respond = respond
+        self.mem = {}
+        self.commands = []
+
+    async def run(self, ctx):
+        phy = self.phy
+        n = None     # cycles since the command started, while selected
+        ca = 0
+        beats = []   # (dq, rwds) still to send, one per beat
+        while True:
+            _, _, cs_n, clk_en, dq_o, rwds_o = await ctx.tick().sample(
+                phy.cs_n, phy.clk_en, phy.dq_o, phy.rwds_o)
+            if cs_n:
+                n, beats = None, []
+            elif n is None and clk_en:
+                n, ca = 0, dq_o << 16
+            elif n is not None:
+                n += 1
+            if n == 1:
+                ca |= dq_o >> 16
+                read = bool(ca >> 47 & 1)
+                half = (ca >> 16 & ((1 << 29) - 1)) << 3 | (ca & 7)
+                self.commands.append((read, half, ca))
+                if read and self.respond:
+                    beats = [(0, 0)] * self.offset
+                    for k in range(8):   # a few halfwords: the controller takes one word
+                        hi, lo = self.mem.get(half + k, (0xEE, 0xEE))
+                        beats += [(hi, 1), (lo, 0)]
+            if n == WRITE_DATA_CYCLE and not self.commands[-1][0]:
+                half = self.commands[-1][1]
+                b = [(dq_o >> s) & 0xFF for s in (24, 16, 8, 0)]
+                m = [(rwds_o >> s) & 1 for s in (3, 2, 1, 0)]
+                for h in range(2):
+                    old = list(self.mem.get(half + h, (0, 0)))
+                    for j in range(2):
+                        if not m[2 * h + j]:
+                            old[j] = b[2 * h + j]
+                    self.mem[half + h] = tuple(old)
+            # Inputs for the next cycle.
+            dq = rwds = 0
+            if n is not None and n + 1 >= READ_DATA_CYCLE and beats:
+                cur, beats = beats[:4], beats[4:]
+                cur += [(0, 0)] * (4 - len(cur))
+                for (d, r), s in zip(cur, (24, 16, 8, 0)):
+                    dq |= d << s
+                    rwds |= r << (s // 8)
+            ctx.set(phy.dq_i, dq)
+            ctx.set(phy.rwds_i, rwds)
+
+
+def run(model_kw, body):
+    dut = HyperRAMCore(addr_width=21)
+    model = HyperRAMModel(dut, **model_kw)
+    sim = Simulator(dut)
+    sim.add_clock(1e-6)
+    sim.add_process(model.run)
+    results = {}
+
+    async def tb(ctx):
+        bus = dut.bus
+
+        async def access(adr, data=None, sel=0xF):
+            ctx.set(bus.adr, adr)
+            ctx.set(bus.we, data is not None)
+            ctx.set(bus.dat_w, data or 0)
+            ctx.set(bus.sel, sel)
+            ctx.set(bus.cyc, 1)
+            ctx.set(bus.stb, 1)
+            for _ in range(100):
+                _, _, ack, dat_r = await ctx.tick().sample(bus.ack, bus.dat_r)
+                if ack:
+                    break
+            else:
+                raise AssertionError("no ack")
+            ctx.set(bus.cyc, 0)
+            ctx.set(bus.stb, 0)
+            await ctx.tick()
+            return dat_r
+
+        await body(access, results, ctx, dut)
+    sim.add_testbench(tb)
+    sim.run_until(5e-3)
+    return model, results
+
+
+def test_command_address():
+    async def body(access, results, ctx, dut):
+        await access(0x12345, 0xA1B2C3D4)
+        await access(0x00007)
+    model, _ = run({}, body)
+    (r0, h0, ca0), (r1, h1, ca1) = model.commands
+    assert (r0, h0) == (False, 0x12345 * 2)
+    assert (r1, h1) == (True, 7 * 2)
+    assert ca0 >> 45 & 1 and ca1 >> 45 & 1   # linear burst
+    assert not ca0 >> 46 & 1                 # memory space
+
+
+def test_round_trip_and_byte_selects():
+    rng = random.Random(1)
+    words = {rng.randrange(1 << 21): rng.getrandbits(32) for _ in range(12)}
+
+    async def body(access, results, ctx, dut):
+        for adr, val in words.items():
+            await access(adr, val)
+        await access(100, 0x11223344)
+        await access(100, 0xAABBCCDD, sel=0b0101)
+        results["read"] = {adr: await access(adr) for adr in words}
+        results["masked"] = await access(100)
+    model, results = run({}, body)
+    assert results["read"] == words
+    assert results["masked"] == 0x11BB33DD
+    # Bytes 3, 2 of a word are halfword 2n; bytes 1, 0 are halfword 2n+1.
+    assert model.mem[200] == (0x11, 0xBB) and model.mem[201] == (0x33, 0xDD)
+
+
+@pytest.mark.parametrize("offset", [0, 1, 3])
+def test_misaligned_reads_are_wrong(offset):
+    # Only a halfword boundary mid-cycle (offset 2) reads right: what calibration finds.
+    async def body(access, results, ctx, dut):
+        await access(5, 0xCAFEF00D)
+        results["read"] = await access(5)
+    _, results = run({"offset": offset}, body)
+    assert results["read"] != 0xCAFEF00D
+
+
+def test_read_timeout_acks_and_counts():
+    async def body(access, results, ctx, dut):
+        results["read"] = await access(3)
+        await access(4)
+        results["timeouts"] = ctx.get(dut.timeouts)
+    _, results = run({"respond": False}, body)
+    assert results["timeouts"] == 2
