@@ -81,15 +81,15 @@ static void ramp(uint32_t base, uint32_t from, uint32_t to)
         OVERLAY_PAL_DATA = lerp(from, to, t);      /* the address moves on by itself */
 }
 
-#define PANEL  0xE0181C24u      /* translucent slate */
-#define BAR    0xF03A6FD8u      /* blue */
+#define PANEL  0xF40C0E12u      /* near-opaque charcoal: the picture barely shows through */
+#define BAR    0xFF2563EBu      /* blue */
 #define CHIP   0xFFFFB020u      /* amber */
-#define TEXT   0xFFF2F4F8u
-#define DIM    0xFF9AA2B0u
-#define ACCENT 0xFFFFB84Au
-#define GOOD   0xFF5AD27Au
-#define WARN   0xFFFF6A5Au
-#define DARK   0xFF141414u
+#define TEXT   0xFFFFFFFFu
+#define DIM    0xFFB4BCC8u
+#define ACCENT 0xFFFFC04Du
+#define GOOD   0xFF4ADE80u
+#define WARN   0xFFFF5A5Au
+#define DARK   0xFF101010u
 
 static void nib(uint8_t *img, int stride, int x, int y, uint8_t v)
 {
