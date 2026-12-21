@@ -205,6 +205,18 @@ addrmap registers {
         field {} frames[15:0] = 0;     // frames drawn whole
         field {} late[31:16] = 0;      // lines not ready in time (not drawn)
     } OverlayStatus @ 0xD8;
+    // The I2C bus (the settings EEPROM at 0x50), bit-banged: each line driven low while its
+    // bit is 0, released (pulled up) while 1; I2cIn reads the lines.
+    reg {
+        default sw = rw;
+        field {} scl[0:0] = 1;
+        field {} sda[1:1] = 1;
+    } I2cOut @ 0xDC;
+    reg {
+        default sw = r;
+        field {} scl[0:0] = 0;
+        field {} sda[1:1] = 0;
+    } I2cIn @ 0xE0;
 };
 
 // The memory map.

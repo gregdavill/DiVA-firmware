@@ -135,6 +135,16 @@ class DiVASoC(Elaboratable):
         # The camera's pixel clock (27 MHz while a Boson is attached; none otherwise).
         # The camera's reset and external sync are left undriven, as the LiteX design left
         # them (driving reset low would hold the camera in reset).
+        # The I2C bus, open drain: a line is driven (low) while its output bit is 0.
+        i2c = platform.request("i2c", 0)
+        m.d.comb += [
+            i2c.scl.o.eq(0), i2c.scl.oe.eq(~system.i2c_scl_o),
+            i2c.sda.o.eq(0), i2c.sda.oe.eq(~system.i2c_sda_o),
+        ]
+        m.submodules.i2c_sync = FFSynchronizer(Cat(i2c.scl.i, i2c.sda.i),
+                                               Cat(system.i2c_scl_i, system.i2c_sda_i),
+                                               init=0b11)
+
         boson = platform.request("boson", 0, dir={"reset": "-", "ext_sync": "-"})
         m.domains.boson = cd_boson = ClockDomain("boson")
         m.d.comb += cd_boson.clk.eq(boson.clk.i)
