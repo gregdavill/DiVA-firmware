@@ -166,4 +166,7 @@ addrmap registers {
         field {} overruns[8] = 0;      // [9:2]  bytes lost, the RX FIFO full
         field {} framing[8] = 0;       // [17:10] bytes with a bad stop bit
     } BosonUart @ 0xB4;
+    // Set by the host tools while they drive the video and the camera: the firmware then
+    // leaves both alone (a button press hands control back to it).
+    reg { default sw = rw; field {} host[0:0] = 0; } FwCtrl @ 0xC0;
 };
