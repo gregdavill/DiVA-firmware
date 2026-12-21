@@ -151,13 +151,18 @@ class VideoPipeline(wiring.Component):
         m.submodules.tone = tone = DomainRenamer({"sync": "hr", "cpu": "sync"})(
             ToneMap(lut_domain="cpu"))
         m.submodules.grey_fifo = grey = DomainRenamer("hr")(SyncFIFOBuffered(width=10, depth=16))
+        # A register between the word FIFO's RAM and Unpack's handshake (timing).
+        w_valid, w_data = Signal(), Signal(34)
+        m.d.comb += [words.r_en.eq(~w_valid | unpack.i.ready),
+                     unpack.i.valid.eq(w_valid), unpack.i.payload.eq(w_data)]
+        with m.If(words.r_en):
+            m.d.hr += [w_valid.eq(words.r_rdy), w_data.eq(words.r_data)]
         m.d.comb += [
             reader.total.eq(hr["total"]), reader.buffer.eq(manager.display),
             reader.have.eq(manager.have), manager.take.eq(reader.take),
             words.w_en.eq(reader.o.valid), words.w_data.eq(reader.o.payload.as_value()),
             reader.space.eq(words.depth - words.level),
-            unpack.i.valid.eq(words.r_rdy), unpack.i.payload.eq(words.r_data),
-            words.r_en.eq(unpack.i.ready), unpack.total.eq(hr["total"]),
+            unpack.total.eq(hr["total"]),
             tone.i.valid.eq(unpack.o.valid), tone.i.payload.eq(unpack.o.payload),
             unpack.o.ready.eq(tone.i.ready),
             tone.lo.eq(hr["lo"]), tone.gain.eq(hr["gain"]),

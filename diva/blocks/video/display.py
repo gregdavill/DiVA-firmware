@@ -20,7 +20,7 @@ from amaranth.lib.wiring import In, Out
 
 from diva.blocks.display.timing import PixelLayout
 
-from .ecp5_ram import LineRAM
+from .ecp5_ram import BlockRAM
 from .stream import raw_stream, grey_stream, GreyPixel
 
 __all__ = ["ToneMap", "Compositor"]
@@ -143,7 +143,7 @@ class Compositor(wiring.Component):
 
         # The palette is applied as lines are filled, so the line buffer holds colours and the
         # fast side only reads it.
-        m.submodules.lines = lines = LineRAM(24, w_domain=fd, r_domain="sync")
+        m.submodules.lines = lines = BlockRAM(24, w_domain=fd, r_domain="sync")
         m.submodules.palette = pal = Memory(shape=24, depth=256,
                                             init=[n * 0x010101 for n in range(256)])
         pw = pal.write_port(domain=self._pal_domain)
