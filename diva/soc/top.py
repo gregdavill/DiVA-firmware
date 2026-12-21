@@ -1,6 +1,6 @@
 """DiVA SoC top level.
 
-The clocks, full-speed USB with a DFU runtime interface and the LiteX-eptri
+The clocks, 720p60 DVI colour bars, full-speed USB with a DFU runtime interface and the LiteX-eptri
 Wishbone bridge on EP0 (`wishbone-tool` or `python -m diva.sw.wb` to peek and poke), and
 the system bus (`system.py`).
 """
@@ -11,7 +11,9 @@ from amaranth.lib.cdc import FFSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
 
+from diva.blocks.display import VIDEO_720P60, ColourBars, ECP5DVITransmitter
 from diva.blocks.reentry import BootloaderReentry
+from diva.platform import HDMI_INVERT
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
 from diva.blocks.usb.dfu import DFURuntimeHandler
 from diva.blocks.wishbone_cdc import WishboneCDC
@@ -84,6 +86,19 @@ class DiVASoC(Elaboratable):
         led = platform.request("rgb_led", 0)
         m.d.comb += [led.r.o.eq(system.led[0]), led.g.o.eq(system.led[1]),
                      led.b.o.eq(system.led[2])]
+
+        # --- Video ----------------------------------------------------------------------
+
+        # 720p60 DVI: the second PLL makes the 5x bit clock (ECLK) from sync; the pixel
+        # stream runs in `sclk` (ECLK / 2 = 2.5x the pixel clock).
+        m.submodules.hdmi = hdmi = ECP5DVITransmitter(
+            platform.request("hdmi", 0, dir="-"), VIDEO_720P60,
+            clkin_freq=sync_hz, init_domain="sync", max_stages=1, invert=HDMI_INVERT)
+        m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(VIDEO_720P60))
+        m.d.comb += [
+            bars.i.eq(hdmi.core.timing),
+            hdmi.core.pixels.eq(bars.o),
+        ]
 
         # --- Reconfiguration -----------------------------------------------------------
 

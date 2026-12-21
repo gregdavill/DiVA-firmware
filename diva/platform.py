@@ -15,13 +15,16 @@ import subprocess
 from pathlib import Path
 
 from amaranth import *
-from amaranth.build import Resource, Subsignal, Pins, PinsN, Attrs, Clock
+from amaranth.build import Resource, Subsignal, Pins, PinsN, DiffPairs, Attrs, Clock
 from amaranth.vendor import LatticeECP5Platform
 from amaranth_boards.resources import DirectUSBResource, RGBLEDResource
 
 from diva.blocks.lib.ecp5.pll import ECP5PLL
 
 __all__ = ["DiVAR0_3Platform"]
+
+# Lanes of the `hdmi` resource whose P and N are swapped: blue, green, red, clock.
+HDMI_INVERT = (True, False, True, True)
 
 # The bootloader's DFU identity: `dfu-util` refuses a file whose suffix names another device.
 DFU_VID = 0x16d0
@@ -60,9 +63,13 @@ class DiVAR0_3Platform(LatticeECP5Platform):
             Attrs(IO_TYPE="LVCMOS33"),
         ),
 
-        # HDMI TMDS lanes, pseudo-differential, in the LiteX order.
-        Resource("hdmi", 0, Pins("F17 G18 J18 K17", dir="o"),
-                 Attrs(IO_TYPE="LVCMOS33D", SLEWRATE="FAST")),
+        # HDMI TMDS, pseudo-differential pairs on bank 6 (left: ODDRX2F capable). `d` is
+        # channels 0..2 (blue, green, red). The board swaps P and N on blue, red and the clock.
+        Resource("hdmi", 0,
+            Subsignal("clk", DiffPairs("K17", "L18", dir="o")),
+            Subsignal("d",   DiffPairs("F17 G18 J18", "F16 H17 K18", dir="o")),
+            Attrs(IO_TYPE="LVCMOS33D", SLEWRATE="FAST"),
+        ),
         Resource("hdmi_i2c", 0,
             Subsignal("sda", Pins("M16", dir="io")),
             Subsignal("scl", Pins("M17", dir="io")),
