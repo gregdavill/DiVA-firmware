@@ -128,10 +128,18 @@ def _gray(b):
 
 
 def _from_gray(m, domain, g, name):
-    """A registered Gray → binary conversion: bit n is the XOR of Gray bits n and up, each
-    reduced as a tree rather than a chain."""
-    out = Signal(len(g), name=name)
-    m.d[domain] += out.eq(Cat(*(g[n:].xor() for n in range(len(g)))))
+    """A Gray → binary conversion in two registered stages, each a LUT deep: within groups of
+    4 bits the XORs of the bits from each up to the group's top, and each group's parity; then
+    bit n is its in-group XOR with the parities of the groups above (at most 4 inputs)."""
+    n = len(g)
+    groups = [list(range(lo, min(lo + 4, n))) for lo in range(0, n, 4)]
+    local = Signal(n, name=f"{name}_local")
+    parity = Signal(len(groups), name=f"{name}_parity")
+    m.d[domain] += [local[b].eq(g[b:grp[-1] + 1].xor()) for grp in groups for b in grp]
+    m.d[domain] += [parity[k].eq(g[grp[0]:grp[-1] + 1].xor()) for k, grp in enumerate(groups)]
+    out = Signal(n, name=name)
+    m.d[domain] += out.eq(Cat(*(
+        Cat(local[b], parity[k + 1:]).xor() for k, grp in enumerate(groups) for b in grp)))
     return out
 
 
