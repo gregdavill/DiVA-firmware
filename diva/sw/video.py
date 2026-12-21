@@ -1,7 +1,7 @@
 """Set up and watch the video pipeline over USB.
 
     python -m diva.sw.video on                       # the x/y test pattern, 640x512, centred
-    python -m diva.sw.video on --mode ramp --size 320x256 --scale 2
+    python -m diva.sw.video on --mode ramp --size 320x256 --scaling fit [--smooth]
     python -m diva.sw.video on --source boson        # the camera
     python -m diva.sw.video off
     python -m diva.sw.video status [-f]              # the pipeline's counters
@@ -18,6 +18,36 @@ import time
 from .wb import Bridge, registers
 
 RASTER = (1280, 720)
+
+
+SCALINGS = ("1:1", "integer", "fit", "fill", "stretch")
+
+
+def scaler_params(w, h, rw, rh, scaling, smooth):
+    """The scaler's settings for a w x h picture in an rw x rh raster: unscaled, the largest
+    whole multiple that fits, the largest size that fits (aspect kept), the smallest that
+    covers the raster (cropped), or the raster's size. Matches the firmware's video_setup."""
+    ow, oh = w, h
+    if scaling == "integer":
+        k = max(1, min(rw // w, rh // h))
+        ow, oh = w * k, h * k
+    elif scaling in ("fit", "fill"):
+        if (rw * h <= rh * w) == (scaling == "fit"):
+            ow, oh = rw, (h * rw + w // 2) // w
+        else:
+            ow, oh = (w * rh + h // 2) // h, rh
+    elif scaling == "stretch":
+        ow, oh = rw, rh
+    vw, vh = min(ow, rw), min(oh, rh)
+    hs = (w * 65536 + ow // 2) // ow
+    vs = (h * 65536 + oh // 2) // oh
+    h0 = int((hs - 65536) / 2) + (ow - vw) // 2 * hs
+    v0 = int((vs - 65536) / 2) + (oh - vh) // 2 * vs
+    if not smooth:
+        h0 += 32768
+        v0 += 32768
+    return {"skip": max(0, (v0 >> 16) - 1), "out_w": vw, "out_h": vh, "x0": (rw - vw) // 2, "y0": (rh - vh) // 2,
+            "h_step": hs, "v_step": vs, "h_start": h0, "v_start": v0}
 
 
 def _fields(value, *widths):
@@ -42,15 +72,24 @@ class Video:
     def off(self):
         self.write("VideoCtrl", self.read("VideoCtrl") & ~1)
 
-    def on(self, *, source=0, mode=0, size=(640, 512), scale=1, window=None):
+    def on(self, *, source=0, mode=0, size=(640, 512), scaling="1:1", smooth=False,
+           raster=None):
+        """The picture into the raster as the firmware puts it (main.c, video_setup)."""
         w, h = size
-        if window is None:
-            window = ((RASTER[0] - w * scale) // 2, (RASTER[1] - h * scale) // 2)
+        if raster is None:
+            raster = (self.read("RasterH0") & 0x1FFF, self.read("RasterV0") & 0x7FF)
+        p = scaler_params(w, h, *raster, scaling, smooth)
         self.off()
         time.sleep(0.05)       # let a frame in flight finish before the settings change
         self.write("VideoSize", w | h << 16)
-        self.write("VideoWindow", window[0] | window[1] << 16)
-        self.write("VideoCtrl", 1 | source << 1 | mode << 2 | scale << 4)
+        self.write("VideoWindow", p["x0"] | p["y0"] << 16)
+        self.write("ScaleOut", p["out_w"] | p["out_h"] << 16)
+        self.write("ScaleHStep", p["h_step"])
+        self.write("ScaleVStep", p["v_step"])
+        self.write("ScaleHStart", p["h_start"] & 0xFFFFFFF)
+        self.write("ScaleVStart", p["v_start"] & 0xFFFFFFF)
+        self.write("ScaleSkip", p["skip"])
+        self.write("VideoCtrl", 1 | source << 1 | mode << 2 | int(smooth) << 5)
 
     # The tone mapping changes at a frame's start after a ToneCtrl write (the LUT's writes go
     # to the bank not in use; `swap` brings it in), once the last change has been taken.
@@ -178,8 +217,8 @@ def main():
     on.add_argument("--source", choices=["pattern", "boson"], default="pattern")
     on.add_argument("--mode", choices=["xy", "ramp"], default="xy")
     on.add_argument("--size", default="640x512")
-    on.add_argument("--scale", type=int, choices=[1, 2], default=1)
-    on.add_argument("--window", help="x,y of the frame in the raster (default: centred)")
+    on.add_argument("--scaling", choices=SCALINGS, default="1:1")
+    on.add_argument("--smooth", action="store_true", help="the cubic filter (else nearest)")
     sub.add_parser("off")
     sub.add_parser("auto", help="hand the video and camera back to the firmware")
     st = sub.add_parser("status")
@@ -217,9 +256,8 @@ def main():
         v.write("FwCtrl", v.read("FwCtrl") & ~1)
     elif args.cmd == "on":
         w, h = (int(x) for x in args.size.lower().split("x"))
-        window = tuple(int(x) for x in args.window.split(",")) if args.window else None
         v.on(source=args.source == "boson", mode=args.mode == "ramp", size=(w, h),
-             scale=args.scale, window=window)
+             scaling=args.scaling, smooth=args.smooth)
     elif args.cmd == "off":
         v.off()
     elif args.cmd == "tone":

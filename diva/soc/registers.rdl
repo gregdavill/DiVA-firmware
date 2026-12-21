@@ -107,7 +107,7 @@ addrmap registers {
         field {} enable[1] = 0;        // [0] capture into the frame buffers and show them
         field {} source[1] = 0;        // [1] 0: test pattern, 1: the Boson
         field {} pattern_mode[2] = 0;  // [3:2] 0: x/y (y[7:0] << 8 | x[7:0]), 1: ramp
-        field {} scale[5:4] = 1;       // [5:4] 1 or 2
+        field {} smooth[5:5] = 1;      // [5] the scaler's cubic filter (else nearest)
         field {} bars[6:6] = 0;        // [6] colour bars around the picture (else black)
     } VideoCtrl @ 0x60;
     reg {
@@ -326,6 +326,21 @@ addrmap registers {
     // Frames the camera's port sent twice (the same core frame), dropped before capture: the
     // port runs at 60 Hz, the core at the external sync's rate.
     reg { default sw = r; field {} repeats[16] = 0; } BosonRepeats @ 0x12C;
+    // The scaler (diva/blocks/video/scaler.py): the picture drawn out_w x out_h at
+    // VideoWindow; output pixel (line) n samples the frame at start + n * step, in 16.16 fixed
+    // point (start signed). Each sample's integer part must stay within [-1, size - 1].
+    reg {
+        default sw = rw;
+        field {} out_w[11:0] = 640;
+        field {} out_h[26:16] = 512;
+    } ScaleOut @ 0x134;
+    reg { default sw = rw; field {} step[19:0] = 65536; } ScaleHStep @ 0x138;
+    reg { default sw = rw; field {} start[27:0] = 0; } ScaleHStart @ 0x13C;
+    reg { default sw = rw; field {} step[19:0] = 65536; } ScaleVStep @ 0x140;
+    reg { default sw = rw; field {} start[27:0] = 0; } ScaleVStart @ 0x144;
+    // The first source line the scaler uses (its first output line's top tap): the frame is
+    // read from there, so a picture cropped at the top (Fill) is ready in time.
+    reg { default sw = rw; field {} lines[10:0] = 0; } ScaleSkip @ 0x14C;
 };
 
 // The memory map.

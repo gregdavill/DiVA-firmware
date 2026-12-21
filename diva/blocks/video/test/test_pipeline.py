@@ -100,7 +100,15 @@ def test_pipeline(scale):
         ctx.set(c.height, H)
         ctx.set(c.x0, X0)
         ctx.set(c.y0, Y0)
-        ctx.set(c.scale, scale)
+        # Whole multiples, nearest pixel: the start rounds (half a step on, less half a pixel).
+        step = 65536 // scale
+        ctx.set(c.out_w, W * scale)
+        ctx.set(c.out_h, H * scale)
+        ctx.set(c.h_step, step)
+        ctx.set(c.v_step, step)
+        ctx.set(c.h_start, (step - 65536) // 2 + 32768)
+        ctx.set(c.v_start, (step - 65536) // 2 + 32768)
+        ctx.set(c.smooth, 0)
         ctx.set(c.gain, 64)
         ctx.set(c.hist_shift, 8)
         ctx.set(c.frame_cycles, int(frame_s * 72e6 * 1.1))  # the camera a bit slower
@@ -154,7 +162,7 @@ def test_pipeline(scale):
     assert counts["abandoned"] == 0 and counts["restarts"] == 0
     assert counts["shown"] >= 7
     # Late lines only in the frames drawn before the first frame was written.
-    assert counts["late"] <= 3 * H
+    assert counts["late"] <= 3 * H * scale         # (output lines, as the scaler counts)
     assert all(FRAME_BASE <= a < FRAME_BASE + 3 * FRAME_STRIDE for a in mem)
     assert counts["hist_frames"] >= 7 and counts["hist_missed"] == 0
     assert (counts["hist_min"], counts["hist_max"]) == (0, (H - 1) << 8 | (W - 1))

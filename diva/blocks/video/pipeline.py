@@ -27,6 +27,7 @@ from amaranth.lib.wiring import In, Out
 from diva.blocks.display.timing import PixelLayout, RasterInfo
 
 from .boson import BosonRx
+from .scaler import ScaledCompositor
 from .display import ToneMap, Compositor
 from .histogram import Histogram
 from .blitter import Blitter
@@ -48,7 +49,9 @@ BURST = 128   # the controller's longest (tCSM); bursts are watermarked at this
 MAX_PIXELS = 640 * 512
 
 _SETTINGS = {
-    "enable": 1, "source": 1, "pattern_mode": 2, "scale": 2, "bars": 1,
+    "enable": 1, "source": 1, "pattern_mode": 2, "bars": 1,
+    "out_w": 12, "out_h": 11, "h_start": 28, "h_step": 20, "v_start": 28, "v_step": 20,
+    "smooth": 1, "skip_lines": 11,
     "width": 11, "height": 11, "x0": 12, "y0": 12,
     "frame_cycles": 32, "lo": 16, "gain": 16,
     "lut_we": 1, "lut_addr": 10, "lut_data": 8, "tone_commit": 1, "tone_swap": 1,
@@ -122,9 +125,14 @@ class VideoPipeline(wiring.Component):
 
         total = Signal(range(MAX_PIXELS + 1))
         m.d.sync += total.eq(c.width * c.height)
+        # The display reads from line `skip_lines` on (the lines above it are cropped off).
+        skipped = Signal(range(MAX_PIXELS + 1))
+        skip = Signal(range(MAX_PIXELS + 1))
+        m.d.sync += [skipped.eq(Mux(c.skip_lines < c.height, c.skip_lines, 0) * c.width),
+                     skip.eq(skipped)]
         hr = {n: sync_to("hr", v, n) for n, v in (
             ("enable", c.enable), ("source", c.source), ("mode", c.pattern_mode),
-            ("width", c.width), ("height", c.height), ("total", total),
+            ("width", c.width), ("height", c.height), ("total", total), ("skip", skip),
             ("frame_cycles", c.frame_cycles), ("lo", c.lo), ("gain", c.gain),
             ("hist_lo", c.hist_lo), ("hist_shift", c.hist_shift))}
         cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height),
@@ -132,7 +140,9 @@ class VideoPipeline(wiring.Component):
                                                      ("drop_repeats", c.drop_repeats))}
         px = {n: sync_to("sclk", v, n) for n, v in (
             ("enable", c.enable), ("width", c.width), ("height", c.height),
-            ("x0", c.x0), ("y0", c.y0), ("scale", c.scale), ("bars", c.bars),
+            ("x0", c.x0), ("y0", c.y0), ("bars", c.bars),
+            ("out_w", c.out_w), ("out_h", c.out_h), ("h_start", c.h_start),
+            ("h_step", c.h_step), ("smooth", c.smooth),
             ("ov_enable", c.ov_enable), ("ov_width", c.ov_width), ("ov_height", c.ov_height),
             ("ov_x0", c.ov_x0), ("ov_y0", c.ov_y0))}
         ov_total = Signal(range(OVERLAY_MAX_PIXELS + 1))
@@ -211,11 +221,12 @@ class VideoPipeline(wiring.Component):
         with m.If(words.r_en):
             m.d.hr += [w_valid.eq(words.r_rdy), w_data.eq(words.r_data)]
         m.d.comb += [
-            reader.total.eq(hr["total"]), reader.buffer.eq(manager.display),
+            reader.total.eq(hr["total"]), reader.skip.eq(hr["skip"] >> 1),
+            reader.buffer.eq(manager.display),
             reader.have.eq(manager.have), manager.take.eq(reader.take),
             words.w_en.eq(reader.o.valid), words.w_data.eq(reader.o.payload.as_value()),
             reader.space.eq(words.depth - words.level),
-            unpack.total.eq(hr["total"]),
+            unpack.total.eq(hr["total"] - hr["skip"]),
             tone.i.valid.eq(unpack.o.valid), tone.i.payload.eq(unpack.o.payload),
             unpack.o.ready.eq(tone.i.ready),
             tone.lo.eq(hr["lo"]), tone.gain.eq(hr["gain"]),
@@ -229,7 +240,11 @@ class VideoPipeline(wiring.Component):
         # --- Into the raster ------------------------------------------------------------
         m.submodules.compositor = comp = DomainRenamer({"sync": "sclk", "cpu": "sync",
                                                         "fill": "hr"})(
-            Compositor(self.timing, palette_domain="cpu", fill_domain="fill"))
+            ScaledCompositor(self.timing, palette_domain="cpu", fill_domain="fill"))
+        hr.update({n: sync_to("hr", v, n) for n, v in (
+            ("out_h", c.out_h), ("v_start", c.v_start), ("v_step", c.v_step),
+            ("smooth", c.smooth),
+            ("skip_lines", Mux(c.skip_lines < c.height, c.skip_lines, 0)))})
         m.d.comb += [
             comp.g.valid.eq(grey.r_rdy), comp.g.payload.eq(grey.r_data),
             grey.r_en.eq(comp.g.ready),
@@ -238,10 +253,14 @@ class VideoPipeline(wiring.Component):
             comp.i.r.eq(Mux(px["bars"], self.raster_i.r, 0)),
             comp.i.g.eq(Mux(px["bars"], self.raster_i.g, 0)),
             comp.i.b.eq(Mux(px["bars"], self.raster_i.b, 0)),
-            comp.enable.eq(px["enable"]), comp.width.eq(px["width"]),
-            comp.height.eq(px["height"]), comp.x0.eq(px["x0"]), comp.y0.eq(px["y0"]),
-            comp.scale.eq(px["scale"]),
+            comp.enable.eq(px["enable"]), comp.x0.eq(px["x0"]), comp.y0.eq(px["y0"]),
+            comp.out_w.eq(px["out_w"]), comp.out_h.eq(px["out_h"]),
+            comp.h_start.eq(px["h_start"]), comp.h_step.eq(px["h_step"]),
+            comp.smooth.eq(px["smooth"]),
             comp.fill_width.eq(hr["width"]), comp.fill_height.eq(hr["height"]),
+            comp.fill_out_h.eq(hr["out_h"]), comp.v_start.eq(hr["v_start"]),
+            comp.fill_first.eq(hr["skip_lines"]),
+            comp.v_step.eq(hr["v_step"]), comp.fill_smooth.eq(hr["smooth"]),
             comp.fill_start.eq(reader.request),
             comp.pal_we.eq(c.pal_we), comp.pal_addr.eq(c.pal_addr), comp.pal_data.eq(c.pal_data),
         ]

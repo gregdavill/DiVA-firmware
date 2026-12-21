@@ -61,8 +61,10 @@ static void video_setup(void)
     VIDEO_CTRL = 0;                      /* sizes change with the pipeline stopped */
     VIDEO_SIZE = VIDEO_SIZE_WIDTH(w) | VIDEO_SIZE_HEIGHT(h);
     VIDEO_WINDOW = VIDEO_WINDOW_X0((1280 - w * scale) / 2) | VIDEO_WINDOW_Y0((720 - h * scale) / 2);
+    SCALE_OUT = SCALE_OUT_OUT_W(w * scale) | SCALE_OUT_OUT_H(h * scale);
+    SCALE_H_STEP = SCALE_V_STEP = 0x10000u / scale;
     VIDEO_CTRL = VIDEO_CTRL_ENABLE(1) | VIDEO_CTRL_SOURCE(have_camera ? 1 : 0)
-               | VIDEO_CTRL_PATTERN_MODE(1) | VIDEO_CTRL_SCALE(scale);
+               | VIDEO_CTRL_PATTERN_MODE(1);
 }
 
 void app_apply_palette(void) { palette_load(settings.palette); }

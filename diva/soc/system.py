@@ -279,7 +279,11 @@ class DiVASystem(wiring.Component):
         tr, tl, pal = r.tone_range.f, r.tone_lut.f, r.palette.f
         m.d.comb += [
             v.enable.eq(vc.enable.data), v.source.eq(vc.source.data),
-            v.pattern_mode.eq(vc.pattern_mode.data), v.scale.eq(vc.scale.data),
+            v.pattern_mode.eq(vc.pattern_mode.data), v.smooth.eq(vc.smooth.data),
+            v.out_w.eq(r.scale_out.f.out_w.data), v.out_h.eq(r.scale_out.f.out_h.data),
+            v.h_step.eq(r.scale_h_step.f.step.data), v.h_start.eq(r.scale_h_start.f.start.data),
+            v.v_step.eq(r.scale_v_step.f.step.data), v.v_start.eq(r.scale_v_start.f.start.data),
+            v.skip_lines.eq(r.scale_skip.f.lines.data),
             v.bars.eq(vc.bars.data),
             v.width.eq(vs.width.data), v.height.eq(vs.height.data),
             v.x0.eq(vw.x0.data), v.y0.eq(vw.y0.data),
