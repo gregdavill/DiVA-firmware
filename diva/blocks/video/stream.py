@@ -4,7 +4,7 @@ on pixel (0, 0) and `last` on (W−1, H−1)."""
 from amaranth import *
 from amaranth.lib import data, stream
 
-__all__ = ["RawPixel", "raw_stream"]
+__all__ = ["RawPixel", "raw_stream", "GreyPixel", "grey_stream"]
 
 
 class RawPixel(data.Struct):
@@ -16,3 +16,14 @@ class RawPixel(data.Struct):
 
 def raw_stream():
     return stream.Signature(RawPixel)
+
+
+class GreyPixel(data.Struct):
+    """A tone-mapped pixel: an index into the palette."""
+    value: 8
+    first: 1
+    last:  1
+
+
+def grey_stream():
+    return stream.Signature(GreyPixel)
