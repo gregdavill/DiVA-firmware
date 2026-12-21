@@ -109,8 +109,8 @@ int boson_command(uint32_t fn, const uint8_t *args, uint32_t n_args,
         }
         if (n < 15 || crc16(0x1D0F, body, n) != 0)
             return -2;
-        if (get32(body + 1) != seq)
-            continue;
+        if (get32(body + 1) != seq || get32(body + 5) != fn)
+            continue;               /* a late reply to an earlier command */
         uint32_t st = get32(body + 9);
         if (status)
             *status = st;
@@ -146,28 +146,81 @@ static uint32_t frames(void)
     return (BOSON_STATUS & BOSON_STATUS_FRAMES_MASK) >> BOSON_STATUS_FRAMES_SHIFT;
 }
 
-int boson_init(struct boson_info *info, uint32_t timeout_ms)
+/* Video starts some 15 s after the camera's power-up or reset. */
+#define BOOT_VIDEO_MS   30000
+
+static int video_running(void)
+{
+    uint32_t f0 = frames();
+    delay_ms(100);              /* 3 frames at 30 Hz */
+    return frames() != f0;
+}
+
+static int wait_video(void)
+{
+    uint32_t deadline = deadline_ms(BOOT_VIDEO_MS);
+    while (!video_running())
+        if (time_after(deadline))
+            return -1;
+    return 0;
+}
+
+static void reset_camera(void)
+{
+    LOG("boson: reset\n");
+    BOSON_CTRL = BOSON_CTRL_RESET(1);  /* (and external sync off: master mode after) */
+    delay_ms(50);
+    BOSON_CTRL = BOSON_CTRL_RESET(0);
+    delay_ms(1000);             /* its video stops while it boots */
+}
+
+static int get_serial(uint8_t *buf, uint32_t n, uint32_t timeout_ms)
 {
     uint32_t deadline = deadline_ms(timeout_ms);
-    uint8_t buf[32];
     int r;
-    uint32_t f0 = frames();
-    while (frames() == f0) {
-        if (time_after(deadline)) {
-            LOG("boson: no video\n");
-            return -1;
-        }
-        delay_ms(50);
-    }
-    LOG("boson: video; waiting %u ms before commands\n", BOOT_SETTLE_MS);
-    delay_ms(BOOT_SETTLE_MS);
-    deadline = deadline_ms(timeout_ms);
-    while ((r = boson_command(BOSON_GETCAMERASN, 0, 0, buf, sizeof buf, 0)) < 4) {
-        if (time_after(deadline)) {
-            LOG("boson: no reply (%d)\n", r);
-            return -1;
-        }
+    while ((r = boson_command(BOSON_GETCAMERASN, 0, 0, buf, n, 0)) < 4) {
+        if (time_after(deadline))
+            return r;
         delay_ms(1000);
+    }
+    return r;
+}
+
+int boson_init(struct boson_info *info, uint32_t timeout_ms)
+{
+    uint8_t buf[32];
+    int r = -1;
+    BOSON_CTRL = 0;             /* external sync off until the camera is a slave again */
+    if (video_running()) {
+        /* Already up (the FPGA was reloaded): it may answer; its UART can also have been
+         * left deaf by the line's state while the FPGA was configured. */
+        r = boson_command(BOSON_GETCAMERASN, 0, 0, buf, sizeof buf, 0);
+        if (r < 4) {
+            reset_camera();
+            if (wait_video() != 0) {
+                LOG("boson: no video after reset\n");
+                return -1;
+            }
+            LOG("boson: video; waiting %u ms before commands\n", BOOT_SETTLE_MS);
+            delay_ms(BOOT_SETTLE_MS);
+        }
+    } else {
+        /* Booting (or absent): no bytes until its video has run a while. A camera left in
+         * external sync with one-shot output (an FPGA reload) sends nothing without pulses:
+         * reset it, and it boots free-running (the sync settings are not saved). */
+        if (wait_video() != 0) {
+            reset_camera();
+            if (wait_video() != 0) {
+                LOG("boson: no video\n");
+                return -1;
+            }
+        }
+        LOG("boson: video; waiting %u ms before commands\n", BOOT_SETTLE_MS);
+        delay_ms(BOOT_SETTLE_MS);
+    }
+    if (r < 4 && (r = get_serial(buf, sizeof buf, timeout_ms)) < 4) {
+        LOG("boson: no reply (%d)\n", r);
+        return -1;
     }
     info->serial = get32(buf);
     r = boson_command(BOSON_GETCAMERAPN, 0, 0, buf, sizeof buf, 0);
@@ -181,16 +234,57 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
     info->height = big ? 512 : 256;
     LOG("boson: serial %u, %ux%u\n", info->serial, info->width, info->height);
 
+    /* Nothing of the camera's is taken as telemetry, nor repeats dropped (by the frame
+     * number in it), until the camera says its telemetry is on and at the top. */
+    TELEM_CTRL = TELEM_CTRL_ROWS(0);
+    BOSON_CTRL = 0;
     int bad = 0;
     bad |= boson_set(DVO_SETDISPLAYMODE, 0);
     bad |= boson_set(TELEMETRY_SETSTATE, 1);   /* a row ahead of each frame (boson_telemetry) */
     bad |= boson_set(TELEMETRY_SETLOCATION, 0); /* ahead, not after: some ship set to bottom */
-    TELEM_CTRL = TELEM_CTRL_ROWS(1);
     bad |= boson_set(DVO_SETANALOGVIDEOSTATE, 0);
     bad |= boson_set(DVO_SETTYPE, DVO_MONO16);
     bad |= boson_run(DVO_APPLYCUSTOMSETTINGS);
     if (bad)
         LOG("boson: setting up 16-bit output failed\n");
+    int telem_on = boson_command(TELEMETRY_GETSTATE, 0, 0, buf, sizeof buf, 0) >= 4
+                   && get32(buf) == 1
+                   && boson_command(TELEMETRY_GETLOCATION, 0, 0, buf, sizeof buf, 0) >= 4
+                   && get32(buf) == 0;
+    if (telem_on) {
+        delay_ms(50);           /* a few frames in the new layout first */
+        TELEM_CTRL = TELEM_CTRL_ROWS(1);
+    } else {
+        LOG("boson: no telemetry row\n");
+    }
+    info->telemetry = telem_on;
+
+    /* External sync: the camera's core takes a frame at each of the display's frame pulses,
+     * so no frame is skipped or shown twice (were its port left at a steady 60 Hz, the
+     * gateware would drop the repeats). In master mode the camera drives the line: take
+     * it out of master mode first, then drive the pulses, then make it a slave (it falls
+     * back without pulses present). */
+    info->ext_sync = 0;
+    r = boson_command(BOSON_GETEXTSYNCMODE, 0, 0, buf, sizeof buf, 0);
+    uint32_t was = r >= 4 ? get32(buf) : 0xFFFFFFFFu;
+    BOSON_CTRL = BOSON_CTRL_DROP_REPEATS(telem_on);
+    if (was == 1 && boson_set(BOSON_SETEXTSYNCMODE, 0) != 0) {
+        LOG("boson: can't leave master sync mode\n");
+    } else {
+        BOSON_CTRL = BOSON_CTRL_EXT_SYNC(1) | BOSON_CTRL_DROP_REPEATS(telem_on);
+        delay_ms(100);
+        if (boson_set(BOSON_SETEXTSYNCMODE, 2) == 0) {
+            /* One-shot output: a frame from the port at each pulse, rather than a steady
+             * 60 Hz that repeats or drops frames to fill (FLIR's external sync app note). */
+            if (boson_set(DVO_SETDISPLAYMODE, 1) != 0 || boson_run(DVO_APPLYCUSTOMSETTINGS) != 0)
+                LOG("boson: one-shot output refused\n");
+            info->ext_sync = 1;
+            LOG("boson: external sync (was mode %d)\n", (int)was);
+        } else {
+            BOSON_CTRL = BOSON_CTRL_DROP_REPEATS(telem_on);
+            LOG("boson: no external sync (mode %d)\n", (int)was);
+        }
+    }
     return bad ? -2 : 0;
 }
 

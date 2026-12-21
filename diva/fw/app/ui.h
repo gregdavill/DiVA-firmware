@@ -15,3 +15,6 @@ void ui_poll(void);                  /* timers, and redrawing when something cha
 #define NO_NUM 0xFFFFFFFFu
 void ui_toast(const char *msg, uint32_t num, uint32_t ms);
 void ui_redraw(void);
+/* Count the status panel's late/dropped and skipped/repeated frames from now (after a
+ * couple of seconds' settling): call once the video is set up. */
+void ui_reset_counts(void);

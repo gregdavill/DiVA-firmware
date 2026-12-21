@@ -67,13 +67,35 @@ static void video_setup(void)
 
 void app_apply_palette(void) { palette_load(settings.palette); }
 void app_apply_agc(void) { agc_mode(settings.agc); }
-void app_apply_zoom(void) { video_setup(); }
+void app_apply_zoom(void) { video_setup(); ui_reset_counts(); }
 void app_apply_debug(void) {}
 
 void app_apply_averager(void)
 {
     if (have_camera && boson_set(GAO_SETAVERAGERSTATE, settings.averager) != 0)
         ui_toast("Camera did not answer", NO_NUM, 2000);
+    app_apply_sync();
+}
+
+/* The output's frame rate in mHz, from the raster registers (at the built pixel clock). */
+#define PIXEL_HZ 74250000u
+uint32_t app_display_mhz(void)
+{
+    uint32_t h = raster_h0_active_get() + raster_h0_front_get() + raster_h1_sync_get()
+                 + raster_h1_back_get();
+    uint32_t v = raster_v0_active_get() + raster_v0_front_get() + raster_v1_sync_get()
+                 + raster_v1_back_get();
+    return PIXEL_HZ / h * 1000u / v;    /* the line rate first: 32-bit, no 64-bit divide */
+}
+
+/* The averaging core takes every other sync pulse: two a frame keep it at our rate, where
+ * that stays within the camera's limit (60.4 Hz; closer pulses are ignored). */
+void app_apply_sync(void)
+{
+    if (!have_camera || !camera.ext_sync)
+        return;
+    int dbl = settings.averager && app_display_mhz() <= 30200u;
+    BOSON_CTRL = (BOSON_CTRL & ~BOSON_CTRL_DOUBLE_RATE_MASK) | BOSON_CTRL_DOUBLE_RATE(dbl);
 }
 
 static int same(const struct settings *a, const struct settings *b)
@@ -142,9 +164,16 @@ int main(void)
         ui_toast("No camera: showing a test pattern", NO_NUM, 5000);
     }
     video_setup();
+    ui_reset_counts();
 
     int was_host = 0;
+    uint32_t raster_seen = RASTER_V1 ^ RASTER_H0;
     for (;;) {
+        uint32_t raster_now = RASTER_V1 ^ RASTER_H0;
+        if (raster_now != raster_seen) {           /* the output's rate may have changed */
+            raster_seen = raster_now;
+            app_apply_sync();
+        }
         uint32_t ev = buttons_take();
         uint32_t injected = fw_ctrl_buttons_get();     /* from the host, for testing */
         if (injected) {
@@ -159,6 +188,7 @@ int main(void)
         }
         if (was_host && !host) {         /* back from the host (a press, or it let go) */
             video_setup();
+            ui_reset_counts();
             app_apply_palette();
             app_apply_agc();
             ui_toast("Local control", NO_NUM, 1500);

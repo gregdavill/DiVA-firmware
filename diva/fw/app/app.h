@@ -19,6 +19,8 @@ void app_apply_palette(void);
 void app_apply_agc(void);
 void app_apply_zoom(void);
 void app_apply_averager(void);
+void app_apply_sync(void);              /* sync pulses to suit the averager and rate */
+uint32_t app_display_mhz(void);          /* the output's frame rate, mHz */
 void app_apply_debug(void);
 void app_run_ffc(void);
 void app_settings_done(void);      /* an edit is finished: save the settings if they changed */

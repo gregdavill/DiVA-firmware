@@ -165,6 +165,40 @@ static int line(int x, int y, int w, const char *label, const char *text, uint32
 }
 
 /* `s` onto the end of the string at `p`; returns its new end. */
+/* Frame counts (16-bit, wrapping) since ui_reset_counts, plus its settling time. */
+enum { C_LATE, C_DROPPED, C_SKIPPED, C_REPEATED, N_COUNTS };
+static uint16_t count_base[N_COUNTS];
+static uint32_t count_settle;
+static int count_settling;
+
+static void counts_now(uint16_t *c)
+{
+    c[C_LATE] = video_show_late_get();
+    c[C_DROPPED] = video_write_dropped_get();
+    c[C_SKIPPED] = video_cadence_skipped_get();
+    c[C_REPEATED] = video_cadence_repeated_get();
+}
+
+void ui_reset_counts(void)
+{
+    counts_now(count_base);
+    count_settle = deadline_ms(2000);
+    count_settling = 1;
+}
+
+static uint32_t count_since(int i)
+{
+    uint16_t c[N_COUNTS];
+    counts_now(c);
+    if (count_settling) {
+        if (time_after(count_settle))
+            count_settling = 0;
+        for (int k = 0; k < N_COUNTS; k++)
+            count_base[k] = c[k];
+    }
+    return (uint16_t)(c[i] - count_base[i]);
+}
+
 static char *put(char *p, const char *s)
 {
     while (*p)
@@ -193,16 +227,18 @@ static char *fmt_dk(char *buf, uint32_t dk)
 
 static void draw_status(void)
 {
-    int rows = have_camera ? 10 : 7;
+    int telem = have_camera && camera.telemetry;
+    int rows = telem ? 11 : 8;
     int x = 16, y = 16, w = 224, h = 30 + rows * LINE_H + 8;
     gfx_panel(x, y, w, h, 8);
     gfx_text(x + 12, y + 8, "Status", R_TEXT);
     gfx_fill(x + 8, y + 28, w - 16, 1, C_RULE);
     int ly = y + 33, lx = x + 12, lw = w - 24;
-    ly = line(lx, ly, lw, "Camera", have_camera ? (camera.width == 640 ? "Boson 640" : "Boson 320")
+    ly = line(lx, ly, lw, "Camera", have_camera ? (camera.width == 640 ? (camera.ext_sync ? "Boson 640, synced" : "Boson 640")
+                                                                   : (camera.ext_sync ? "Boson 320, synced" : "Boson 320"))
                                                 : "none", 0, have_camera ? R_GOOD : R_WARN);
     ly = line(lx, ly, lw, "Display frame", 0, gfx_frames(), R_TEXT);
-    if (have_camera) {
+    if (telem) {
         struct boson_telem t;
         char buf[24];
         boson_telemetry(&t);
@@ -220,8 +256,15 @@ static void draw_status(void)
     }
     ly = line(lx, ly, lw, "Camera frames", 0, boson_status_frames_get(), R_TEXT);
     ly = line(lx, ly, lw, "Shown", 0, video_show_shown_get(), R_TEXT);
-    uint32_t bad = video_show_late_get() + video_write_dropped_get();
-    ly = line(lx, ly, lw, "Late / dropped", 0, bad, bad ? R_WARN : R_TEXT);
+    char pair[28];
+    uint32_t late = count_since(C_LATE), dropped = count_since(C_DROPPED);
+    pair[0] = 0;
+    put(put(gfx_fmt_num(pair, late), " / "), gfx_fmt_num(pair + 20, dropped));
+    ly = line(lx, ly, lw, "Late / dropped", pair, 0, late | dropped ? R_WARN : R_TEXT);
+    uint32_t skipped = count_since(C_SKIPPED), repeated = count_since(C_REPEATED);
+    put(put(gfx_fmt_num(pair, skipped), " / "), gfx_fmt_num(pair + 20, repeated));
+    ly = line(lx, ly, lw, "Skipped / repeated",
+              pair, 0, skipped | repeated ? R_WARN : R_TEXT);
     const struct agc_stats *a = agc_stats();
     ly = line(lx, ly, lw, "Range low", 0, a->lo, R_TEXT);
     line(lx, ly, lw, "Range high", 0, a->hi, R_TEXT);

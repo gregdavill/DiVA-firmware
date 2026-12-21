@@ -7,7 +7,11 @@
 #define BOSON_RUNFFC               0x00050007u
 #define BOSON_GETSOFTWAREREV       0x00050022u
 #define TELEMETRY_SETSTATE         0x00040001u
+#define BOSON_SETEXTSYNCMODE       0x00050098u   /* 0: off, 1: master, 2: slave */
+#define BOSON_GETEXTSYNCMODE       0x00050099u
+#define TELEMETRY_GETSTATE         0x00040002u
 #define TELEMETRY_SETLOCATION      0x00040003u   /* 0: top, 1: bottom */
+#define TELEMETRY_GETLOCATION      0x00040004u
 #define DVO_SETANALOGVIDEOSTATE    0x00060004u
 #define DVO_APPLYCUSTOMSETTINGS    0x0006000Cu
 #define DVO_SETDISPLAYMODE         0x0006000Du
@@ -37,6 +41,8 @@ struct boson_info {
     uint32_t serial;
     char part[21];
     uint16_t width, height;
+    uint8_t ext_sync;
+    uint8_t telemetry;          /* a telemetry row at the top of each frame (TelemCtrl set) */           /* running from the display's frame pulses */
 };
 
 /* Find the camera (retrying for up to `timeout_ms`) and set it up for 16-bit output. */
