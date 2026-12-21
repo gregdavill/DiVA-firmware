@@ -7,7 +7,7 @@ system bus (`system.py`), and the HyperRAM on that bus (calibrate it with
 """
 
 from amaranth import *
-from amaranth.lib import wiring
+from amaranth.lib import io, wiring
 from amaranth.lib.cdc import FFSynchronizer, ResetSynchronizer
 from usb_protocol.emitters import DeviceDescriptorCollection
 from luna.usb2 import USBDevice
@@ -159,6 +159,26 @@ class DiVASoC(Elaboratable):
                                                init=0b11)
 
         boson = platform.request("boson", 0, dir={"reset": "-", "ext_sync": "-"})
+        # The camera's reset, open drain: pulled low only while BosonCtrl.reset is set.
+        m.submodules.boson_reset = boson_reset = io.Buffer("o", boson.reset)
+        m.d.comb += [boson_reset.o.eq(0), boson_reset.oe.eq(system.boson_reset)]
+        # External sync: a pulse over the first 4 lines of each output frame, so the camera
+        # runs at the display's rate. Undriven until enabled (the camera, in master mode,
+        # drives it).
+        m.submodules.ext_sync = ext_sync = io.Buffer("o", boson.ext_sync)
+        sync_en = Signal(2)
+        m.submodules.ext_sync_en = FFSynchronizer(system.boson_ext_sync, sync_en,
+                                                  o_domain="sclk")
+        pulse = Signal()
+        t = hdmi.core.timing
+        mid = Signal(11)                 # the second pulse's line (double rate)
+        m.d.sclk += mid.eq(hdmi.core.raster.v_total >> 1)
+        with m.If(t.valid & (t.x == 0)):
+            with m.If((t.y == 0) | (sync_en[1] & (t.y == mid))):
+                m.d.sclk += pulse.eq(1)
+            with m.Elif((t.y == 4) | (t.y == mid + 4)):
+                m.d.sclk += pulse.eq(0)
+        m.d.comb += [ext_sync.o.eq(pulse), ext_sync.oe.eq(sync_en[0])]
         m.domains.boson = cd_boson = ClockDomain("boson")
         m.d.comb += cd_boson.clk.eq(boson.clk.i)
         m.submodules.boson_rst = ResetSynchronizer(C(0), domain="boson")

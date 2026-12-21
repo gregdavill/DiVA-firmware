@@ -303,6 +303,29 @@ addrmap registers {
         field {} positive[31:31] = 1;
     } RasterV1 @ 0x11C;
     reg { default sw = w; field {} commit[0:0] = 0; } RasterCommit @ 0x120;
+    // The Boson's reset line, driven low while `reset` is set (else left to the camera).
+    // `ext_sync`: drive its external sync input with a pulse at the start of each output
+    // frame (the first 4 lines). Set it only once the camera is in slave mode: in master
+    // mode the camera drives that line itself.
+    reg {
+        default sw = rw;
+        field {} reset[0:0] = 0;
+        field {} ext_sync[1:1] = 0;
+        // Drop frames the port repeats (same core frame number, telemetry word 43). Set only
+        // with the camera's telemetry on, at the top, and TelemCtrl.rows set to match:
+        // otherwise word 43 is a picture pixel.
+        field {} drop_repeats[2:2] = 0;
+        // A second pulse at the middle of each output frame: with the camera's frame averager
+        // on, its core takes every other pulse, so it then runs at the display's rate.
+        field {} double_rate[3:3] = 0;
+    } BosonCtrl @ 0x124;
+    // Frames between the camera and the display: complete frames replaced before they were
+    // shown, and display frames that showed the last one again (none new). Both stay still
+    // while the camera's rate is locked to the display's (external sync).
+    reg { default sw = r; field {} skipped[16] = 0; field {} repeated[16] = 0; } VideoCadence @ 0x128;
+    // Frames the camera's port sent twice (the same core frame), dropped before capture: the
+    // port runs at 60 Hz, the core at the external sync's rate.
+    reg { default sw = r; field {} repeats[16] = 0; } BosonRepeats @ 0x12C;
 };
 
 // The memory map.

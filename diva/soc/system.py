@@ -108,6 +108,8 @@ class DiVASystem(wiring.Component):
     raster:       Out(RasterParams())   # held; `raster_commit` toggles after a change
     raster_commit: Out(1)
     boson_tx:     Out(1, init=1)
+    boson_reset:  Out(1)
+    boson_ext_sync: Out(2)        # [0] drive the pulses, [1] two a frame
     boson_rx:     In(1, init=1)
     i2c_scl_o:    Out(1, init=1)
     i2c_sda_o:    Out(1, init=1)
@@ -305,6 +307,7 @@ class DiVASystem(wiring.Component):
             r.blit_status.f.count.r_data.eq(v.blit_count),
             r.overlay_shown.f.buffer.r_data.eq(v.ov_shown),
             v.telem_rows.eq(r.telem_ctrl.f.rows.data),
+            v.drop_repeats.eq(r.boson_ctrl.f.drop_repeats.data),
             v.telem_addr.eq(r.telem_index.f.index.data),
             r.telem_data.f.value.r_data.eq(v.telem_data),
             r.overlay_status.f.late.r_data.eq(v.ov_late),
@@ -312,6 +315,10 @@ class DiVASystem(wiring.Component):
             v.hist_addr.eq(r.hist_index.f.index.data),
             r.hist_count.f.count.r_data.eq(v.hist_count),
         ]
+
+        m.d.comb += [self.boson_reset.eq(r.boson_ctrl.f.reset.data),
+                     self.boson_ext_sync.eq(Cat(r.boson_ctrl.f.ext_sync.data,
+                                                r.boson_ctrl.f.double_rate.data))]
 
         # The output raster.
         h0, h1, v0, v1 = r.raster_h0.f, r.raster_h1.f, r.raster_v0.f, r.raster_v1.f
@@ -349,7 +356,9 @@ class DiVASystem(wiring.Component):
                 (r.boson_status, (("frames", "boson_frames"), ("overflow", "boson_overflow"))),
                 (r.boson_errors, (("short", "boson_short"), ("long", "boson_long"))),
                 (r.hist_frames, (("frames", "hist_frames"), ("missed", "hist_missed"))),
-                (r.hist_range, (("min", "hist_min"), ("max", "hist_max")))):
+                (r.hist_range, (("min", "hist_min"), ("max", "hist_max"))),
+                (r.video_cadence, (("skipped", "skipped"), ("repeated", "repeated"))),
+                (r.boson_repeats, (("repeats", "port_repeats"),))):
             for field, port in fields:
                 m.d.comb += getattr(reg.f, field).r_data.eq(getattr(v, port))
 
