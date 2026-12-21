@@ -206,11 +206,20 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         return super().toolchain_prepare(fragment, name, **kwargs)
 
 
-def make_dfu(bitstream, dfu=None):
-    """Copy `bitstream` to a `.dfu` with the bootloader's DFU suffix. Returns its path."""
+APP_OFFSET = 0x40000   # the application, from the start of the image (flash 0x80000)
+
+
+def make_dfu(bitstream, dfu=None, *, app=None):
+    """Copy `bitstream` to a `.dfu` with the bootloader's DFU suffix, and, given `app` (a raw
+    binary), the application after it at `APP_OFFSET`. Returns its path."""
     bitstream = Path(bitstream)
     dfu = Path(dfu) if dfu is not None else bitstream.with_suffix(".dfu")
-    dfu.write_bytes(bitstream.read_bytes())
+    image = bitstream.read_bytes()
+    if app is not None:
+        if len(image) > APP_OFFSET:
+            raise ValueError(f"the bitstream ({len(image)} bytes) overlaps the application")
+        image = image.ljust(APP_OFFSET, b"\xff") + Path(app).read_bytes()
+    dfu.write_bytes(image)
     subprocess.run(["dfu-suffix", "-v", f"{DFU_VID:04x}", "-p", f"{DFU_PID:04x}", "-a", str(dfu)],
                    check=True, stdout=subprocess.DEVNULL)
     return dfu

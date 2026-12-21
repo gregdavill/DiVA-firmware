@@ -2,10 +2,16 @@
 
     python -m diva                 # -> build/diva/top.bit, top.dfu
     python -m diva --program       # build, then dfu-util -D (the bootloader must be running)
+
+The firmware (`diva/fw`) is built first: the boot program goes into the boot RAM's initial
+contents, and the application into the DFU image after the bitstream (flash 0x80000).
 """
 
 import argparse
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 from diva.platform import DiVAR0_3Platform, make_dfu
 from diva.soc.top import DiVASoC
@@ -21,12 +27,19 @@ def main():
                     help="elaborate and write the build files only")
     args = ap.parse_args()
 
+    fw = Path(args.build_dir).resolve() / "fw"
+    subprocess.run(["make", "-s", "-C", str(Path(__file__).parent / "fw"), f"BUILD={fw}",
+                    f"PYTHON={sys.executable}"], check=True,
+                   env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)})
+    boot = (fw / "boot.bin").read_bytes()
+    boot_image = [int.from_bytes(boot[i:i + 4], "little") for i in range(0, len(boot), 4)]
+
     platform = DiVAR0_3Platform()
-    platform.build(DiVASoC(video=args.video), name="top", build_dir=args.build_dir,
-                   do_build=not args.no_build)
+    platform.build(DiVASoC(video=args.video, boot_image=boot_image), name="top",
+                   build_dir=args.build_dir, do_build=not args.no_build)
     if args.no_build:
         return
-    dfu = make_dfu(f"{args.build_dir}/top.bit")
+    dfu = make_dfu(f"{args.build_dir}/top.bit", app=fw / "app.bin")
     print(f"wrote {dfu}")
     if args.program:
         subprocess.run(["dfu-util", "-D", str(dfu)], check=True)
