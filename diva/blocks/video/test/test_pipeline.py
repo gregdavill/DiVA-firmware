@@ -83,6 +83,7 @@ def test_pipeline(scale):
         ctx.set(c.y0, Y0)
         ctx.set(c.scale, scale)
         ctx.set(c.gain, 64)
+        ctx.set(c.hist_shift, 8)
         ctx.set(c.frame_cycles, int(frame_s * 72e6 * 1.1))  # the camera a bit slower
         await ctx.tick().repeat(10)
         # A palette entry written from `sync`: row 2 drawn red.
@@ -94,8 +95,16 @@ def test_pipeline(scale):
         ctx.set(c.enable, 1)
         await ctx.delay(10 * frame_s)
         for name in ("ingest_good", "ingest_bad", "written", "dropped", "read_frames",
-                     "abandoned", "shown", "late", "restarts"):
+                     "abandoned", "shown", "late", "restarts", "hist_frames", "hist_missed",
+                     "hist_min", "hist_max"):
             counts[name] = ctx.get(getattr(c, name))
+        # The histogram (shift 8): bin y holds the W pixels of row y.
+        bins = []
+        for n in range(8):
+            ctx.set(c.hist_addr, n)
+            await ctx.tick().repeat(3)
+            bins.append(ctx.get(c.hist_count))
+        counts["bins"] = bins
     sim.add_testbench(tb)
     sim.run()
 
@@ -106,6 +115,9 @@ def test_pipeline(scale):
     # Late lines only in the frames drawn before the first frame was written.
     assert counts["late"] <= 3 * H
     assert all(FRAME_BASE <= a < FRAME_BASE + 3 * FRAME_STRIDE for a in mem)
+    assert counts["hist_frames"] >= 7 and counts["hist_missed"] == 0
+    assert (counts["hist_min"], counts["hist_max"]) == (0, (H - 1) << 8 | (W - 1))
+    assert counts["bins"] == [W] * H + [0] * (8 - H)
 
     def want(x, y):
         if X0 <= x < X0 + W * scale and Y0 <= y < Y0 + H * scale:

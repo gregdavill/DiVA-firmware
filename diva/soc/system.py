@@ -247,6 +247,9 @@ class DiVASystem(wiring.Component):
             v.lut_data.eq(tl.value.w_data),
             v.pal_we.eq(pal.rgb.w_stb), v.pal_addr.eq(pal.addr.w_data),
             v.pal_data.eq(pal.rgb.w_data),
+            v.hist_lo.eq(r.hist_ctrl.f.lo.data), v.hist_shift.eq(r.hist_ctrl.f.shift.data),
+            v.hist_addr.eq(r.hist_index.f.index.data),
+            r.hist_count.f.count.r_data.eq(v.hist_count),
         ]
         for reg, fields in (
                 (r.video_ingest, (("good", "ingest_good"), ("bad", "ingest_bad"))),
@@ -255,7 +258,9 @@ class DiVASystem(wiring.Component):
                 (r.video_show, (("shown", "shown"), ("late", "late"))),
                 (r.video_restarts, (("restarts", "restarts"),)),
                 (r.boson_status, (("frames", "boson_frames"), ("overflow", "boson_overflow"))),
-                (r.boson_errors, (("short", "boson_short"), ("long", "boson_long")))):
+                (r.boson_errors, (("short", "boson_short"), ("long", "boson_long"))),
+                (r.hist_frames, (("frames", "hist_frames"), ("missed", "hist_missed"))),
+                (r.hist_range, (("min", "hist_min"), ("max", "hist_max")))):
             for field, port in fields:
                 m.d.comb += getattr(reg.f, field).r_data.eq(getattr(v, port))
 

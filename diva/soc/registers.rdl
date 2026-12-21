@@ -137,4 +137,16 @@ addrmap registers {
     reg { default sw = r; field {} restarts[16] = 0; } VideoRestarts @ 0x8C;
     reg { default sw = r; field {} frames[16] = 0; field {} overflow[16] = 0; } BosonStatus @ 0x90;
     reg { default sw = r; field {} short[16] = 0; field {} long[16] = 0; } BosonErrors @ 0x94;
+    // Histogram of each captured frame (raw values): 256 bins of
+    // clamp((raw - lo) >> shift, 0, 255). Write HistIndex, read HistCount; read the bins soon
+    // after HistFrames.frames changes (the next frame's swap reuses the bank).
+    reg {
+        default sw = rw;
+        field {} lo[16] = 0;           // [15:0]
+        field {} shift[4] = 8;         // [19:16]
+    } HistCtrl @ 0x98;
+    reg { default sw = rw; field {} index[8] = 0; } HistIndex @ 0x9C;
+    reg { default sw = r; field {} count[20] = 0; } HistCount @ 0xA0;
+    reg { default sw = r; field {} frames[16] = 0; field {} missed[16] = 0; } HistFrames @ 0xA4;
+    reg { default sw = r; field {} min[16] = 0; field {} max[16] = 0; } HistRange @ 0xA8;
 };

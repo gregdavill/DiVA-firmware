@@ -22,6 +22,7 @@ from diva.blocks.display.timing import PixelLayout
 
 from .boson import BosonRx
 from .display import ToneMap, Compositor
+from .histogram import Histogram
 from .framebuffer import BufferManager, FrameWriter, FrameReader, Unpack, _bus
 from .monitor import FrameMonitor
 from .pattern import RawPattern
@@ -40,11 +41,12 @@ _SETTINGS = {
     "frame_cycles": 32, "lo": 16, "gain": 16,
     "lut_we": 1, "lut_addr": 10, "lut_data": 8,
     "pal_we": 1, "pal_addr": 8, "pal_data": 24,
+    "hist_lo": 16, "hist_shift": 4, "hist_addr": 8,
 }
 _COUNTERS = [
     "ingest_good", "ingest_bad", "written", "dropped", "read_frames", "abandoned",
     "shown", "late", "restarts", "boson_frames", "boson_overflow", "boson_short",
-    "boson_long",
+    "boson_long", "hist_frames", "hist_missed", "hist_min", "hist_max",
 ]
 
 
@@ -54,6 +56,7 @@ class VideoControl(wiring.Signature):
     def __init__(self):
         members = {name: Out(width) for name, width in _SETTINGS.items()}
         members.update({name: In(16) for name in _COUNTERS})
+        members["hist_count"] = In(Histogram.COUNT_BITS)    # in `sync`, from hist_addr
         super().__init__(members)
 
 
@@ -87,7 +90,8 @@ class VideoPipeline(wiring.Component):
         hr = {n: sync_to("hr", v, n) for n, v in (
             ("enable", c.enable), ("source", c.source), ("mode", c.pattern_mode),
             ("width", c.width), ("height", c.height), ("total", total),
-            ("frame_cycles", c.frame_cycles), ("lo", c.lo), ("gain", c.gain))}
+            ("frame_cycles", c.frame_cycles), ("lo", c.lo), ("gain", c.gain),
+            ("hist_lo", c.hist_lo), ("hist_shift", c.hist_shift))}
         cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height))}
         px = {n: sync_to("sclk", v, n) for n, v in (
             ("enable", c.enable), ("width", c.width), ("height", c.height),
@@ -128,6 +132,15 @@ class VideoPipeline(wiring.Component):
             ingest.total.eq(hr["total"]),
         ]
         wiring.connect(m, wiring.flipped(self.write_bus), writer.bus)
+
+        # The histogram of what is captured, for the CPU's range scaling and equalisation.
+        m.submodules.hist = hist = DomainRenamer({"sync": "hr", "cpu": "sync"})(Histogram())
+        m.d.comb += [
+            hist.valid.eq(wi.valid & wi.ready), hist.value.eq(wi.payload.value),
+            hist.first.eq(wi.payload.first), hist.last.eq(wi.payload.last),
+            hist.lo.eq(hr["hist_lo"]), hist.shift.eq(hr["hist_shift"]),
+            hist.cpu_addr.eq(c.hist_addr), c.hist_count.eq(hist.cpu_count),
+        ]
 
         # --- Out of them ---------------------------------------------------------------
         m.submodules.reader = reader = DomainRenamer("hr")(FrameReader(
@@ -184,7 +197,9 @@ class VideoPipeline(wiring.Component):
                 ("read_frames", reader.frames), ("abandoned", reader.abandoned),
                 ("shown", comp.frames), ("late", comp.late), ("restarts", comp.restarts),
                 ("boson_frames", boson.frames), ("boson_overflow", boson.overflow),
-                ("boson_short", boson.short), ("boson_long", boson.long)):
+                ("boson_short", boson.short), ("boson_long", boson.long),
+                ("hist_frames", hist.frames), ("hist_missed", hist.missed),
+                ("hist_min", hist.min), ("hist_max", hist.max)):
             m.submodules[f"sync_{name}"] = FFSynchronizer(value, getattr(c, name),
                                                           o_domain="sync")
         return m
