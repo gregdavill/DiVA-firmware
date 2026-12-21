@@ -109,8 +109,10 @@ class ECP5HyperBusPHY(wiring.Component):
 
         m.submodules.rst_buf = rst_buf = io.Buffer("o", pads.rst)
         m.d.comb += rst_buf.o.eq(0)
-        m.submodules.cs_buf = cs_buf = io.Buffer("o", pads.cs)
-        m.d.comb += cs_buf.o.eq(~delayed(phy.cs_n))
+        # Chip select: its last delay stage is the register in the pin's IO cell, so its timing
+        # against CK is fixed at the pin, not left to the fabric route (which nothing times).
+        m.submodules.cs_buf = cs_buf = io.FFBuffer("o", pads.cs, o_domain="hr")
+        m.d.comb += cs_buf.o.eq(~delayed(phy.cs_n, 2))
         dq_oe, rwds_oe = delayed(phy.dq_oe), delayed(phy.rwds_oe)
 
         # CK and CK#, from the 90-degree clocks; masked while chip select is high.
