@@ -137,17 +137,37 @@ int boson_run(uint32_t fn)
     return r < 0 ? r : 0;
 }
 
+/* Bytes sent to a Boson while it boots can keep it from finishing (no start-up FFC, and no
+ * replies after): wait for its video, then let it settle, before the first command. */
+#define BOOT_SETTLE_MS  5000
+
+static uint32_t frames(void)
+{
+    return (BOSON_STATUS & BOSON_STATUS_FRAMES_MASK) >> BOSON_STATUS_FRAMES_SHIFT;
+}
+
 int boson_init(struct boson_info *info, uint32_t timeout_ms)
 {
     uint32_t deadline = deadline_ms(timeout_ms);
     uint8_t buf[32];
     int r;
+    uint32_t f0 = frames();
+    while (frames() == f0) {
+        if (time_after(deadline)) {
+            LOG("boson: no video\n");
+            return -1;
+        }
+        delay_ms(50);
+    }
+    LOG("boson: video; waiting %u ms before commands\n", BOOT_SETTLE_MS);
+    delay_ms(BOOT_SETTLE_MS);
+    deadline = deadline_ms(timeout_ms);
     while ((r = boson_command(BOSON_GETCAMERASN, 0, 0, buf, sizeof buf, 0)) < 4) {
         if (time_after(deadline)) {
             LOG("boson: no reply (%d)\n", r);
             return -1;
         }
-        delay_ms(200);
+        delay_ms(1000);
     }
     info->serial = get32(buf);
     r = boson_command(BOSON_GETCAMERAPN, 0, 0, buf, sizeof buf, 0);
