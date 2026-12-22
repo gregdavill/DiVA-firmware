@@ -14,6 +14,10 @@ int main(void)
     uint8_t *m = mmap(0, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (m == MAP_FAILED || mprotect(m + page, page, PROT_NONE))
         return 1;
+    struct edid some = { .valid = 1, .listed = 1 << MODE_720P60 | 1 << MODE_720P24 }, none = some;
+    none.valid = 0;                     /* a mode set is kept if the display does not say */
+    if (!edid_takes(&some, MODE_720P24) || edid_takes(&some, MODE_800X600) || !edid_takes(&none, MODE_800X600))
+        return 1;
     int lo, hi;
     while ((lo = getchar()) != EOF && (hi = getchar()) != EOF) {
         uint32_t n = (uint32_t)(lo | hi << 8);

@@ -70,7 +70,7 @@ int model_set(uint32_t item, uint32_t value)
 {
     if (value >= model_count(item))
         return -1;
-    if (now.v[item] == value)
+    if (now.v[item] == value && !(item == M_OUTPUT && app_output_fallback()))
         return 0;
     now.v[item] = (uint8_t)value;
     revision++;

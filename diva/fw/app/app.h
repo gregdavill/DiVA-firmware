@@ -11,6 +11,9 @@ uint32_t app_output_count(void);
 const char *app_output_name(uint32_t v);
 /* Whether the display lists output `v` (or has not said what it takes). */
 int app_output_listed(uint32_t v);
+/* Whether the output set is not used, as the display attached does not list it: it has Auto's
+ * choice instead, until the setting is changed (or set again) or another display comes. */
+int app_output_fallback(void);
 
 extern volatile uint32_t ticks;          /* 10 ms each, since the application started */
 extern struct boson_info camera;

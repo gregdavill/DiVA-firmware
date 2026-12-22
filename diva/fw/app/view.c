@@ -64,11 +64,14 @@ static void draw_menu(void)
         if (on)
             gfx_box(x + 6, ry + 1, MENU_W - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
         gfx_text(x + PAD, ry + TEXT_DY, action ? "Run FFC now" : model_label(item), on ? R_BAR_TEXT : R_TEXT);
-        const char *v = action ? SYM_RIGHT : model_name(item, model_get(item));
-        int unlisted = item == M_OUTPUT && !app_output_listed(model_get(item));   /* dimmed */
+        int editing = on && menu()->state == MENU_EDIT;
+        /* The output in use, if the one set does not suit the display; the one set, to change. */
+        uint32_t value = item == M_OUTPUT && app_output_fallback() && !editing ? 0 : model_get(item);
+        const char *v = action ? SYM_RIGHT : model_name(item, value);
+        int unlisted = item == M_OUTPUT && !app_output_listed(value);   /* dimmed */
         int vw = gfx_text_width(v);
         int vx = x + MENU_W - PAD - vw;
-        if (on && menu()->state == MENU_EDIT) {
+        if (editing) {
             int aw = gfx_text_width(SYM_LEFT);
             int cw = vw + 2 * aw + 20;
             int cx = x + MENU_W - 9 - cw;

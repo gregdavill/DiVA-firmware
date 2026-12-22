@@ -118,3 +118,5 @@ int edid_choose(const struct edid *e, uint32_t can)
             return MERIT[i];
     return MODE_720P60;
 }
+
+int edid_takes(const struct edid *e, int mode) { return !e->valid || (e->listed >> mode & 1); }

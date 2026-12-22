@@ -61,6 +61,7 @@ static const char *const OUTPUT_NAMES[N_MODES] = {
     "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
 };
 static uint8_t auto_mode = MODE_720P60;     /* the MODE_ that Auto stands for */
+static int fallback;                        /* and used for the mode set, too (app.h) */
 
 /* The modes this build can make: 800x600 needs the NCO. */
 static int n_modes(void) { return (FEATURES & FEATURES_NCO_MASK) ? N_MODES : N_MODES - 1; }
@@ -68,8 +69,12 @@ uint32_t app_output_count(void) { return 1u + (uint32_t)n_modes(); }
 const char *app_output_name(uint32_t v) { return v ? OUTPUT_NAMES[v - 1] : AUTO_NAMES[auto_mode]; }
 int app_output_listed(uint32_t v)
 {
-    return !v || !display.present || !display.edid.valid || (display.edid.listed >> (v - 1) & 1);
+    return !v || !display.present || edid_takes(&display.edid, (int)v - 1);
 }
+int app_output_fallback(void) { return fallback; }
+/* The output in use: 0 if by Auto. */
+static uint32_t output_used(void) { return fallback ? 0 : model()->output; }
+static int mode_used(void) { return output_used() ? (int)output_used() - 1 : auto_mode; }
 struct boson_info camera;
 static int video_open;                  /* the camera is set up, or given up on */
 int have_camera;
@@ -103,10 +108,10 @@ void trap(void)
     }
 }
 
-/* The output's raster from settings.output (or Auto's choice), taken at the end of the frame being sent. */
+/* The raster of the output in use, taken at the end of the frame being sent. */
 static void raster_setup(void)
 {
-    const struct output *o = &OUTPUTS[model()->output ? model()->output - 1 : auto_mode];
+    const struct output *o = &OUTPUTS[mode_used()];
     RASTER_H0 = RASTER_H0_ACTIVE(o->h[0]) | RASTER_H0_FRONT(o->h[1]);
     RASTER_H1 = RASTER_H1_SYNC(o->h[2]) | RASTER_H1_BACK(o->h[3]) | RASTER_H1_POSITIVE(1);
     RASTER_V0 = RASTER_V0_ACTIVE(o->v[0]) | RASTER_V0_FRONT(o->v[1]);
@@ -192,22 +197,29 @@ static void raster_changed(void)
 static void apply_palette(void) { palette_load(model()->palette); }
 static void apply_agc(void) { agc_mode(model()->agc); }
 static void apply_scaling(void) { video_setup(); view_reset_counts(); }
+static void splash_output(void)
+{
+    if (fallback)
+        splash_warn("output: %s is not listed by this display", app_output_name(model()->output));
+    splash_print("output: %s", app_output_name(output_used()));
+}
+
 static void apply_output(void)
 {
     raster_setup();
-    splash_print("output: %s", app_output_name(model()->output));
+    splash_output();
     raster_changed();
 }
 
-/* A display's EDID was read: what Auto makes of it. Returns whether that changes the output. */
-static int auto_choose(void)
+/* A display's EDID was read: what Auto makes of it, and whether the mode set suits the display
+ * (Auto's is used if not; the setting stays). Returns whether that changes the output. */
+static int output_choose(void)
 {
-    int mode = edid_choose(&display.edid, (1u << n_modes()) - 1);
-    if (mode == auto_mode)
-        return 0;
-    auto_mode = (uint8_t)mode;
+    int was = mode_used();
+    auto_mode = (uint8_t)edid_choose(&display.edid, (1u << n_modes()) - 1);
+    fallback = model()->output && !edid_takes(&display.edid, model()->output - 1);
     model_touch();
-    return model()->output == 0;
+    return mode_used() != was;
 }
 
 /* ---- Flat field corrections ---- */
@@ -422,7 +434,7 @@ void app_apply(uint32_t item)
     case M_SCALING:
     case M_SMOOTHING: apply_scaling();  break;
     case M_AVERAGER:  apply_averager(); break;
-    case M_OUTPUT:    apply_output();   break;
+    case M_OUTPUT:    fallback = 0; apply_output(); break;     /* picked: used, listed or not */
     case M_FFC:       apply_ffc();      break;
     }                                   /* (M_STATUS: the view's) */
 }
@@ -499,7 +511,7 @@ int main(void)
     model_load(reset);
 
     if (display_start(now_ms()))
-        auto_choose();
+        output_choose();
     raster_setup();
     gfx_init();
     gfx_resize(raster_h0_active_get(), raster_v0_active_get());
@@ -508,7 +520,7 @@ int main(void)
     if (reset)
         splash_print("settings: reset (button B held)");
     splash_display();
-    splash_print("output: %s", app_output_name(model()->output));
+    splash_output();
     splash_start();
     camera_start(now_ms());
     raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
@@ -551,9 +563,9 @@ int main(void)
         if (had_display != display.present || new_edid)
             splash_display();
         if (new_edid) {
-            if (auto_choose()) {
+            if (output_choose()) {
                 apply_output();
-                view_toast(app_output_name(0), NO_NUM, 3000);
+                view_toast(app_output_name(output_used()), NO_NUM, 3000);
             }
             model_touch();               /* the menu shows what the display lists */
         }

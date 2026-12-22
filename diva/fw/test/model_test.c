@@ -27,7 +27,9 @@ static int camera_ok = 1, eeprom_ok = 1, stored;
 static struct settings rom;
 uint32_t app_output_count(void) { return outputs; }
 const char *app_output_name(uint32_t v) { return v ? "mode" : "Auto"; }
-void app_apply(uint32_t i) { applied[i]++; }
+static int fallback;
+int app_output_fallback(void) { return fallback; }
+void app_apply(uint32_t i) { applied[i]++; if (i == M_OUTPUT) fallback = 0; }
 int app_run_ffc(void) { ffcs++; return camera_ok ? 0 : -1; }
 void view_toast(const char *m, uint32_t n, uint32_t ms) { (void)m; (void)n; (void)ms; toasts++; }
 int settings_load(struct settings *s) { if (!stored) return -1; *s = rom; return 0; }
@@ -58,6 +60,15 @@ int main(void)
     model_load(0);
     CHECK(model()->output == 0 && model()->ffc == FFC_1C && model()->status == STATUS_OFF);
     outputs = 7;
+    /* A saved output the display does not list: kept, and used if set again. */
+    rom.output = 6; fallback = 1;
+    model_load(0);
+    uint32_t before = applied[M_OUTPUT];
+    CHECK(model()->output == 6 && model_save() == 0 && rom.output == 6);
+    CHECK(model_set(M_OUTPUT, 6) == 0 && applied[M_OUTPUT] == before + 1 && !fallback);
+    CHECK(model_set(M_OUTPUT, 6) == 0 && applied[M_OUTPUT] == before + 1);
+    rom.output = 0; applied[M_OUTPUT] = before;
+    model_load(0);
     for (int i = 0; i < N_MODEL; i++) CHECK(!applied[i]);       /* loading applies nothing */
     model_load(1);
     CHECK(model()->ffc == FFC_CAMERA && rom.ffc == FFC_CAMERA && saves == 1);

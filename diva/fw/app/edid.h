@@ -20,3 +20,5 @@ int edid_parse(const uint8_t *b, uint32_t len, struct edid *e);
 /* The mode to use: of those in `can` (a bit per MODE_), the display's preferred one, or the
  * first it lists in order of merit; 720p60 if there is none, or no valid EDID. */
 int edid_choose(const struct edid *e, uint32_t can);
+/* Whether the display takes `mode`: it lists it, or has not said (no valid EDID). */
+int edid_takes(const struct edid *e, int mode);

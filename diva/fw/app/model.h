@@ -40,7 +40,7 @@ void model_load(int reset);
 
 uint32_t model_count(uint32_t item);            /* how many values; 0: no such item */
 uint32_t model_get(uint32_t item);
-/* Sets and applies it, if it is not that already. 0, or -1 if there is no such item or value. */
+/* Sets and applies it, if it is not that already (an output not in use, for the display, is). 0, or -1 if there is no such item or value. */
 int model_set(uint32_t item, uint32_t value);
 /* Saves the settings if they are not as saved. 0, or -1 if that failed. */
 int model_save(void);
