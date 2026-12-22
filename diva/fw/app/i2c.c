@@ -10,23 +10,41 @@ static void wait(void)
     while ((int32_t)(UPTIME - t) < 0) {}
 }
 
-static uint32_t out = I2C_OUT_SCL(1) | I2C_OUT_SDA(1);
+/* The board's own bus (the settings EEPROM) and the HDMI connector's DDC: their registers are
+ * laid out alike. */
+static struct bus {
+    volatile uint32_t *const out;
+    const volatile uint32_t *const in;
+    uint32_t lines;
+    int stuck;              /* the clock was held low too long: do not wait for it again */
+} BUS[] = {
+    [I2C_BOARD] = { &I2C_OUT, &I2C_IN, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
+    [I2C_DDC]   = { &DDC_OUT, &DDC_IN, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
+};
+static struct bus *bus = &BUS[I2C_BOARD];       /* the one in use */
+
+static int in_scl(void) { return (*bus->in & I2C_IN_SCL_MASK) != 0; }
+static int in_sda(void) { return (*bus->in & I2C_IN_SDA_MASK) != 0; }
 
 static void scl(int v)
 {
-    out = (out & ~I2C_OUT_SCL(1)) | I2C_OUT_SCL(v);
-    I2C_OUT = out;
-    if (v) {                           /* a device may hold it low (clock stretching) */
+    bus->lines = (bus->lines & ~I2C_OUT_SCL(1)) | I2C_OUT_SCL(v);
+    *bus->out = bus->lines;
+    if (v && !bus->stuck) {            /* a device may hold it low (clock stretching) */
         uint32_t t = deadline_ms(2);
-        while (!i2c_in_scl_get() && !time_after(t)) {}
+        while (!in_scl())
+            if (time_after(t)) {
+                bus->stuck = 1;
+                break;
+            }
     }
     wait();
 }
 
 static void sda(int v)
 {
-    out = (out & ~I2C_OUT_SDA(1)) | I2C_OUT_SDA(v);
-    I2C_OUT = out;
+    bus->lines = (bus->lines & ~I2C_OUT_SDA(1)) | I2C_OUT_SDA(v);
+    *bus->out = bus->lines;
 }
 
 static void start(void) { sda(1); scl(1); sda(0); wait(); scl(0); }
@@ -41,7 +59,7 @@ static int put(uint8_t b)              /* 0: acknowledged */
     }
     sda(1);
     scl(1);
-    int nack = (int)i2c_in_sda_get();
+    int nack = in_sda();
     scl(0);
     return nack;
 }
@@ -52,7 +70,7 @@ static uint8_t get(int ack)
     sda(1);
     for (int i = 0; i < 8; i++) {
         scl(1);
-        b = (uint8_t)(b << 1 | i2c_in_sda_get());
+        b = (uint8_t)(b << 1 | in_sda());
         scl(0);
     }
     sda(!ack);
@@ -60,6 +78,18 @@ static uint8_t get(int ack)
     scl(0);
     sda(1);
     return b;
+}
+
+static void use(int on)
+{
+    bus = &BUS[on];
+    bus->stuck = 0;
+}
+
+int i2c_idle(int on)
+{
+    use(on);
+    return in_scl() && in_sda();
 }
 
 /* The register's address: `alen` bytes (1 or 2), high first. */
@@ -72,8 +102,9 @@ static int put_reg(uint8_t dev, uint32_t reg, int alen)
     return put((uint8_t)reg);
 }
 
-int i2c_read_a(uint8_t dev, uint32_t reg, int alen, uint8_t *buf, uint32_t n)
+int i2c_read_a(int on, uint8_t dev, uint32_t reg, int alen, uint8_t *buf, uint32_t n)
 {
+    use(on);
     start();
     if (put_reg(dev, reg, alen)) {
         stop();
@@ -87,25 +118,26 @@ int i2c_read_a(uint8_t dev, uint32_t reg, int alen, uint8_t *buf, uint32_t n)
     for (uint32_t i = 0; i < n; i++)
         buf[i] = get(i + 1 < n);
     stop();
-    return 0;
+    return bus->stuck ? -1 : 0;
 }
 
-int i2c_write_a(uint8_t dev, uint32_t reg, int alen, const uint8_t *buf, uint32_t n)
+int i2c_write_a(int on, uint8_t dev, uint32_t reg, int alen, const uint8_t *buf, uint32_t n)
 {
+    use(on);
     start();
     int bad = put_reg(dev, reg, alen);
     for (uint32_t i = 0; i < n && !bad; i++)
         bad = put(buf[i]);
     stop();
-    return bad ? -1 : 0;
+    return bad || bus->stuck ? -1 : 0;
 }
 
-int i2c_read(uint8_t dev, uint8_t reg, uint8_t *buf, uint32_t n)
+int i2c_read(int on, uint8_t dev, uint8_t reg, uint8_t *buf, uint32_t n)
 {
-    return i2c_read_a(dev, reg, 1, buf, n);
+    return i2c_read_a(on, dev, reg, 1, buf, n);
 }
 
-int i2c_write(uint8_t dev, uint8_t reg, const uint8_t *buf, uint32_t n)
+int i2c_write(int on, uint8_t dev, uint8_t reg, const uint8_t *buf, uint32_t n)
 {
-    return i2c_write_a(dev, reg, 1, buf, n);
+    return i2c_write_a(on, dev, reg, 1, buf, n);
 }

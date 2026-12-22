@@ -38,7 +38,7 @@ static void pack(uint8_t *b, const struct settings *s)
 int settings_load(struct settings *s)
 {
     uint8_t b[LEN];
-    if (i2c_read_a(EEPROM, EEPROM_OFFSET, ALEN, b, LEN)) {
+    if (i2c_read_a(I2C_BOARD, EEPROM, EEPROM_OFFSET, ALEN, b, LEN)) {
         LOG("settings: no EEPROM\n");
         return -1;
     }
@@ -61,14 +61,14 @@ int settings_save(const struct settings *s)
     /* A byte at a time: no page boundaries to mind; each write takes the EEPROM up to 5 ms. */
     for (uint32_t i = 0; i < LEN; i++) {
         uint32_t t = deadline_ms(20);
-        while (i2c_write_a(EEPROM, EEPROM_OFFSET + i, ALEN, &b[i], 1))
+        while (i2c_write_a(I2C_BOARD, EEPROM, EEPROM_OFFSET + i, ALEN, &b[i], 1))
             if (time_after(t)) {
                 LOG("settings: EEPROM write failed\n");
                 return -1;
             }
     }
     uint32_t t = deadline_ms(20);
-    while (i2c_read_a(EEPROM, EEPROM_OFFSET, ALEN, back, LEN))
+    while (i2c_read_a(I2C_BOARD, EEPROM, EEPROM_OFFSET, ALEN, back, LEN))
         if (time_after(t))
             return -1;
     for (uint32_t i = 0; i < LEN; i++)
