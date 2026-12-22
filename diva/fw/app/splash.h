@@ -1,5 +1,6 @@
 /* The boot screen: a text console on the overlay, as a computer's start-up used to look: the
- * DiVA banner, then a line for each thing that happens, until the camera is up. */
+ * DiVA banner, then a line for each thing that happens, until the camera is up. The lines go on
+ * being kept after that, for the Status menu's Log. */
 #pragma once
 #include <stdint.h>
 #include "console.h"
@@ -15,6 +16,8 @@ void splash_start(void);                        /* the overlay is up: show it */
 void splash_end(uint32_t ms);                   /* take it away after `ms` (from view_poll) */
 int splash_showing(void);
 void splash_draw(void);                         /* the scene's one panel (view.c) */
+#define LOG_W 656
+void splash_draw_log(void);                     /* the lines, as a panel over the picture */
 int splash_poll(void);                          /* 1: it needs drawing again (the cursor, its end) */
 /* delay_ms, the cursor blinking. */
 void splash_wait(uint32_t ms);

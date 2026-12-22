@@ -7,9 +7,9 @@
 
 /* The picture's size on the output (video_setup in main.c). */
 enum { SCALE_1TO1, SCALE_INTEGER, SCALE_FIT, SCALE_FILL, SCALE_STRETCH, N_SCALE };
-/* The status readout: none, a panel at the top left, a bar along the top or bottom, or the
- * output's and the sync's details (a panel). */
-enum { STATUS_OFF, STATUS_PANEL, STATUS_TOP, STATUS_BOTTOM, STATUS_DEBUG, N_STATUS };
+/* The status readout: none, a panel at the top left, a bar along the top or bottom, the
+ * output's and the sync's details (a panel), or the boot screen's log, kept up to date. */
+enum { STATUS_OFF, STATUS_PANEL, STATUS_TOP, STATUS_BOTTOM, STATUS_DEBUG, STATUS_LOG, N_STATUS };
 /* Flat field corrections: by the camera's own rules, never (but from the menu), at a fixed
  * interval, or when the sensor's temperature has moved since the last. */
 enum { FFC_CAMERA, FFC_OFF, FFC_1MIN, FFC_5MIN, FFC_15MIN, FFC_HALF_C, FFC_1C, FFC_2C, N_FFC };

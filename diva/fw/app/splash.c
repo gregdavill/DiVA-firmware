@@ -21,12 +21,13 @@ static const char *const BANNER[] = {
 #define Y       20
 #define ART_H   16
 #define LINE_H  19
+#define TIME_W  80
 #define MAX_LINES 20            /* what fits at 800x600; then the first ones scroll off */
 
 struct line {
     uint32_t at;                /* 10 ms ticks */
     int warn;
-    char text[76];
+    char text[68];              /* what fits in the log's panel */
 };
 static struct line lines[MAX_LINES];
 static uint32_t n_lines;        /* ever */
@@ -41,6 +42,8 @@ static void add(int warn, const char *fmt, va_list ap)
     splash_format(l->text, sizeof l->text, fmt, ap);
     if (showing)
         view_redraw();          /* now: the start-up does not come back to the main loop */
+    else
+        view_invalidate();
 }
 
 void splash_print(const char *fmt, ...)
@@ -99,6 +102,35 @@ void splash_wait(uint32_t ms)
     }
 }
 
+/* The lines at x, y; returns where the next would be. */
+static int draw_lines(int x, int y)
+{
+    for (uint32_t i = n_lines > MAX_LINES ? n_lines - MAX_LINES : 0; i < n_lines; i++) {
+        const struct line *l = &lines[i % MAX_LINES];
+        /* The time as Linux's log has it: seconds since the application started. */
+        char t[16] = "[", *p = t + 1, num[12];
+        gfx_fmt_num(num, l->at / 100);
+        for (int k = 0; num[k]; k++)
+            *p++ = num[k];
+        *p++ = '.';
+        *p++ = (char)('0' + l->at / 10 % 10);
+        *p++ = (char)('0' + l->at % 10);
+        *p++ = ']';
+        *p = 0;
+        gfx_mono(x + TIME_W - gfx_mono_width(t), y, t, R_DIM);
+        gfx_mono(x + TIME_W + 12, y, l->text, l->warn ? R_WARN : R_TEXT);
+        y += LINE_H;
+    }
+    return y;
+}
+
+void splash_draw_log(void)
+{
+    int n = n_lines < MAX_LINES ? (int)n_lines : MAX_LINES;
+    gfx_panel(16, 16, LOG_W, n * LINE_H + 20, 8);
+    draw_lines(16 + 8, 16 + 10);
+}
+
 void splash_draw(void)
 {
     gfx_panel(0, 0, gfx_w, gfx_h, 0);
@@ -107,22 +139,7 @@ void splash_draw(void)
     int y = Y + N_BANNER * ART_H + 8;
     gfx_mono(X, y, "Digital Video Interface for Boson", R_DIM);
     y += LINE_H + 8;
-    for (uint32_t i = n_lines > MAX_LINES ? n_lines - MAX_LINES : 0; i < n_lines; i++) {
-        const struct line *l = &lines[i % MAX_LINES];
-        /* The time as Linux's log has it: seconds since the application started. */
-        char t[16] = "[", *p = t + 1, num[12];
-        gfx_fmt_num(num, l->at / 100);
-        for (int pad = 0; num[pad]; pad++)
-            *p++ = num[pad];
-        *p++ = '.';
-        *p++ = (char)('0' + l->at / 10 % 10);
-        *p++ = (char)('0' + l->at % 10);
-        *p++ = ']';
-        *p = 0;
-        gfx_mono(X + 72 - gfx_mono_width(t), y, t, R_DIM);
-        gfx_mono(X + 84, y, l->text, l->warn ? R_WARN : R_TEXT);
-        y += LINE_H;
-    }
+    y = draw_lines(X, y);
     if (cursor)
-        gfx_mono(X + 84, y, "_", R_TEXT);
+        gfx_mono(X + TIME_W + 12, y, "_", R_TEXT);
 }

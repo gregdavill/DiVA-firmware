@@ -66,7 +66,7 @@ int settings_save(const struct settings *s)
         uint32_t t = deadline_ms(20);
         while (i2c_write_a(I2C_BOARD, EEPROM, EEPROM_OFFSET + i, ALEN, &b[i], 1))
             if (time_after(t)) {
-                LOG("settings: EEPROM write failed\n");
+                EVENT_WARN("settings: EEPROM write failed");
                 return -1;
             }
     }
@@ -76,9 +76,9 @@ int settings_save(const struct settings *s)
             return -1;
     for (uint32_t i = 0; i < LEN; i++)
         if (back[i] != b[i]) {
-            LOG("settings: EEPROM read back wrong\n");
+            EVENT_WARN("settings: EEPROM read back wrong");
             return -1;
         }
-    LOG("settings: saved\n");
+    EVENT("settings: saved");
     return 0;
 }

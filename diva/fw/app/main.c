@@ -183,6 +183,7 @@ static void apply_scaling(void) { video_setup(); view_reset_counts(); }
 static void apply_output(void)
 {
     raster_setup();
+    splash_print("output: %s", app_output_name(model()->output));
     raster_changed();
 }
 
@@ -260,7 +261,7 @@ static int long_ffc_poll(uint32_t now, const struct boson_telem *t)
         uint8_t n16[2] = { 0, LONG_FFC_FRAMES };
         int bad = boson_command(GAO_SETNUMFFCFRAMES, n16, 2, 0, 0, 0) < 0;
         bad |= boson_run(BOSON_RUNFFC) != 0;
-        LOG("ffc: long, for sync at %u mHz%s\n", ran_rate & 0x7FFFFFFFu, bad ? " refused" : "");
+        EVENT("ffc: long, for sync at %u mHz%s", ran_rate & 0x7FFFFFFFu, bad ? " refused" : "");
         view_toast(bad ? "Long FFC refused" : "Long flat field correction", NO_NUM, 2000);
         long_state = LONG_RUNNING;
         long_ms = ffc_asked_ms = now_ms();
@@ -315,7 +316,7 @@ static void ffc_poll(void)
     if (due) {
         ffc_asked_ms = now;
         if (boson_run(BOSON_RUNFFC) != 0)
-            LOG("ffc: no answer");
+            EVENT_WARN("ffc: no answer");
     }
 }
 
@@ -416,6 +417,15 @@ int app_run_ffc(void)
     return ok ? 0 : -1;
 }
 
+static void splash_display(void)
+{
+    if (display.present)
+        splash_print("display: %s, %s", display.edid.name[0] ? display.edid.name : "unnamed",
+                     display.edid.valid ? "EDID read" : "bad EDID");
+    else
+        splash_print("display: no EDID");
+}
+
 int main(void)
 {
     LOG("app: start\n");
@@ -450,11 +460,7 @@ int main(void)
     apply_agc();
     if (reset)
         splash_print("settings: reset (button B held)");
-    if (display.present)
-        splash_print("display: %s, %s", display.edid.name[0] ? display.edid.name : "unnamed",
-                     display.edid.valid ? "EDID read" : "bad EDID");
-    else
-        splash_print("display: no EDID");
+    splash_display();
     splash_print("output: %s", app_output_name(model()->output));
     splash_print("boson: looking for the camera");
     splash_start();
@@ -503,7 +509,11 @@ int main(void)
             agc_frame();
             ffc_poll();
         }
-        if (!host && display_poll(now_ms())) {
+        int had_display = display.present;
+        int new_edid = !host && display_poll(now_ms());
+        if (had_display != display.present || new_edid)
+            splash_display();
+        if (new_edid) {
             if (auto_choose()) {
                 apply_output();
                 view_toast(app_output_name(0), NO_NUM, 3000);

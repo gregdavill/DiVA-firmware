@@ -39,12 +39,17 @@ void view_toast(const char *msg, uint32_t num, uint32_t ms)
 #define PAD      16             /* text from a panel's edge */
 #define TEXT_DY  6              /* text's top in a row */
 
+/* Whether the log has room beside the menu; at 800x600 it gives way to it. */
+static int log_fits(void) { return 16 + LOG_W + 16 + MENU_W <= gfx_w; }
+
 static void draw_menu(void)
 {
     int h = TITLE_H + N_ROWS * ROW_H + FOOT_H;
     int x = (gfx_w - MENU_W) / 2, y = (gfx_h - h) / 2;
     if ((model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG) && x < STATUS_RIGHT + 16)
         x = STATUS_RIGHT + 16;                /* beside the status panel (panels never overlap) */
+    if (model()->status == STATUS_LOG && log_fits())
+        x = 16 + LOG_W + 16;
     gfx_panel(x, y, MENU_W, h, 8);
     gfx_text(x + PAD, y + 11, "Settings", R_TEXT);
     const char *brand = "DiVA";
@@ -414,6 +419,8 @@ void view_redraw(void)
         draw_status();
     else if (model()->status == STATUS_TOP || model()->status == STATUS_BOTTOM)
         draw_bar(model()->status == STATUS_BOTTOM);
+    else if (model()->status == STATUS_LOG && (menu()->state == MENU_HIDDEN || log_fits()))
+        splash_draw_log();
     if (menu()->state != MENU_HIDDEN)
         draw_menu();
     if (toast_on)
@@ -446,7 +453,7 @@ void view_poll(void)
             debug_drawn = UPTIME;
             dirty = 1;
         }
-    } else if (model()->status && gfx_frames() != status_frame) {
+    } else if (model()->status && model()->status != STATUS_LOG && gfx_frames() != status_frame) {
         status_frame = gfx_frames();
         dirty = 1;
     }

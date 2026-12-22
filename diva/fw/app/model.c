@@ -11,7 +11,7 @@ static const struct settings DEFAULTS = {
 
 static const char *const SCALE_NAMES[N_SCALE] = { "1:1", "Integer", "Fit", "Fill", "Stretch" };
 static const char *const STATUS_NAMES[N_STATUS] = {
-    "Off", "Panel", "Top bar", "Bottom bar", "Debug",
+    "Off", "Panel", "Top bar", "Bottom bar", "Debug", "Log",
 };
 static const char *const FFC_NAMES[N_FFC] = {
     "Camera", "Off", "Every 1 min", "Every 5 min", "Every 15 min",
