@@ -4,6 +4,7 @@
 #include "font.h"
 #include "palettes.h"
 #include "settings.h"
+#include "widgets.h"
 
 static const struct settings DEFAULTS = {
     .palette = 4, .agc = AGC_EQUALISE, .scaling = SCALE_FIT, .smooth = 1,
@@ -32,7 +33,7 @@ static const struct {
     [M_SMOOTHING] = { "Smoothing",      OFF_ON,        2 },
     [M_OUTPUT]    = { "Output",         0,             0 },     /* the build's: app.h */
     [M_FFC]       = { "Auto FFC",       FFC_NAMES,     N_FFC },
-    [M_HISTOGRAM] = { "Histogram",      OFF_ON,        2 },
+    [M_WIDGETS]   = { "Widgets",        WIDGET_NAMES,  N_WIDGETS },
 };
 _Static_assert(sizeof(struct settings) == N_MODEL, "a byte per item");
 
@@ -90,6 +91,18 @@ int model_save(void)
         return -1;
     saved = now;
     return 0;
+}
+
+int model_save_item(uint32_t item)
+{
+    if (item >= N_MODEL || now.v[item] == saved.v[item])
+        return 0;
+    uint8_t was = saved.v[item];
+    saved.v[item] = now.v[item];
+    if (settings_save(&saved.s) == 0)
+        return 0;
+    saved.v[item] = was;
+    return -1;
 }
 
 int model_defaults(void)

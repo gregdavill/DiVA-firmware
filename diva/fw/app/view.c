@@ -11,13 +11,14 @@
 #include "model.h"
 #include "splash.h"
 #include "timing.h"
+#include "widgets.h"
 
 static int dirty = 1;
 static uint32_t seen_revision;
 static const char *toast_msg;
 static uint32_t toast_num, toast_until;
 static int toast_on;
-static uint32_t status_frame, debug_drawn, histo_drawn;
+static uint32_t status_frame, debug_drawn, widgets_drawn;
 
 void view_invalidate(void) { dirty = 1; }
 
@@ -55,21 +56,14 @@ static int menu_x(int *beside)
     int status = model()->status;
     int left = status == STATUS_PANEL || status == STATUS_DEBUG ? STATUS_RIGHT + 16
              : status == STATUS_LOG ? 16 + LOG_W + 16 : 0;
-    int l, t, r, b;
-    gfx_shared(&l, &t, &r, &b);
-    int x = (l + r - MENU_ALL) / 2;
-    if (gfx_w >= STATUS_RIGHT + 16 + MENU_ALL + 16 && x < l + STATUS_RIGHT + 16)
-        x = l + STATUS_RIGHT + 16;      /* beside the panel, whether there is one or not */
+    int x = (gfx_w - MENU_ALL) / 2;
+    if (gfx_w >= STATUS_RIGHT + 16 + MENU_ALL + 16 && x < STATUS_RIGHT + 16)
+        x = STATUS_RIGHT + 16;      /* beside the panel, whether there is one or not */
     *beside = left + MENU_ALL + 16 <= gfx_w;
     return *beside && x < left ? left : x;
 }
 
-static int menu_y(void)
-{
-    int l, t, r, b;
-    gfx_shared(&l, &t, &r, &b);
-    return (t + b - MENU_H) / 2;
-}
+static int menu_y(void) { return (gfx_h - MENU_H) / 2; }
 
 /* A row's background, for the open level's cursor or for the way there: a bar, or a mark at its
  * edge. Returns the ramp for its text, `plain` if it is neither. */
@@ -95,10 +89,8 @@ static void draw_values(int x, int y, uint32_t item)
     uint32_t n = model_count(item);
     int h = (int)n * ROW_H + 12;
     y -= 6;
-    int l, t, r, b;
-    gfx_shared(&l, &t, &r, &b);
-    if (y + h > b - 16)
-        y = b - 16 - h;
+    if (y + h > gfx_h - 16)
+        y = gfx_h - 16 - h;
     gfx_panel(x, y, VALUES_W, h, 8);
     uint32_t used = item == M_OUTPUT && app_output_fallback() ? 0 : model_get(item);
     for (uint32_t v = 0; v < n; v++) {
@@ -261,14 +253,28 @@ static char *fmt_list(char *buf, const char *sep, const uint32_t *v, int n)
     return buf;
 }
 
-static char *fmt_hex(char *buf, uint32_t v)
+/* "0x", and that many digits: 4 for a pixel's raw value, 8 for a frame counter. */
+static char *fmt_hex(char *buf, uint32_t v, int digits)
 {
     buf[0] = '0';
     buf[1] = 'x';
-    for (int i = 0; i < 8; i++)
-        buf[2 + i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 15u];
-    buf[10] = 0;
+    for (int i = 0; i < digits; i++)
+        buf[2 + i] = "0123456789ABCDEF"[(v >> (4 * (digits - 1 - i))) & 15u];
+    buf[2 + digits] = 0;
     return buf;
+}
+
+/* The gateware's 16-bit frame counters, carried on to 32 bits (from view_poll: often enough
+ * that they do not go round unseen). */
+enum { W_CAMERA, W_SHOWN, N_WIDE };
+static uint32_t wide[N_WIDE];
+
+static void wide_poll(void)
+{
+    const uint16_t c[N_WIDE] = { (uint16_t)boson_status_frames_get(),
+                                 (uint16_t)video_show_shown_get() };
+    for (int i = 0; i < N_WIDE; i++)
+        wide[i] += (uint16_t)(c[i] - (uint16_t)wide[i]);
 }
 
 static const char *camera_name(void)
@@ -308,11 +314,11 @@ static int readouts(struct readout *r, char bufs[][28], int bar)
         ADD("Camera", camera_name(), 0, camera_ramp());
     if (have_camera)
         ADD(bar ? "Sync" : "Synced to", fmt_sync(bufs[6]), 0, R_TEXT);
-    ADD(bar ? "Display" : "Display frame", 0, gfx_frames(), R_TEXT);
+    ADD(bar ? "Display" : "Display frame", fmt_hex(bufs[7], gfx_frames(), 8), 0, R_TEXT);
     if (telem) {
         struct boson_telem t;
         boson_telemetry(&t);
-        ADD(bar ? "Camera" : "Camera frame", 0, t.frame, R_TEXT);
+        ADD(bar ? "Camera" : "Camera frame", fmt_hex(bufs[8], t.frame, 8), 0, R_TEXT);
         ADD("Sensor", fmt_dk(bufs[0], t.fpa_dk), 0, R_TEXT);
         int32_t age = app_ffc_age_s();
         if (t.ffc_state == 2)
@@ -332,21 +338,21 @@ static int readouts(struct readout *r, char bufs[][28], int bar)
         ADD("Sensor serial", 0, camera.sensor_serial, R_TEXT);
     }
     if (!bar)
-        ADD("Camera frames", 0, boson_status_frames_get(), R_TEXT);
-    ADD("Shown", 0, video_show_shown_get(), R_TEXT);
+        ADD("Camera frames", fmt_hex(bufs[9], wide[W_CAMERA], 8), 0, R_TEXT);
+    ADD("Shown", fmt_hex(bufs[10], wide[W_SHOWN], 8), 0, R_TEXT);
     uint32_t late = count_since(C_LATE), dropped = count_since(C_DROPPED);
     bufs[2][0] = 0;
-    put(put(gfx_fmt_num(bufs[2], late), " / "), gfx_fmt_num(bufs[3], dropped));
+    put(put(gfx_fmt_num(bufs[2], late), bar ? "/" : " / "), gfx_fmt_num(bufs[3], dropped));
     ADD(bar ? "Late/drop" : "Late / dropped", bufs[2], 0, late | dropped ? R_WARN : R_TEXT);
     uint32_t skipped = count_since(C_SKIPPED), repeated = count_since(C_REPEATED);
     bufs[4][0] = 0;
-    put(put(gfx_fmt_num(bufs[4], skipped), " / "), gfx_fmt_num(bufs[5], repeated));
+    put(put(gfx_fmt_num(bufs[4], skipped), bar ? "/" : " / "), gfx_fmt_num(bufs[5], repeated));
     ADD(bar ? "Skip/rep" : "Skipped / repeated", bufs[4], 0,
         skipped | repeated ? R_WARN : R_TEXT);
     if (!bar) {
         const struct agc_stats *a = agc_stats();
-        ADD("Range low", 0, a->lo, R_TEXT);
-        ADD("Range high", 0, a->hi, R_TEXT);
+        ADD("Range low", fmt_hex(bufs[11], a->lo, 4), 0, R_TEXT);
+        ADD("Range high", fmt_hex(bufs[12], a->hi, 4), 0, R_TEXT);
     }
     return n;
 }
@@ -378,7 +384,7 @@ static int debug_readouts(struct readout *r, char bufs[][28])
     uint32_t nco = app_nco_hz();
     ADD("NCO", nco ? fmt_fixed(bufs[b++], nco, 6, " MHz") : "none", 0, R_TEXT);
     if (nco)
-        ADD("NCO word", fmt_hex(bufs[b++], NCO_INC), 0, R_TEXT);
+        ADD("NCO word", fmt_hex(bufs[b++], NCO_INC, 8), 0, R_TEXT);
     ADD("Line rate", fmt_fixed(bufs[b++], app_line_hz(), 3, " kHz"), 0, R_TEXT);
     ADD("Frame rate, set", fmt_fixed(bufs[b++], app_display_mhz(), 3, " Hz"), 0, R_TEXT);
     uint32_t m = app_measured_mhz();
@@ -434,7 +440,7 @@ static void draw_status(void)
 
 /* The frame counters along the top or the bottom of the screen: as many rows as they need,
  * each readout "label value", the value in the monospaced font. */
-#define BAR_GAP   20
+#define BAR_GAP   14
 #define BAR_EDGE  12
 static int draw_bar(int bottom)         /* returns its height */
 {
@@ -464,29 +470,40 @@ static int draw_bar(int bottom)         /* returns its height */
     return h;
 }
 
-/* The histogram, at the top right: the camera's raw values over the range shown (bars; dimmer
- * outside it), the level each is shown as (the line: the tone curve), and under them the colour
- * that makes. The range's ends are under theirs. */
-#define HISTO_BAR  2            /* a column's width */
-#define HISTO_H    80
-#define HISTO_PW   (HISTO_COLS * HISTO_BAR)
-#define HISTO_W    (HISTO_PW + 2 * PAD)
-#define HISTO_ALL  (34 + 6 + HISTO_H + 3 + 8 + 3 + LINE_H + 4)
+/* ---- The widgets ---- */
 
-static int histo_on(void)       /* (the host tools have the camera: nothing new to show) */
+static int widgets_on(void)     /* (the host tools have the camera: nothing new to show) */
 {
     struct agc_histogram a;
-    return model()->histogram && have_camera && !fw_ctrl_host_get() && agc_histogram(&a);
+    return model()->widgets && have_camera && !fw_ctrl_host_get() && agc_histogram(&a);
 }
 
-/* `bar`: a bar's height along the top (or, negative, the bottom), to keep clear of. Drawn last:
- * where there is no room beside the rest, it gives way. */
-static void draw_histogram(int bar)
+/* The histogram: the camera's raw values over the range shown (bars; dimmer outside it), the
+ * level each is shown as (the line: the tone curve), and under them the colour that makes. The
+ * range's ends are under theirs. */
+#define HISTO_H    80
+#define HISTO_PAD  8
+#define HISTO_W(bar) (HISTO_COLS * (bar) + 2 * HISTO_PAD)       /* a column's width: 1 or 2 */
+#define HISTO_ALL  (34 + 6 + HISTO_H + 3 + 8 + 3 + LINE_H + 4)
+
+/* Its place, clear of the status readout alone (`bar`: a bar's height along the top, or,
+ * negative, the bottom): what comes and goes, the menu and the notices, does not move it.
+ * 0 if there is none. */
+static int histogram_place(int left, int bar, struct place *p, int *y)
+{
+    int pic_x = (int)video_window_x0_get(), pic_w = (int)scale_out_out_w_get();
+    for (int n = 0; widget_place(n, left, gfx_w, pic_x, pic_w, HISTO_W(2), HISTO_W(1), p); n++) {
+        *y = p->bottom ? gfx_h - 16 - HISTO_ALL + (bar < 0 ? bar : 0) : 16 + (bar > 0 ? bar : 0);
+        if (gfx_free(p->x, *y, p->w, HISTO_ALL))
+            return 1;
+    }
+    return 0;
+}
+
+static void draw_histogram(int x, int y, int w)
 {
     static uint32_t peak;
-    int x = gfx_w - 16 - HISTO_W, y = bar < 0 ? gfx_h + bar - 8 - HISTO_ALL : bar ? bar + 8 : 16;
-    if (!gfx_free(x, y, HISTO_W, HISTO_ALL))
-        return;
+    int bar = w == HISTO_W(2) ? 2 : 1;
     const struct agc_stats *s = agc_stats();
     struct agc_histogram a;
     uint32_t cols[HISTO_COLS];
@@ -499,25 +516,26 @@ static void draw_histogram(int bar)
         level[i] = (uint8_t)agc_level(raw < 0 ? 0 : (uint32_t)raw);
     }
 
-    gfx_panel(x, y, HISTO_W, HISTO_ALL, 8);
+    gfx_panel(x, y, w, HISTO_ALL, 8);
     gfx_text(x + 12, y + 8, "Histogram", R_TEXT);
-    text_right(x + HISTO_W - 12, y + 8, model_name(M_CONTRAST, model()->agc), R_DIM);
-    gfx_fill(x + 8, y + 31, HISTO_W - 16, 1, C_RULE);
+    if (bar == 2)
+        text_right(x + w - 12, y + 8, model_name(M_CONTRAST, model()->agc), R_DIM);
+    gfx_fill(x + 8, y + 31, w - 16, 1, C_RULE);
 
-    int px = x + PAD, base = y + 40 + HISTO_H;
+    int px = x + HISTO_PAD, base = y + 40 + HISTO_H;
     /* Neighbours alike are one fill: a scene's time goes by their number. */
 #define IN_RANGE(i) ((i) >= HISTO_EDGE && (i) < HISTO_COLS - HISTO_EDGE)
     for (int i = 0, j; i < HISTO_COLS; i = j) {
         for (j = i + 1; j < HISTO_COLS && height[j] == height[i] && IN_RANGE(j) == IN_RANGE(i);)
             j++;
-        gfx_fill(px + i * HISTO_BAR, base - height[i], (j - i) * HISTO_BAR, height[i],
+        gfx_fill(px + i * bar, base - height[i], (j - i) * bar, height[i],
                  IN_RANGE(i) ? R_DIM + 10 : R_DIM + 5);
     }
 #undef IN_RANGE
     for (int i = 0, j; i < HISTO_COLS; i = j) {
         for (j = i + 1; j < HISTO_COLS && level[j] >> 2 == level[i] >> 2;)
             j++;
-        gfx_fill(px + i * HISTO_BAR, base + 3, (j - i) * HISTO_BAR, 8,
+        gfx_fill(px + i * bar, base + 3, (j - i) * bar, 8,
                  (uint8_t)(R_PICTURE + (level[i] >> 2)));
     }
     /* The curve: at each column a line from the last one's height to its own. */
@@ -528,17 +546,77 @@ static void draw_histogram(int bar)
             j++;
         int top = at < was ? at : was, bottom = at < was ? was : at;
         if (bottom - top > 2)                   /* joined to it, in the first column */
-            gfx_fill(px + i * HISTO_BAR, top, HISTO_BAR, bottom - top + 2, R_ACCENT + 15);
-        gfx_fill(px + i * HISTO_BAR, at, (j - i) * HISTO_BAR, 2, R_ACCENT + 15);
+            gfx_fill(px + i * bar, top, bar, bottom - top + 2, R_ACCENT + 15);
+        gfx_fill(px + i * bar, at, (j - i) * bar, 2, R_ACCENT + 15);
         was = at;
     }
 #undef CURVE_Y
 
     char num[12];
-    int ly = base + 3 + 8 + 3, in = HISTO_EDGE * HISTO_BAR;
-    gfx_mono(px + in, ly, gfx_fmt_num(num, s->lo), R_TEXT);
-    gfx_fmt_num(num, s->hi);
-    gfx_mono(px + HISTO_PW - in - gfx_mono_width(num), ly, num, R_TEXT);
+    int ly = base + 3 + 8 + 3, in = bar == 2 ? HISTO_EDGE * bar : 0;
+    gfx_mono(px + in, ly, fmt_hex(num, s->lo, 4), R_TEXT);
+    fmt_hex(num, s->hi, 4);
+    gfx_mono(px + HISTO_COLS * bar - in - gfx_mono_width(num), ly, num, R_TEXT);
+}
+
+/* The spot meter: a cross where it is in the picture, its raw value beside it. */
+static void draw_spot(int mode)
+{
+    static struct spot s;
+    static int was;
+    uint32_t w = video_size_width_get(), h = video_size_height_get();
+    const volatile uint16_t *frame = (const volatile uint16_t *)(uintptr_t)
+        (VIDEO_FRAME_BASE + hist_peak_buffer_get() * VIDEO_FRAME_STRIDE);
+    /* The data cache does not see the camera's writes: emptied (VexRiscv's own instruction; it
+     * writes through, so nothing is lost). */
+    __asm__ volatile (".word 0x0000500F" ::: "memory");
+    if (mode != was)
+        s.valid = 0;
+    was = mode;
+    if (mode == SPOT_CENTRE) {
+        spot_centre(&s, frame, w, h);
+    } else {
+        const struct agc_stats *a = agc_stats();
+        spot_hottest(&s, frame, w, h, hist_peak_index_get(), (a->hi - a->lo) / 16 + 1);
+    }
+    /* Where that is on the screen (or, the picture cropped there, is not). */
+    int smooth = (int)video_ctrl_smooth_get();
+    int32_t h0 = (int32_t)(SCALE_H_START << 4) >> 4, v0 = (int32_t)(SCALE_V_START << 4) >> 4;
+    int32_t cx = widget_screen(s.x, h0, scale_h_step_step_get(), smooth);
+    int32_t cy = widget_screen(s.y, v0, scale_v_step_step_get(), smooth);
+    if (cx < 0 || cy < 0 || cx >= (int32_t)scale_out_out_w_get()
+        || cy >= (int32_t)scale_out_out_h_get())
+        return;
+    cx += (int32_t)video_window_x0_get();
+    cy += (int32_t)video_window_y0_get();
+#define ARM 14                  /* the cross: from its middle, */
+#define GAP 4                   /* open this far */
+    int x0 = cx - ARM, y0 = cy - ARM, x1 = cx + ARM, y1 = cy + ARM;
+    x0 = x0 < 0 ? 0 : x0;
+    y0 = y0 < 0 ? 0 : y0;
+    x1 = x1 > gfx_w ? gfx_w : x1;
+    y1 = y1 > gfx_h ? gfx_h : y1;
+    if (!gfx_free(x0, y0, x1 - x0, y1 - y0))
+        return;
+    gfx_area(x0, y0, x1 - x0, y1 - y0);
+    for (int side = -1; side <= 1; side += 2) {         /* white, edged in black */
+        int from = side < 0 ? -ARM : GAP;
+        gfx_fill(cx + from, cy - 2, ARM - GAP, 4, C_MARK_EDGE);
+        gfx_fill(cx - 2, cy + from, 4, ARM - GAP, C_MARK_EDGE);
+        gfx_fill(cx + from + 1, cy - 1, ARM - GAP - 2, 2, C_MARK);
+        gfx_fill(cx - 1, cy + from + 1, 2, ARM - GAP - 2, C_MARK);
+    }
+    char num[12];
+    fmt_hex(num, s.value / 16, 4);
+    int lw = gfx_mono_width(num) + 12, lh = 24;
+    const int at[4][2] = { { cx + ARM + 4, cy - lh / 2 }, { cx - ARM - 4 - lw, cy - lh / 2 },
+                           { cx - lw / 2, cy + ARM + 4 }, { cx - lw / 2, cy - ARM - 4 - lh } };
+    for (int i = 0; i < 4; i++)
+        if (gfx_free(at[i][0], at[i][1], lw, lh)) {
+            gfx_panel(at[i][0], at[i][1], lw, lh, 5);
+            gfx_mono(at[i][0] + 6, at[i][1] + 2, num, mode == SPOT_HOTTEST ? R_ACCENT : R_TEXT);
+            break;
+        }
 }
 
 static void draw_toast(void)
@@ -562,17 +640,11 @@ void view_redraw(void)
 {
     gfx_begin();
     if (splash_showing()) {
-        gfx_place(GFX_MIDDLE);
         splash_draw();
         gfx_end();
         dirty = 0;
         return;
     }
-    static const uint8_t PLACE[N_STATUS] = {
-        [STATUS_PANEL] = GFX_CORNER, [STATUS_DEBUG] = GFX_CORNER,
-        [STATUS_TOP] = GFX_TOP, [STATUS_BOTTOM] = GFX_BOTTOM,
-    };
-    gfx_place(PLACE[model()->status]);
     int open = menu()->level != MENU_HIDDEN, beside = 1, bar = 0;
     if (open)
         menu_x(&beside);
@@ -584,12 +656,20 @@ void view_redraw(void)
         bar = -draw_bar(1);
     else if (model()->status == STATUS_LOG && beside)
         splash_draw_log();
+    /* The widgets give way to the menu and the notices, but stay where they are for them. */
+    struct place hp;
+    int hy, on = widgets_on(), placed = 0;
+    const struct widgets *w = &WIDGETS[model()->widgets];
+    if (on && w->histogram)
+        placed = histogram_place(w->histogram == HISTO_LEFT, bar, &hp, &hy);
     if (open)
         draw_menu();
     if (toast_on)
         draw_toast();
-    if (histo_on())
-        draw_histogram(bar);
+    if (placed && gfx_free(hp.x, hy, hp.w, HISTO_ALL))
+        draw_histogram(hp.x, hy, hp.w);
+    if (on && w->spot)
+        draw_spot(w->spot);
     gfx_end();
     dirty = 0;
 }
@@ -597,6 +677,7 @@ void view_redraw(void)
 void view_poll(void)
 {
     gfx_poll();
+    wide_poll();
     if (model_revision() != seen_revision) {
         seen_revision = model_revision();
         dirty = 1;
@@ -613,21 +694,21 @@ void view_poll(void)
         toast_on = 0;
         dirty = 1;
     }
-    static int histo_was;
-    int histo = histo_on();
-    if (histo != histo_was) {
-        histo_was = histo;
+    static int widgets_was;
+    int widgets = widgets_on();
+    if (widgets != widgets_was) {
+        widgets_was = widgets;
         dirty = 1;
     }
-    if (histo) {
-        /* The histogram, with any status readout: 33 times a second at most, and in at most a
+    if (widgets) {
+        /* The widgets, with any status readout: 33 times a second at most, and in at most a
          * third of the CPU's time, by what the last scene took; and not before there is a
          * plane for it. Any more, or waiting for one, and the AGC misses histograms. */
         uint32_t every = 3 * gfx_layout_cycles;
         if (every < 30u * CYCLES_MS)
             every = 30u * CYCLES_MS;
-        if (UPTIME - histo_drawn >= every && gfx_ready()) {
-            histo_drawn = UPTIME;
+        if (UPTIME - widgets_drawn >= every && gfx_ready()) {
+            widgets_drawn = UPTIME;
             dirty = 1;
         }
     } else if (model()->status == STATUS_DEBUG) {   /* a longer scene, slower values */

@@ -6,12 +6,14 @@
 const struct menu_group MENU[N_GROUPS] = {
     { "Image",   4, { M_PALETTE, M_CONTRAST, M_SCALING, M_SMOOTHING } },
     { "Camera",  3, { M_AVERAGER, M_FFC, ROW_RUN_FFC } },
-    { "Display", 3, { M_OUTPUT, M_STATUS, M_HISTOGRAM } },
+    { "Display", 3, { M_OUTPUT, M_STATUS, M_WIDGETS } },
 };
 #define IDLE_MS 20000u
+#define WIDGETS_MS 2000u
 
 static struct menu m;
 static uint32_t idle_ms, touched;
+static int widgets_changed;             /* to save, WIDGETS_MS after the last touch */
 static uint8_t last_status = STATUS_PANEL;
 
 /* Whether a value is applied as it is moved to. */
@@ -63,6 +65,11 @@ void menu_event(uint32_t ev)
             if (was)
                 last_status = (uint8_t)was;
             model_set(M_STATUS, was ? STATUS_OFF : last_status);
+        } else if (ev & BTN_B_PRESS) {          /* the next widgets */
+            uint32_t next = (model_get(M_WIDGETS) + 1) % model_count(M_WIDGETS);
+            model_set(M_WIDGETS, next);
+            view_toast(next ? model_name(M_WIDGETS, next) : "Widgets off", NO_NUM, 1500);
+            widgets_changed = 1;
         }
         break;
     case MENU_GROUPS:
@@ -97,6 +104,11 @@ void menu_poll(uint32_t now)
     if (touched) {
         touched = 0;
         idle_ms = now;
+    }
+    if (widgets_changed && now - idle_ms >= WIDGETS_MS) {
+        widgets_changed = 0;
+        if (model_save_item(M_WIDGETS) != 0)
+            view_toast("Settings not saved", NO_NUM, 2000);
     }
     if (m.level != MENU_HIDDEN && now - idle_ms >= IDLE_MS) {
         m.level = MENU_HIDDEN;

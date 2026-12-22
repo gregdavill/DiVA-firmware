@@ -7,8 +7,8 @@
 #pragma once
 #include <stdint.h>
 
-#define GFX_MAX_W 1280         /* a plane's room */
-#define GFX_MAX_H 720
+#define GFX_MAX_W 1920         /* a plane's room */
+#define GFX_MAX_H 1080
 
 /* The screen: the raster's active size (gfx_resize), up to a plane's room, the planes' rows that
  * many bytes. */
@@ -17,7 +17,7 @@ extern int gfx_w, gfx_h;
 /* Palette: single colours, and 16-entry ramps from one colour (entry 0) to another (15) for the
  * text's and the corners' coverage. */
 enum {
-    C_CLEAR = 0, C_PANEL, C_BAR, C_RULE,
+    C_CLEAR = 0, C_PANEL, C_BAR, C_RULE, C_MARK, C_MARK_EDGE,
     R_PANEL_EDGE = 16,     /* clear → panel */
     R_TEXT = 32,           /* panel → text */
     R_DIM = 48,            /* panel → dim text */
@@ -34,13 +34,6 @@ void gfx_init(void);
 void gfx_picture(uint32_t i, uint32_t rgb);
 /* A new screen size: both planes cleared, the overlay sized to it; draw the scene again. */
 void gfx_resize(int w, int h);
-/* Where the screen is in a larger raster (1080p): in its middle, against its top or bottom
- * (centred across), or in its top left corner. */
-enum { GFX_MIDDLE, GFX_TOP, GFX_BOTTOM, GFX_CORNER };
-void gfx_place(int where);
-/* The part of the raster on the screen wherever that is placed, in the screen's coordinates now:
- * what is drawn there can stay still on the display when the place changes. */
-void gfx_shared(int *left, int *top, int *right, int *bottom);
 /* From the interrupt handler: IrqPending's bits (frame, blit). */
 void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */
@@ -55,6 +48,9 @@ void gfx_end(void);
 
 /* A panel (rounded, on clear), recorded for clearing later. */
 void gfx_panel(int x, int y, int w, int h, int r);
+/* Room for something drawn straight on the picture: made clear, and cleared after as a panel
+ * is. */
+void gfx_area(int x, int y, int w, int h);
 /* Whether it would be on the screen, and clear of the scene's panels so far. */
 int gfx_free(int x, int y, int w, int h);
 /* A rounded box on something already drawn: fill `fill`, corners `edge_ramp`. */

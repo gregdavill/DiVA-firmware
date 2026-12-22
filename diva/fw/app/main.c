@@ -444,7 +444,7 @@ void app_apply(uint32_t item)
     case M_AVERAGER:  apply_averager(); break;
     case M_OUTPUT:    fallback = 0; apply_output(); break;     /* picked: used, listed or not */
     case M_FFC:       apply_ffc();      break;
-    }                                   /* (M_STATUS, M_HISTOGRAM: the view's) */
+    }                                   /* (M_STATUS, M_WIDGETS: the view's) */
 }
 
 int app_run_ffc(void)

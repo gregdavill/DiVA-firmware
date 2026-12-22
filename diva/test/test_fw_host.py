@@ -44,6 +44,13 @@ class FirmwareHostTestCase(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("histogram: ok", r.stdout)
 
+    def test_widgets(self):
+        with tempfile.TemporaryDirectory() as build:
+            r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "widgets-test"],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("widgets: ok", r.stdout)
+
     def test_settings_eeprom(self):
         with tempfile.TemporaryDirectory() as build:
             r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "settings-test"],

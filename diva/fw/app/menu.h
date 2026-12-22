@@ -3,7 +3,8 @@
  *
  * Three levels: groups, a group's settings, a setting's values. A / B move up / down in the one
  * open, hold A goes in, hold B back out (and from the groups, closes). Hidden, hold A opens the
- * menu, where it was (hold B: the status readout on or off).
+ * menu, where it was (hold B: the status readout on or off; B: the next of the widgets, saved once they are
+ * left alone).
  *
  * A value is applied as it is moved to, so that the picture shows it, and saved on the way out;
  * but an output only on hold A, as the display may show nothing on the way past it.

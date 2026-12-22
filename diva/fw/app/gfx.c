@@ -6,7 +6,8 @@
 
 #define MAX_PANELS 8
 #define MAX_R 12
-#define MAX_DESC 3072        /* the debug panel with the menu is ~550, a full log ~2600 at most */
+#define MAX_DESC 5120        /* the debug panel with the menu is ~550, a full log at 1080p ~3900 at
+                              * most */
 
 /* The blitter's descriptor (blocks/video/blitter.py): byte offsets in the HyperRAM. */
 struct blit { uint32_t next, ctrl, dst, src, size, strides, value, unused; };
@@ -34,8 +35,6 @@ static int overflow;
 
 /* Resources for the blitter: the font's coverage and the corners', in 4-bit rows. */
 int gfx_w = GFX_MAX_W, gfx_h = GFX_MAX_H;
-static int raster_w = GFX_MAX_W, raster_h = GFX_MAX_H;
-static int pos_x, pos_y;                   /* gfx_place's */
 static uint8_t font_ram[8192];
 static uint8_t mono_ram[8192];
 static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
@@ -46,12 +45,12 @@ static volatile int blit_running;
 static volatile uint32_t flip_ctrl;
 static volatile int flip_pending;
 static volatile uint32_t frame_events, frame_at, flip_event = ~0u;
-/* The place goes with the plane: the display takes the plane at a frame's start (the frame
- * interrupt) but the place at once, so it is written there, in the blanking after. */
+/* The overlay goes on at a frame's start, with its first plane: OverlayCtrl's enable shows at
+ * once, so until then (the frame interrupt) it is kept off the raster by its place. */
 #define POS_OFF OVERLAY_POS_Y0(4095)        /* below any raster: not drawn */
 #define TAKEN_CYCLES 6000u                  /* 100 us: a flip older than this at a frame's start
                                              * was before it, and has been taken */
-static uint32_t flip_pos, flip_at;
+static uint32_t flip_at;
 static volatile int pos_wait;
 
 /* The last scene's times, in CPU cycles: laid out (gfx_begin to gfx_end), and drawn (the
@@ -215,6 +214,13 @@ void gfx_panel(int x, int y, int w, int h, int r)
     gfx_box(x, y, w, h, r, C_PANEL, R_PANEL_EDGE);
 }
 
+void gfx_area(int x, int y, int w, int h)
+{
+    if (n_scene < MAX_PANELS)
+        scene[n_scene++] = (struct rect){ (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
+    gfx_fill(x, y, w, h, C_CLEAR);
+}
+
 int gfx_free(int x, int y, int w, int h)
 {
     int ok = x >= 0 && y >= 0 && x + w <= gfx_w && y + h <= gfx_h;
@@ -324,6 +330,8 @@ void gfx_init(void)
     pal(C_PANEL, PANEL);
     pal(C_BAR, BAR);
     pal(C_RULE, lerp(PANEL, DIM, 5));
+    pal(C_MARK, 0xFFFFFFFFu);
+    pal(C_MARK_EDGE, 0xFF000000u);
     ramp(R_PANEL_EDGE, 0, PANEL);
     ramp(R_TEXT, PANEL, TEXT);
     ramp(R_DIM, PANEL, DIM);
@@ -338,27 +346,6 @@ void gfx_init(void)
     gfx_resize(gfx_w, gfx_h);
 }
 
-void gfx_place(int where)
-{
-    int x = (raster_w - gfx_w) / 2, y = raster_h - gfx_h;
-    if (where == GFX_CORNER)
-        x = 0;
-    if (where == GFX_CORNER || where == GFX_TOP)
-        y = 0;
-    else if (where == GFX_MIDDLE)
-        y /= 2;
-    pos_x = x;
-    pos_y = y;
-}
-
-void gfx_shared(int *left, int *top, int *right, int *bottom)
-{
-    *left = (raster_w - gfx_w) / 2 - pos_x;
-    *top = raster_h - gfx_h - pos_y;
-    *right = gfx_w - pos_x;
-    *bottom = gfx_h - pos_y;
-}
-
 void gfx_resize(int w, int h)
 {
     /* The last chain done, and the overlay off while the planes change shape. */
@@ -366,8 +353,6 @@ void gfx_resize(int w, int h)
     while ((blit_running || flip_pending) && !time_after(end)) {}
     OVERLAY_CTRL = 0;
     pos_wait = 0;
-    raster_w = w;
-    raster_h = h;
     gfx_w = w < GFX_MAX_W ? w : GFX_MAX_W;
     gfx_h = h < GFX_MAX_H ? h : GFX_MAX_H;
     OVERLAY_SIZE = OVERLAY_SIZE_WIDTH(gfx_w) | OVERLAY_SIZE_HEIGHT(gfx_h);
@@ -409,7 +394,7 @@ void gfx_irq(uint32_t pending)
         if (pos_wait && (UPTIME - flip_at > TAKEN_CYCLES
                          || (OVERLAY_POS != POS_OFF
                              && overlay_shown_buffer_get() == (uint32_t)shown_plane))) {
-            OVERLAY_POS = flip_pos;
+            OVERLAY_POS = 0;
             pos_wait = 0;
         }
     }
@@ -428,7 +413,7 @@ void gfx_poll(void)
     /* No frame interrupts while the picture is off (the boot screen), but the display takes the
      * overlay's planes all the same: long since, so any moment will do. */
     if (pos_wait && UPTIME - flip_at > 100u * CYCLES_MS) {
-        OVERLAY_POS = flip_pos;
+        OVERLAY_POS = 0;
         pos_wait = 0;
     }
 }
@@ -494,7 +479,6 @@ void gfx_end(void)
     int shown = n_scene != 0;
     gfx_layout_cycles = UPTIME - t_begin;
     flip_ctrl = OVERLAY_CTRL_ENABLE(shown) | OVERLAY_CTRL_BUFFER(back);
-    flip_pos = OVERLAY_POS_X0(pos_x) | OVERLAY_POS_Y0(pos_y);
     if (shown)
         shown_plane = back;
     if (first || n_desc) {

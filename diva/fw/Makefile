@@ -42,7 +42,7 @@ $(BUILD)/display_test: test/display_test.c app/display.c app/edid.c app/display.
 	$(HOSTCC) $(EDID_CFLAGS) test/display_test.c app/display.c app/edid.c -o $@
 
 # The settings, changed by the menu and by the host's commands.
-MODEL_SRC := test/model_test.c app/model.c app/menu.c app/command.c
+MODEL_SRC := test/model_test.c app/model.c app/menu.c app/command.c app/widgets.c
 model-test: $(MODEL_SRC) $(HDR) $(wildcard app/*.h)
 	$(HOSTCC) -O1 -g -Wall -Wextra -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
 	    -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) $(MODEL_SRC) -o $(BUILD)/model_test
@@ -68,13 +68,19 @@ histogram-test: test/histogram_test.c app/histogram.c app/histogram.h
 	$(HOSTCC) $(EDID_CFLAGS) test/histogram_test.c app/histogram.c -o $(BUILD)/histogram_test
 	$(BUILD)/histogram_test
 
+# The widgets' places, and the spot meter.
+widgets-test: test/widgets_test.c app/widgets.c app/widgets.h
+	@mkdir -p $(BUILD)
+	$(HOSTCC) $(EDID_CFLAGS) test/widgets_test.c app/widgets.c -o $(BUILD)/widgets_test
+	$(BUILD)/widgets_test
+
 # The settings' EEPROM format, and the older ones.
 settings-test: test/settings_test.c app/settings.c app/settings.h app/model.h $(HDR)
 	$(HOSTCC) $(EDID_CFLAGS) -include test/sim_regs.h -Icommon -I$(BUILD) \
 	    test/settings_test.c app/settings.c -o $(BUILD)/settings_test
 	$(BUILD)/settings_test
 
-.PHONY: camera-test agc-test edid-test model-test text-test i2c-test histogram-test settings-test
+.PHONY: camera-test agc-test edid-test model-test text-test i2c-test histogram-test settings-test widgets-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py

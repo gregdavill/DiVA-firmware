@@ -37,15 +37,15 @@ static void old_save(uint8_t version, const uint8_t *v, int n)  /* as that firmw
 
 int main(void)
 {
-    struct settings s = { .histogram = 1 }, t;
+    struct settings s = { .widgets = 1 }, t;
     memset(rom, 0xFF, sizeof rom);
-    CHECK(settings_load(&s) == -1 && s.histogram == 1);
+    CHECK(settings_load(&s) == -1 && s.widgets == 1);
     static const uint8_t OLD[8] = { 6, 1, 3, 1, 2, 1, 4, 7 };
     old_save(3, OLD, 8);
-    CHECK(settings_load(&s) == 0 && !memcmp(&s, OLD, 8) && s.histogram == 1);   /* left as it was */
+    CHECK(settings_load(&s) == 0 && !memcmp(&s, OLD, 8) && s.widgets == 1);   /* left as it was */
     old_save(2, OLD, 8);
     CHECK(settings_load(&s) == 0 && s.output == 5 && s.ffc == 7);
-    s.histogram = 1; s.palette = 9;
+    s.widgets = 1; s.palette = 9;
     CHECK(settings_save(&s) == 0);
     memset(&t, 0, sizeof t);
     CHECK(settings_load(&t) == 0 && !memcmp(&s, &t, sizeof s));

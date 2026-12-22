@@ -9,7 +9,7 @@
 #define ALEN          2       /* the board's EEPROM (a 24LC32 or larger): 16-bit addresses */
 #define MAGIC0 'D'
 #define MAGIC1 'V'
-/* 2: scaling, smoothing, output, FFC policy; 3: output 0 is Auto; 4: histogram */
+/* 2: scaling, smoothing, output, FFC policy; 3: output 0 is Auto; 4: widgets */
 #define VERSION 4
 #define N_BEFORE_4 8    /* the settings then: the first ones of now */
 #define LEN (3 + sizeof(struct settings) + 2)

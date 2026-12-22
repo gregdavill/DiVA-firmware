@@ -21,7 +21,7 @@ from diva.soc.memory_map import memory_map
 
 # Short names for the items, in the firmware's numbering (fw/app/model.h, M_).
 ITEMS = ("palette", "contrast", "scaling", "averager", "status", "smoothing", "output", "ffc",
-         "histogram")
+         "widgets")
 
 
 class CommandFailed(RuntimeError):

@@ -11,6 +11,7 @@
 #include "palettes.h"
 #include "settings.h"
 #include "view.h"
+#include "widgets.h"
 
 static volatile uint32_t cmd, reply, ctrl, other;
 volatile uint32_t *sim_reg(uint32_t a)
@@ -150,6 +151,19 @@ int main(void)
     CHECK(run(FW_CMD_OP_SET, M_STATUS, STATUS_DEBUG) == 0);
     menu_event(BTN_B_HOLD); CHECK(model()->status == STATUS_OFF);
     menu_event(BTN_B_HOLD); CHECK(model()->status == STATUS_DEBUG);
+
+    /* Hidden, a press of B goes through the widgets, round; that alone is saved, once it is left
+     * alone. */
+    CHECK(run(FW_CMD_OP_SET, M_WIDGETS, 0) == 0 && run(FW_CMD_OP_SET, M_PALETTE, 5) == 0);
+    uint32_t n_saves = saves;
+    for (uint32_t i = 1; i <= N_WIDGETS + 2; i++) {
+        menu_event(BTN_B_PRESS);
+        CHECK(model()->widgets == i % N_WIDGETS && menu()->level == MENU_HIDDEN);
+    }
+    menu_poll(30000); menu_poll(31999); CHECK(saves == n_saves);
+    menu_poll(32000); menu_poll(60000);
+    CHECK(saves == n_saves + 1 && rom.widgets == 2 && rom.palette != 5 && model()->palette == 5);
+    CHECK(run(FW_CMD_OP_SET, M_PALETTE, 3) == 0);
 
     /* Failures are reported; the host tools' hold on the video is respected. */
     eeprom_ok = 0;

@@ -24,11 +24,11 @@ struct settings {
     uint8_t smooth;         /* the cubic filter (else the nearest pixel) */
     uint8_t output;         /* 0: Auto, from the display's EDID; else MODE_ + 1 */
     uint8_t ffc;            /* FFC_ */
-    uint8_t histogram;      /* its panel shown */
+    uint8_t widgets;        /* a WIDGETS (widgets.h) */
 };
 /* The items (the host's commands use these numbers: only add at the end). */
 enum { M_PALETTE, M_CONTRAST, M_SCALING, M_AVERAGER, M_STATUS, M_SMOOTHING, M_OUTPUT, M_FFC,
-       M_HISTOGRAM, N_MODEL };
+       M_WIDGETS, N_MODEL };
 
 /* The settings, to read. */
 const struct settings *model(void);
@@ -45,6 +45,7 @@ uint32_t model_get(uint32_t item);
 int model_set(uint32_t item, uint32_t value);
 /* Saves the settings if they are not as saved. 0, or -1 if that failed. */
 int model_save(void);
+int model_save_item(uint32_t item);              /* that one only, the rest as saved */
 int model_defaults(void);                       /* sets them all; does not save */
 
 const char *model_label(uint32_t item);
