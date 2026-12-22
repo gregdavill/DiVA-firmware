@@ -174,6 +174,15 @@ class DiVASoC(Elaboratable):
         m.submodules.i2c_sync = FFSynchronizer(Cat(i2c.scl.i, i2c.sda.i),
                                                Cat(system.i2c_scl_i, system.i2c_sda_i),
                                                init=0b11)
+        # The HDMI connector's DDC bus, the same way (level shifted to 5 V on the board).
+        ddc = platform.request("hdmi_i2c", 0)
+        m.d.comb += [
+            ddc.scl.o.eq(0), ddc.scl.oe.eq(~system.ddc_scl_o),
+            ddc.sda.o.eq(0), ddc.sda.oe.eq(~system.ddc_sda_o),
+        ]
+        m.submodules.ddc_sync = FFSynchronizer(Cat(ddc.scl.i, ddc.sda.i),
+                                               Cat(system.ddc_scl_i, system.ddc_sda_i),
+                                               init=0b11)
 
         boson = platform.request("boson", 0, dir={"reset": "-", "ext_sync": "-"})
         # The camera's reset, open drain: pulled low only while BosonCtrl.reset is set.

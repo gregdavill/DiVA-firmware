@@ -117,6 +117,10 @@ class DiVASystem(wiring.Component):
     i2c_sda_o:    Out(1, init=1)
     i2c_scl_i:    In(1, init=1)
     i2c_sda_i:    In(1, init=1)
+    ddc_scl_o:    Out(1, init=1)
+    ddc_sda_o:    Out(1, init=1)
+    ddc_scl_i:    In(1, init=1)
+    ddc_sda_i:    In(1, init=1)
 
     TIMEOUT = 8192  # sync cycles (137 us) before an access with no ack is ended: well over
                     # a HyperRAM access queued behind every video engine's burst (~10 us)
@@ -257,6 +261,8 @@ class DiVASystem(wiring.Component):
         m.d.comb += [
             self.i2c_scl_o.eq(r.i2c_out.f.scl.data), self.i2c_sda_o.eq(r.i2c_out.f.sda.data),
             r.i2c_in.f.scl.r_data.eq(self.i2c_scl_i), r.i2c_in.f.sda.r_data.eq(self.i2c_sda_i),
+            self.ddc_scl_o.eq(r.ddc_out.f.scl.data), self.ddc_sda_o.eq(r.ddc_out.f.sda.data),
+            r.ddc_in.f.scl.r_data.eq(self.ddc_scl_i), r.ddc_in.f.sda.r_data.eq(self.ddc_sda_i),
         ]
         tx, rx, us = r.boson_tx.f, r.boson_rx.f, r.boson_uart.f
         m.d.comb += [

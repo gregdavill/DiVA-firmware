@@ -347,6 +347,17 @@ addrmap registers {
     reg { default sw = rw; field {} lines[10:0] = 0; } ScaleSkip @ 0x14C;
     // What this build has: nco, a pixel clock set by NcoInc (other rates than 74.25 MHz).
     reg { default sw = r; field {} nco[0:0] = 0; } Features @ 0x148;
+    // The HDMI connector's DDC bus (the display's EDID at 0x50), bit-banged as I2cOut / I2cIn.
+    reg {
+        default sw = rw;
+        field {} scl[0:0] = 1;
+        field {} sda[1:1] = 1;
+    } DdcOut @ 0x150;
+    reg {
+        default sw = r;
+        field {} scl[0:0] = 0;
+        field {} sda[1:1] = 0;
+    } DdcIn @ 0x154;
 };
 
 // The memory map.
