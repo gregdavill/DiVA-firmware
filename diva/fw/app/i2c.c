@@ -13,23 +13,22 @@ static void wait(void)
 /* The board's own bus (the settings EEPROM) and the HDMI connector's DDC: their registers are
  * laid out alike. */
 static struct bus {
-    volatile uint32_t *const out;
-    const volatile uint32_t *const in;
+    uint32_t out, in;       /* the registers' addresses */
     uint32_t lines;
     int stuck;              /* the clock was held low too long: do not wait for it again */
 } BUS[] = {
-    [I2C_BOARD] = { &I2C_OUT, &I2C_IN, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
-    [I2C_DDC]   = { &DDC_OUT, &DDC_IN, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
+    [I2C_BOARD] = { I2C_OUT_ADDRESS, I2C_IN_ADDRESS, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
+    [I2C_DDC]   = { DDC_OUT_ADDRESS, DDC_IN_ADDRESS, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
 };
 static struct bus *bus = &BUS[I2C_BOARD];       /* the one in use */
 
-static int in_scl(void) { return (*bus->in & I2C_IN_SCL_MASK) != 0; }
-static int in_sda(void) { return (*bus->in & I2C_IN_SDA_MASK) != 0; }
+static int in_scl(void) { return (REG32(bus->in) & I2C_IN_SCL_MASK) != 0; }
+static int in_sda(void) { return (REG32(bus->in) & I2C_IN_SDA_MASK) != 0; }
 
 static void scl(int v)
 {
     bus->lines = (bus->lines & ~I2C_OUT_SCL(1)) | I2C_OUT_SCL(v);
-    *bus->out = bus->lines;
+    REG32(bus->out) = bus->lines;
     if (v && !bus->stuck) {            /* a device may hold it low (clock stretching) */
         uint32_t t = deadline_ms(2);
         while (!in_scl())
@@ -44,7 +43,7 @@ static void scl(int v)
 static void sda(int v)
 {
     bus->lines = (bus->lines & ~I2C_OUT_SDA(1)) | I2C_OUT_SDA(v);
-    *bus->out = bus->lines;
+    REG32(bus->out) = bus->lines;
 }
 
 static void start(void) { sda(1); scl(1); sda(0); wait(); scl(0); }
@@ -80,17 +79,31 @@ static uint8_t get(int ack)
     return b;
 }
 
-static void use(int on)
+/* Take a bus. A device stopped in the middle of sending a byte (we were restarted while reading
+ * it) holds the data line low until it has been clocked on to a 1, or the byte's end: do that,
+ * then end the transfer. Returns whether the bus is free. */
+static int use(int on)
 {
     bus = &BUS[on];
     bus->stuck = 0;
-}
-
-int i2c_idle(int on)
-{
-    use(on);
+    if (in_scl() && !in_sda()) {
+        sda(1);
+        for (int i = 0; i < 9 && !in_sda(); i++) {
+            scl(0);
+            scl(1);
+        }
+        if (in_sda()) {             /* now, with no clock: its next bit might be a 0 */
+            wait();
+            sda(0);                 /* a start, which any device listens for */
+            wait();
+            sda(1);                 /* and a stop */
+            wait();
+        }
+    }
     return in_scl() && in_sda();
 }
+
+int i2c_idle(int on) { return use(on); }
 
 /* The register's address: `alen` bytes (1 or 2), high first. */
 static int put_reg(uint8_t dev, uint32_t reg, int alen)

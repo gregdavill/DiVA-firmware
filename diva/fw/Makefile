@@ -53,7 +53,12 @@ text-test: test/text_test.c app/board_uuid.c app/splash_format.c app/board.h app
 	$(HOSTCC) $(EDID_CFLAGS) test/text_test.c app/board_uuid.c app/splash_format.c -o $(BUILD)/text_test
 	$(BUILD)/text_test
 
-.PHONY: agc-test edid-test model-test text-test
+# The I2C master against a device stopped in the middle of a byte.
+i2c-test: test/i2c_test.c app/i2c.c app/i2c.h $(HDR)
+	$(HOSTCC) -O1 -g -Wall -Wextra -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
+	    -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) test/i2c_test.c app/i2c.c -o $(BUILD)/i2c_test
+	$(BUILD)/i2c_test
+.PHONY: agc-test edid-test model-test text-test i2c-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py

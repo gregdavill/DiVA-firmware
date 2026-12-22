@@ -37,6 +37,13 @@ class FirmwareHostTestCase(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("text: ok", r.stdout)
 
+    def test_i2c(self):
+        with tempfile.TemporaryDirectory() as build:
+            r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "i2c-test"],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("i2c: ok", r.stdout)
+
     def test_edid(self):
         with tempfile.TemporaryDirectory() as build:
             r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "edid-test"],
