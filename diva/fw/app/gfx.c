@@ -46,6 +46,13 @@ static volatile int blit_running;
 static volatile uint32_t flip_ctrl;
 static volatile int flip_pending;
 static volatile uint32_t frame_events, frame_at, flip_event = ~0u;
+/* The place goes with the plane: the display takes the plane at a frame's start (the frame
+ * interrupt) but the place at once, so it is written there, in the blanking after. */
+#define POS_OFF OVERLAY_POS_Y0(4095)        /* below any raster: not drawn */
+#define TAKEN_CYCLES 6000u                  /* 100 us: a flip older than this at a frame's start
+                                             * was before it, and has been taken */
+static uint32_t flip_pos, flip_at;
+static volatile int pos_wait;
 
 /* The last scene's times, in CPU cycles: laid out (gfx_begin to gfx_end), and drawn (the
  * blitter's run); with its descriptors. For host tools, by symbol. */
@@ -330,7 +337,6 @@ void gfx_place(int where)
         y /= 2;
     pos_x = x;
     pos_y = y;
-    OVERLAY_POS = OVERLAY_POS_X0(x) | OVERLAY_POS_Y0(y);
 }
 
 void gfx_shared(int *left, int *top, int *right, int *bottom)
@@ -347,6 +353,7 @@ void gfx_resize(int w, int h)
     uint32_t end = deadline_ms(100);
     while ((blit_running || flip_pending) && !time_after(end)) {}
     OVERLAY_CTRL = 0;
+    pos_wait = 0;
     raster_w = w;
     raster_h = h;
     gfx_w = w < GFX_MAX_W ? w : GFX_MAX_W;
@@ -369,20 +376,48 @@ void gfx_resize(int w, int h)
     shown_plane = 0;
 }
 
+/* The plane just drawn to the display, from its next frame. */
+static void flip(void)
+{
+    int on = (flip_ctrl & OVERLAY_CTRL_ENABLE_MASK) != 0;
+    if (on && !overlay_ctrl_enable_get())
+        OVERLAY_POS = POS_OFF;          /* the rest of this frame: nothing has been read for it */
+    pos_wait = on;
+    flip_at = UPTIME;
+    flip_event = frame_events;
+    OVERLAY_CTRL = flip_ctrl;
+}
+
 void gfx_irq(uint32_t pending)
 {
     if (pending & IRQ_PENDING_FRAME_MASK) {
         frame_at = UPTIME;
         frame_events++;
+        /* (A flip just before this may or may not have been in time; if not, the next.) */
+        if (pos_wait && (UPTIME - flip_at > TAKEN_CYCLES
+                         || (OVERLAY_POS != POS_OFF
+                             && overlay_shown_buffer_get() == (uint32_t)shown_plane))) {
+            OVERLAY_POS = flip_pos;
+            pos_wait = 0;
+        }
     }
     if (pending & IRQ_PENDING_BLIT_MASK) {
         blit_running = 0;
         gfx_blit_cycles = UPTIME - t_run;
         if (flip_pending) {
-            OVERLAY_CTRL = flip_ctrl;          /* taken at the next frame's start */
-            flip_event = frame_events;
+            flip();
             flip_pending = 0;
         }
+    }
+}
+
+void gfx_poll(void)
+{
+    /* No frame interrupts while the picture is off (the boot screen), but the display takes the
+     * overlay's planes all the same: long since, so any moment will do. */
+    if (pos_wait && UPTIME - flip_at > 100u * CYCLES_MS) {
+        OVERLAY_POS = flip_pos;
+        pos_wait = 0;
     }
 }
 
@@ -444,14 +479,14 @@ void gfx_end(void)
     int shown = n_scene != 0;
     gfx_layout_cycles = UPTIME - t_begin;
     flip_ctrl = OVERLAY_CTRL_ENABLE(shown) | OVERLAY_CTRL_BUFFER(back);
+    flip_pos = OVERLAY_POS_X0(pos_x) | OVERLAY_POS_Y0(pos_y);
     if (shown)
         shown_plane = back;
     if (first || n_desc) {
         flip_pending = 1;
         run(first);
     } else {
-        OVERLAY_CTRL = flip_ctrl;
-        flip_event = frame_events;
+        flip();
     }
     back ^= 1;
 }

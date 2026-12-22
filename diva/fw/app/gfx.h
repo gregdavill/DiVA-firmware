@@ -41,6 +41,7 @@ void gfx_shared(int *left, int *top, int *right, int *bottom);
 /* From the interrupt handler: IrqPending's bits (frame, blit). */
 void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */
+void gfx_poll(void);        /* from the main loop */
 uint32_t gfx_frames(void);
 /* The same, with the time (UPTIME) of the last one. */
 uint32_t gfx_frame_time(uint32_t *at);
