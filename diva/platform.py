@@ -28,7 +28,7 @@ from amaranth.vendor import LatticeECP5Platform
 from amaranth_boards.resources import DirectUSBResource, RGBLEDResource
 
 
-__all__ = ["DiVAR0_3Platform"]
+__all__ = ["DiVAR0_2Platform", "DiVAR0_3Platform"]
 
 # Lanes of the `hdmi` resource whose P and N are swapped: blue, green, red, clock.
 HDMI_INVERT = (True, False, True, True)
@@ -231,6 +231,30 @@ class DiVAR0_3Platform(LatticeECP5Platform):
     def toolchain_prepare(self, fragment, name, **kwargs):
         kwargs.setdefault("ecppack_opts", "--compress --freq 38.8")
         return super().toolchain_prepare(fragment, name, **kwargs)
+
+
+class DiVAR0_2Platform(DiVAR0_3Platform):
+    """Avoid loading an r0.3 image on the r0.2. r0.3 drives G15 (the USB switch), which 
+    is USB D+ on r0.2. DVI TMDS pinout is also different"""
+    _boson = [r for r in DiVAR0_3Platform.resources if r.name == "boson"][0]
+    resources = [r for r in DiVAR0_3Platform.resources
+                 if r.name not in ("button", "usb", "usb_sw", "hdmi", "hdmi_cec", "boson")] + [
+        Resource("button", 0, PinsN("F2", dir="i"), Attrs(IO_TYPE="LVCMOS33", PULLMODE="UP")),
+        Resource("button", 1, PinsN("J1", dir="i"), Attrs(IO_TYPE="LVCMOS33", PULLMODE="UP")),
+        DirectUSBResource(0, d_p="G15", d_n="K15", pullup="G16",
+                          attrs=Attrs(IO_TYPE="LVCMOS33")),
+        Resource("hdmi", 0,
+            Subsignal("clk", DiffPairs("F17", "F16", dir="o")),
+            Subsignal("d",   DiffPairs("J18 G18 K17", "K18 H17 L18", dir="o")),
+            Attrs(IO_TYPE="LVCMOS33D", SLEWRATE="FAST"),
+        ),
+        Resource("boson", 0,        # data 9 and 11 swapped against r0.3
+            Subsignal("data", Pins("D15 C17 C13 B17 A2 A10 A11 C2 "
+                                   "D1 C15 B11 A15 C3 A8 C1 B13 "
+                                   "B12 B1 D13 B10 B15 A16 A4 A12", dir="i")),
+            *_boson.ios[1:], _boson.attrs,
+        ),
+    ]
 
 
 APP_OFFSET = 0x80000   # the application, from the start of the image (flash 0xC0000)

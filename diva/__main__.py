@@ -13,13 +13,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-from diva.platform import DiVAR0_3Platform, make_dfu
+from diva.platform import DiVAR0_2Platform, DiVAR0_3Platform, make_dfu
 from diva.soc.top import DiVASoC
 
 
 def main():
     ap = argparse.ArgumentParser(prog="python -m diva")
     ap.add_argument("--build-dir", default="build/diva")
+    ap.add_argument("--board", choices=("r0.2", "r0.3"), default="r0.3")
     ap.add_argument("--program", action="store_true", help="flash over DFU after building")
     ap.add_argument("--video", choices=sorted(DiVASoC.VIDEO_MODES), default="720p",
                     help="DVI output mode (default 720p)")
@@ -39,7 +40,8 @@ def main():
     boot = (fw / "boot.bin").read_bytes()
     boot_image = [int.from_bytes(boot[i:i + 4], "little") for i in range(0, len(boot), 4)]
 
-    platform = DiVAR0_3Platform(vref_div=4 if args.nco else 64)
+    board = {"r0.2": DiVAR0_2Platform, "r0.3": DiVAR0_3Platform}[args.board]
+    platform = board(vref_div=4 if args.nco else 64)
     platform.build(DiVASoC(video=args.video, boot_image=boot_image, nco=args.nco), name="top",
                    build_dir=args.build_dir, do_build=not args.no_build,
                    nextpnr_opts=" ".join(

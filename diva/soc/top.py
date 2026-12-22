@@ -78,8 +78,9 @@ class DiVASoC(Elaboratable):
 
         # --- USB -----------------------------------------------------------------------
 
-        usb_sw = platform.request("usb_sw", 0)
-        m.d.comb += [usb_sw.sel.o.eq(1), usb_sw.oe.o.eq(1)]
+        if ("usb_sw", 0) in platform.resources:
+            usb_sw = platform.request("usb_sw", 0)      # (r0.2 has no switch)
+            m.d.comb += [usb_sw.sel.o.eq(1), usb_sw.oe.o.eq(1)]
 
         m.submodules.usb = usb = USBDevice(bus=platform.request("usb", 0))
         control_ep = usb.add_standard_control_endpoint(self.usb_descriptors())
