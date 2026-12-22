@@ -134,7 +134,7 @@ def test_pipeline(scale):
         await ctx.delay(10 * frame_s)
         for name in ("ingest_good", "ingest_bad", "written", "dropped", "read_frames",
                      "abandoned", "shown", "late", "restarts", "hist_frames", "hist_missed",
-                     "hist_min", "hist_max", "ov_frames", "ov_late"):
+                     "hist_min", "hist_max", "hist_max_at", "ov_frames", "ov_late"):
             counts[name] = ctx.get(getattr(c, name))
         # The histogram (shift 8): bin y holds the W pixels of row y.
         bins = []
@@ -166,6 +166,7 @@ def test_pipeline(scale):
     assert all(FRAME_BASE <= a < FRAME_BASE + 3 * FRAME_STRIDE for a in mem)
     assert counts["hist_frames"] >= 7 and counts["hist_missed"] == 0
     assert (counts["hist_min"], counts["hist_max"]) == (0, (H - 1) << 8 | (W - 1))
+    assert counts["hist_max_at"] == W * H - 1
     assert counts["bins"] == [W] * H + [0] * (8 - H)
 
     assert counts["ov_frames"] >= 8 and counts["ov_late"] <= OH

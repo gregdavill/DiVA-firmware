@@ -385,6 +385,14 @@ addrmap registers {
     // last frame's hash (it can tear while it changes: read it twice).
     reg { default sw = r; field {} frames[16] = 0; } BosonFresh @ 0x160;
     reg { default sw = r; field {} lo[16] = 0; field {} hi[16] = 0; } BosonHash @ 0x164;
+    // Where HistRange.max is in its frame (the first pixel that has it): y * width + x. And the
+    // frame buffer the display is reading (at VIDEO_FRAME_BASE + buffer * VIDEO_FRAME_STRIDE,
+    // 16 bits a pixel, packed), to read pixels from: it is not written while it is shown.
+    reg {
+        default sw = r;
+        field {} index[18:0] = 0;
+        field {} buffer[25:24] = 0;
+    } HistPeak @ 0x168;
 };
 
 // The memory map.

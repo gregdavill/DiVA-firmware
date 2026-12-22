@@ -78,6 +78,8 @@ class VideoControl(wiring.Signature):
         members = {name: Out(width) for name, width in _SETTINGS.items()}
         members.update({name: In(16) for name in _COUNTERS})
         members["hist_count"] = In(Histogram.COUNT_BITS)    # in `sync`, from hist_addr
+        members["hist_max_at"] = In(Histogram.INDEX_BITS)
+        members["frame_shown"] = In(2)      # the frame buffer the display is reading
         members["tone_pending"] = In(1)
         members["tone_bank"] = In(1)
         # Events, a pulse each in `sync`: the display's vertical blanking starts (the frame
@@ -359,6 +361,7 @@ class VideoPipeline(wiring.Component):
                 ("boson_short", boson.short), ("boson_long", boson.long),
                 ("hist_frames", hist.frames), ("hist_missed", hist.missed),
                 ("hist_min", hist.min), ("hist_max", hist.max),
+                ("hist_max_at", hist.max_at), ("frame_shown", reader.current),
                 ("ov_frames", ov.frames), ("ov_late", ov.late), ("blit_count", blit.count),
                 ("skipped", manager.skipped), ("repeated", manager.repeated),
                 ("port_repeats", boson.repeats),

@@ -5,7 +5,8 @@ read-modify-write pipeline (the read port is transparent to the write, so the sa
 in a row counts twice). Two banks: at a frame's `last` the bank just counted is published
 (`done_bank`, `frames`) and the other is cleared, 256 cycles, before the next `first`. A frame
 starting before that is done is not counted (`missed`). The frame's minimum and
-maximum raw values are latched with it.
+maximum raw values are latched with it, and where the maximum is (`max_at`: the first pixel that
+has it, counted from the frame's first).
 
 The CPU reads the published bank through `cpu_addr` → `cpu_count` (a read port in the
 `cpu` domain; read soon after `frames` changes, as the next frame's swap reuses the bank).
@@ -23,6 +24,7 @@ __all__ = ["Histogram"]
 class Histogram(wiring.Component):
     BINS = 256
     COUNT_BITS = 20
+    INDEX_BITS = 19         # 640 x 512
 
     def __init__(self, *, cpu_domain="cpu"):
         self._cpu = cpu_domain
@@ -41,6 +43,7 @@ class Histogram(wiring.Component):
             "missed":    Out(16),
             "min":       Out(16),
             "max":       Out(16),
+            "max_at":    Out(self.INDEX_BITS),
         })
 
     def elaborate(self, platform):
@@ -65,6 +68,7 @@ class Histogram(wiring.Component):
         clear_pending = Signal()
         clr = Signal(8)
         lo_v, hi_v = Signal(16), Signal(16)
+        index, hi_at = Signal(self.INDEX_BITS), Signal(self.INDEX_BITS)     # of the pixel in t_
 
         # Stage A: the bin.
         d = t_value - self.lo
@@ -87,22 +91,25 @@ class Histogram(wiring.Component):
             m.d.comb += [wp.en.eq(1), wp.addr.eq(Cat(b_bin, b_bank)), wp.data.eq(rp.data + 1)]
 
         with m.If(t_valid):
+            m.d.sync += index.eq(Mux(t_first, 1, index + 1))
             with m.If(t_first):
                 with m.If(busy):
                     m.d.sync += [counting.eq(0), self.missed.eq(self.missed + 1)]
                 with m.Else():
-                    m.d.sync += [counting.eq(~t_last), lo_v.eq(t_value), hi_v.eq(t_value)]
+                    m.d.sync += [counting.eq(~t_last), lo_v.eq(t_value), hi_v.eq(t_value),
+                                 hi_at.eq(0)]
             with m.Elif(counting):
                 with m.If(t_value < lo_v):
                     m.d.sync += lo_v.eq(t_value)
                 with m.If(t_value > hi_v):
-                    m.d.sync += hi_v.eq(t_value)
+                    m.d.sync += [hi_v.eq(t_value), hi_at.eq(index)]
             with m.If(t_last & Mux(t_first, ~busy, counting)):
                 v = t_value
                 m.d.sync += [
                     counting.eq(0), clear_pending.eq(1),
                     self.min.eq(Mux(t_first | (v < lo_v), v, lo_v)),
                     self.max.eq(Mux(t_first | (v > hi_v), v, hi_v)),
+                    self.max_at.eq(Mux(t_first, 0, Mux(v > hi_v, index, hi_at))),
                 ]
 
         # Publish and clear once the frame's last counts are written.

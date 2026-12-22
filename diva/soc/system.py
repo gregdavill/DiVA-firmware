@@ -370,6 +370,7 @@ class DiVASystem(wiring.Component):
                 (r.boson_errors, (("short", "boson_short"), ("long", "boson_long"))),
                 (r.hist_frames, (("frames", "hist_frames"), ("missed", "hist_missed"))),
                 (r.hist_range, (("min", "hist_min"), ("max", "hist_max"))),
+                (r.hist_peak, (("index", "hist_max_at"), ("buffer", "frame_shown"))),
                 (r.video_cadence, (("skipped", "skipped"), ("repeated", "repeated"))),
                 (r.boson_repeats, (("repeats", "port_repeats"),)),
                 (r.boson_fresh, (("frames", "boson_fresh"),)),

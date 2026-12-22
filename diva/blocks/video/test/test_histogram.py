@@ -22,6 +22,7 @@ def test_histogram():
         [rng.randrange(1000, 9000) for _ in range(500)],
         [5000] * 300 + [rng.randrange(0, 65536) for _ in range(200)],   # runs of one bin
         [rng.choice((1200, 1201, 8000)) for _ in range(500)],
+        [9000] + [1000] * 499, [1000] * 499 + [9000],       # the hottest first, and last
     ]
     results = []
 
@@ -48,7 +49,8 @@ def test_histogram():
                 ctx.set(dut.cpu_addr, b)
                 await ctx.tick().repeat(2)
                 counts.append(ctx.get(dut.cpu_count))
-            results.append((counts, ctx.get(dut.min), ctx.get(dut.max)))
+            results.append((counts, ctx.get(dut.min), ctx.get(dut.max),
+                            ctx.get(dut.max_at)))
         # A frame that starts while a bank is being cleared is not counted.
         for n in range(3):
             ctx.set(dut.valid, 1)
@@ -66,6 +68,7 @@ def test_histogram():
         assert ctx.get(dut.missed) >= 1
     sim.add_testbench(tb)
     sim.run()
-    for values, (counts, lo, hi) in zip(frames, results):
+    for values, (counts, lo, hi, at) in zip(frames, results):
         assert counts == model(values, 1000, 5)
         assert (lo, hi) == (min(values), max(values))
+        assert at == values.index(max(values))
