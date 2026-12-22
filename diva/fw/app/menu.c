@@ -3,9 +3,10 @@
 #include "buttons.h"
 #include "view.h"
 
-const uint16_t MENU_ROWS[N_ROWS] = {
-    M_PALETTE, M_CONTRAST, M_SCALING, M_SMOOTHING, M_OUTPUT, M_AVERAGER, M_FFC, ROW_RUN_FFC,
-    M_STATUS,
+const struct menu_group MENU[N_GROUPS] = {
+    { "Image",   4, { M_PALETTE, M_CONTRAST, M_SCALING, M_SMOOTHING } },
+    { "Camera",  3, { M_AVERAGER, M_FFC, ROW_RUN_FFC } },
+    { "Display", 2, { M_OUTPUT, M_STATUS } },
 };
 #define IDLE_MS 20000u
 
@@ -13,21 +14,50 @@ static struct menu m;
 static uint32_t idle_ms, touched;
 static uint8_t last_status = STATUS_PANEL;
 
-const struct menu *menu(void) { return &m; }
+/* Whether a value is applied as it is moved to. */
+static int live(void) { return menu_row() != M_OUTPUT; }
 
-static void step(uint32_t item, uint32_t by)
+const struct menu *menu(void)
 {
-    model_set(item, (model_get(item) + by) % model_count(item));
+    if (m.level == MENU_VALUES && live())
+        m.value = model_get(menu_row());        /* the host may have changed it */
+    return &m;
+}
+
+uint32_t menu_row(void) { return MENU[m.group].rows[m.row[m.group]]; }
+
+static void move(uint32_t *at, uint32_t n, uint32_t ev)
+{
+    if ((ev & BTN_A_PRESS) && *at > 0)
+        --*at;
+    if ((ev & BTN_B_PRESS) && *at + 1 < n)
+        ++*at;
+}
+
+static void values(uint32_t ev)
+{
+    uint32_t item = menu_row(), n = model_count(item), v = menu()->value;
+    if (ev & BTN_A_PRESS)               /* round the ends */
+        v = (v + n - 1) % n;
+    if (ev & BTN_B_PRESS)
+        v = (v + 1) % n;
+    m.value = v;
+    if (live() ? ev & (BTN_A_PRESS | BTN_B_PRESS) : ev & BTN_A_HOLD)
+        model_set(item, v);
+    if (ev & (BTN_A_HOLD | BTN_B_HOLD)) {
+        m.level = MENU_ITEMS;
+        if (model_save() != 0)
+            view_toast("Settings not saved", NO_NUM, 2000);
+    }
 }
 
 void menu_event(uint32_t ev)
 {
-    uint32_t row = MENU_ROWS[m.sel];
     touched = 1;
-    switch (m.state) {
+    switch (m.level) {
     case MENU_HIDDEN:
         if (ev & BTN_A_HOLD) {
-            m.state = MENU_BROWSE;
+            m.level = MENU_GROUPS;
         } else if (ev & BTN_B_HOLD) {           /* the status readout on and off */
             uint32_t was = model_get(M_STATUS);
             if (was)
@@ -35,30 +65,28 @@ void menu_event(uint32_t ev)
             model_set(M_STATUS, was ? STATUS_OFF : last_status);
         }
         break;
-    case MENU_BROWSE:
-        if ((ev & BTN_A_PRESS) && m.sel > 0)
-            m.sel--;
-        if ((ev & BTN_B_PRESS) && m.sel + 1 < N_ROWS)
-            m.sel++;
-        if (ev & BTN_A_HOLD) {
-            if (MENU_ROWS[m.sel] == ROW_RUN_FFC)
-                app_run_ffc();
-            else
-                m.state = MENU_EDIT;
-        }
-        if (ev & BTN_B_HOLD)
-            m.state = MENU_HIDDEN;
+    case MENU_GROUPS:
+        move(&m.group, N_GROUPS, ev);
+        if (ev & BTN_A_HOLD)
+            m.level = MENU_ITEMS;
+        else if (ev & BTN_B_HOLD)
+            m.level = MENU_HIDDEN;
         break;
-    case MENU_EDIT:
-        if (ev & BTN_A_PRESS)
-            step(row, 1);
-        if (ev & BTN_B_PRESS)
-            step(row, model_count(row) - 1);
-        if (ev & (BTN_B_HOLD | BTN_A_HOLD)) {
-            m.state = MENU_BROWSE;
-            if (model_save() != 0)
-                view_toast("Settings not saved", NO_NUM, 2000);
+    case MENU_ITEMS:
+        move(&m.row[m.group], MENU[m.group].n, ev);
+        if (ev & BTN_B_HOLD) {
+            m.level = MENU_GROUPS;
+        } else if (ev & BTN_A_HOLD) {
+            if (menu_row() == ROW_RUN_FFC) {
+                app_run_ffc();
+            } else {
+                m.level = MENU_VALUES;
+                m.value = model_get(menu_row());
+            }
         }
+        break;
+    case MENU_VALUES:
+        values(ev);
         break;
     }
     model_touch();
@@ -70,8 +98,8 @@ void menu_poll(uint32_t now)
         touched = 0;
         idle_ms = now;
     }
-    if (m.state != MENU_HIDDEN && now - idle_ms >= IDLE_MS) {
-        m.state = MENU_HIDDEN;
+    if (m.level != MENU_HIDDEN && now - idle_ms >= IDLE_MS) {
+        m.level = MENU_HIDDEN;
         model_touch();
     }
 }

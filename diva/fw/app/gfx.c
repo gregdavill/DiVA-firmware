@@ -35,6 +35,7 @@ static int overflow;
 /* Resources for the blitter: the font's coverage and the corners', in 4-bit rows. */
 int gfx_w = GFX_MAX_W, gfx_h = GFX_MAX_H;
 static int raster_w = GFX_MAX_W, raster_h = GFX_MAX_H;
+static int pos_x, pos_y;                   /* gfx_place's */
 static uint8_t font_ram[8192];
 static uint8_t mono_ram[4096];
 static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
@@ -86,13 +87,11 @@ static void ramp(uint32_t base, uint32_t from, uint32_t to)
 
 #define PANEL  0xF40C0E12u      /* near-opaque charcoal: the picture barely shows through */
 #define BAR    0xFF2563EBu      /* blue */
-#define CHIP   0xFFFFB020u      /* amber */
 #define TEXT   0xFFFFFFFFu
 #define DIM    0xFFB4BCC8u
 #define ACCENT 0xFFFFC04Du
 #define GOOD   0xFF4ADE80u
 #define WARN   0xFFFF5A5Au
-#define DARK   0xFF101010u
 
 static void nib(uint8_t *img, int stride, int x, int y, uint8_t v)
 {
@@ -305,7 +304,6 @@ void gfx_init(void)
     pal(C_CLEAR, 0);
     pal(C_PANEL, PANEL);
     pal(C_BAR, BAR);
-    pal(C_CHIP, CHIP);
     pal(C_RULE, lerp(PANEL, DIM, 5));
     ramp(R_PANEL_EDGE, 0, PANEL);
     ramp(R_TEXT, PANEL, TEXT);
@@ -313,8 +311,6 @@ void gfx_init(void)
     ramp(R_ACCENT, PANEL, ACCENT);
     ramp(R_BAR_EDGE, PANEL, BAR);
     ramp(R_BAR_TEXT, BAR, TEXT);
-    ramp(R_CHIP_EDGE, BAR, CHIP);
-    ramp(R_CHIP_TEXT, CHIP, DARK);
     ramp(R_GOOD, PANEL, GOOD);
     ramp(R_WARN, PANEL, WARN);
     OVERLAY_POS = 0;
@@ -332,7 +328,17 @@ void gfx_place(int where)
         y = 0;
     else if (where == GFX_MIDDLE)
         y /= 2;
+    pos_x = x;
+    pos_y = y;
     OVERLAY_POS = OVERLAY_POS_X0(x) | OVERLAY_POS_Y0(y);
+}
+
+void gfx_shared(int *left, int *top, int *right, int *bottom)
+{
+    *left = (raster_w - gfx_w) / 2 - pos_x;
+    *top = raster_h - gfx_h - pos_y;
+    *right = gfx_w - pos_x;
+    *bottom = gfx_h - pos_y;
 }
 
 void gfx_resize(int w, int h)

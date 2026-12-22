@@ -94,32 +94,57 @@ int main(void)
     CHECK(run(FW_CMD_OP_DEFAULTS, 0, 0) == 0 && model()->palette == 4 && model()->output == 0);
     CHECK(run(FW_CMD_OP_SAVE, 0, 0) == 0 && saves == 1);        /* as saved already */
 
-    /* The menu open on the output, being changed, and the host changing it and others: the menu
-     * stays where it is, and steps on from the host's value. */
+    /* The menu: groups, a group's settings, a setting's values. Moving through an output's only
+     * moves the cursor; hold A uses it. */
     menu_event(BTN_A_HOLD);
-    for (int i = 0; i < 4; i++) menu_event(BTN_B_PRESS);
-    CHECK(MENU_ROWS[menu()->sel] == M_OUTPUT);
+    CHECK(menu()->level == MENU_GROUPS && menu()->group == 0);
+    menu_event(BTN_A_PRESS); CHECK(menu()->group == 0);
+    for (int i = 0; i < 9; i++) menu_event(BTN_B_PRESS);
+    CHECK(menu()->group == N_GROUPS - 1);
     menu_event(BTN_A_HOLD);
-    menu_event(BTN_A_PRESS);
-    CHECK(menu()->state == MENU_EDIT && model()->output == 1);
+    CHECK(menu()->level == MENU_ITEMS && menu_row() == M_OUTPUT);
+    menu_event(BTN_A_HOLD);
+    before = applied[M_OUTPUT];
+    menu_event(BTN_B_PRESS); menu_event(BTN_B_PRESS);
+    CHECK(menu()->level == MENU_VALUES && menu()->value == 2 && model()->output == 0);
     uint32_t rev = model_revision();
     CHECK(run(FW_CMD_OP_SET, M_OUTPUT, 5) == 0 && run(FW_CMD_OP_SET, M_PALETTE, 2) == 0);
     CHECK(model_revision() != rev);                             /* the view draws it again */
-    CHECK(menu()->state == MENU_EDIT && menu()->sel == 4);
-    menu_event(BTN_A_PRESS); CHECK(model()->output == 6);
-    menu_event(BTN_A_PRESS); CHECK(model()->output == 0);       /* round the end, and back */
-    menu_event(BTN_B_PRESS); CHECK(model()->output == 6 && model()->palette == 2);
-    menu_event(BTN_B_HOLD);
-    CHECK(menu()->state == MENU_BROWSE && saves == 2 && rom.output == 6 && rom.palette == 2);
+    CHECK(menu()->level == MENU_VALUES && menu()->value == 2 && model()->output == 5);
+    menu_event(BTN_B_HOLD);                                     /* back: as it was */
+    CHECK(menu()->level == MENU_ITEMS && model()->output == 5 && applied[M_OUTPUT] == before + 1);
+    menu_event(BTN_A_HOLD); CHECK(menu()->value == 5);
+    menu_event(BTN_B_PRESS); menu_event(BTN_B_PRESS); CHECK(menu()->value == 0);    /* round */
+    menu_event(BTN_A_PRESS); CHECK(menu()->value == 6 && model()->output == 5);
+    menu_event(BTN_A_HOLD);
+    CHECK(menu()->level == MENU_ITEMS && model()->output == 6 && rom.output == 6 && rom.palette == 2);
 
-    /* The menu's ends, its action and its time-out. */
-    for (int i = 0; i < 20; i++) menu_event(BTN_B_PRESS);
-    CHECK(menu()->sel == N_ROWS - 1);
-    menu_event(BTN_A_PRESS); menu_event(BTN_A_HOLD);
-    CHECK(ffcs == 1 && menu()->state == MENU_BROWSE);
-    menu_poll(1000); menu_poll(20999); CHECK(menu()->state == MENU_BROWSE);
+    /* The others are applied as they are moved to, on from the host's value, and saved after. */
+    menu_event(BTN_B_HOLD); menu_event(BTN_A_PRESS); menu_event(BTN_A_PRESS);
+    menu_event(BTN_A_HOLD); menu_event(BTN_A_HOLD);
+    CHECK(menu()->level == MENU_VALUES && menu_row() == M_PALETTE && menu()->value == 2);
+    menu_event(BTN_B_PRESS); CHECK(model()->palette == 3 && rom.palette == 2);
+    CHECK(run(FW_CMD_OP_SET, M_PALETTE, 9) == 0 && menu()->value == 9);
+    menu_event(BTN_B_PRESS); CHECK(model()->palette == 0);
+    menu_event(BTN_B_PRESS); menu_event(BTN_B_HOLD);
+    CHECK(menu()->level == MENU_ITEMS && rom.palette == 1);
+
+    /* Every row can be reached; the action; the time-out; and it opens again where it was. */
+    uint32_t seen = 0;
+    for (uint32_t g = 0; g < N_GROUPS; g++)
+        for (uint32_t i = 0; i < MENU[g].n; i++)
+            seen |= MENU[g].rows[i] == ROW_RUN_FFC ? 1u << 31 : 1u << MENU[g].rows[i];
+    CHECK(seen == (1u << 31 | ((1u << N_MODEL) - 1)));
+    menu_event(BTN_B_HOLD); menu_event(BTN_B_PRESS); menu_event(BTN_A_HOLD);
+    for (int i = 0; i < 9; i++) menu_event(BTN_B_PRESS);
+    CHECK(menu_row() == ROW_RUN_FFC);
+    menu_event(BTN_A_HOLD);
+    CHECK(ffcs == 1 && menu()->level == MENU_ITEMS);
+    menu_poll(1000); menu_poll(20999); CHECK(menu()->level == MENU_ITEMS);
     CHECK(run(FW_CMD_OP_SET, M_PALETTE, 3) == 0);               /* (not a touch) */
-    menu_poll(21000); CHECK(menu()->state == MENU_HIDDEN);
+    menu_poll(21000); CHECK(menu()->level == MENU_HIDDEN);
+    menu_event(BTN_A_HOLD); CHECK(menu()->level == MENU_GROUPS && menu_row() == ROW_RUN_FFC);
+    menu_event(BTN_B_HOLD); CHECK(menu()->level == MENU_HIDDEN);
 
     /* Hidden, B turns the status readout on and off: the last one used. */
     CHECK(run(FW_CMD_OP_SET, M_STATUS, STATUS_DEBUG) == 0);

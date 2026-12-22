@@ -17,15 +17,13 @@ extern int gfx_w, gfx_h;
 /* Palette: single colours, and 16-entry ramps from one colour (entry 0) to another (15) for the
  * text's and the corners' coverage. */
 enum {
-    C_CLEAR = 0, C_PANEL, C_BAR, C_CHIP, C_RULE,
+    C_CLEAR = 0, C_PANEL, C_BAR, C_RULE,
     R_PANEL_EDGE = 16,     /* clear → panel */
     R_TEXT = 32,           /* panel → text */
     R_DIM = 48,            /* panel → dim text */
     R_ACCENT = 64,         /* panel → accent */
     R_BAR_EDGE = 80,       /* panel → bar */
     R_BAR_TEXT = 96,       /* bar → text */
-    R_CHIP_EDGE = 112,     /* bar → chip */
-    R_CHIP_TEXT = 128,     /* chip → its text */
     R_GOOD = 144,          /* panel → green */
     R_WARN = 160,          /* panel → red */
 };
@@ -37,6 +35,9 @@ void gfx_resize(int w, int h);
  * (centred across), or in its top left corner. */
 enum { GFX_MIDDLE, GFX_TOP, GFX_BOTTOM, GFX_CORNER };
 void gfx_place(int where);
+/* The part of the raster on the screen wherever that is placed, in the screen's coordinates now:
+ * what is drawn there can stay still on the display when the place changes. */
+void gfx_shared(int *left, int *top, int *right, int *bottom);
 /* From the interrupt handler: IrqPending's bits (frame, blit). */
 void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */

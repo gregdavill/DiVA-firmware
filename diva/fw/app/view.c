@@ -31,64 +31,126 @@ void view_toast(const char *msg, uint32_t num, uint32_t ms)
 
 /* ---- Drawing ---- */
 
-#define MENU_W   400
+#define GROUPS_W 124             /* the menu's columns: the groups, */
+#define ITEMS_W  348             /* their settings, */
+#define VALUES_W 196             /* and (a panel of its own) a setting's values */
+#define MENU_W   (GROUPS_W + ITEMS_W)
+#define MENU_GAP 8
+#define MENU_ALL (MENU_W + MENU_GAP + VALUES_W)
 #define STATUS_RIGHT (16 + 264)  /* the status panel's right edge */
 #define TITLE_H  40
 #define ROW_H    30
-#define FOOT_H   32
+#define FOOT_H   34
+#define MENU_H   (TITLE_H + MAX_ROWS * ROW_H + 6 + FOOT_H)
 #define PAD      16             /* text from a panel's edge */
 #define TEXT_DY  6              /* text's top in a row */
 
-/* Whether the log has room beside the menu; at 800x600 it gives way to it. */
-static int log_fits(void) { return 16 + LOG_W + 16 + MENU_W <= gfx_w; }
+/* The menu stays where it is on the display, whatever status readout is picked in it. Its left
+ * edge: in the middle, or to the right of what the status readout has at the
+ * left; if there is no room for both, the readout gives way (0 here for `beside`). */
+static int menu_x(int *beside)
+{
+    int status = model()->status;
+    int left = status == STATUS_PANEL || status == STATUS_DEBUG ? STATUS_RIGHT + 16
+             : status == STATUS_LOG ? 16 + LOG_W + 16 : 0;
+    int l, t, r, b;
+    gfx_shared(&l, &t, &r, &b);
+    int x = (l + r - MENU_ALL) / 2;
+    *beside = left + MENU_ALL + 16 <= gfx_w;
+    return *beside && x < left ? left : x;
+}
+
+static int menu_y(void)
+{
+    int l, t, r, b;
+    gfx_shared(&l, &t, &r, &b);
+    return (t + b - MENU_H) / 2;
+}
+
+/* A row's background, for the open level's cursor or for the way there: a bar, or a mark at its
+ * edge. Returns the ramp for its text, `plain` if it is neither. */
+static uint8_t row_back(int x, int y, int w, int at, int open, uint8_t plain)
+{
+    if (at && open) {
+        gfx_box(x + 6, y + 1, w - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
+        return R_BAR_TEXT;
+    }
+    if (at)
+        gfx_fill(x + 6, y + 7, 3, ROW_H - 14, C_BAR);
+    return at ? R_TEXT : plain;
+}
+
+static void text_right(int right, int y, const char *s, uint8_t ramp)
+{
+    gfx_text(right - gfx_text_width(s), y, s, ramp);
+}
+
+/* A setting's values, the one in use ticked, beside its row (`y`: the row's top). */
+static void draw_values(int x, int y, uint32_t item)
+{
+    uint32_t n = model_count(item);
+    int h = (int)n * ROW_H + 12;
+    y -= 6;
+    int l, t, r, b;
+    gfx_shared(&l, &t, &r, &b);
+    if (y + h > b - 16)
+        y = b - 16 - h;
+    gfx_panel(x, y, VALUES_W, h, 8);
+    uint32_t used = item == M_OUTPUT && app_output_fallback() ? 0 : model_get(item);
+    for (uint32_t v = 0; v < n; v++) {
+        int ry = y + 6 + (int)v * ROW_H;
+        uint8_t ramp = row_back(x, ry, VALUES_W, v == menu()->value, 1,
+                                item == M_OUTPUT && !app_output_listed(v) ? R_DIM : R_TEXT);
+        gfx_text(x + PAD, ry + TEXT_DY, model_name(item, v), ramp);
+        if (v == used)
+            text_right(x + VALUES_W - PAD, ry + TEXT_DY, SYM_CHECK, ramp == R_BAR_TEXT ? ramp : R_ACCENT);
+    }
+}
 
 static void draw_menu(void)
 {
-    int h = TITLE_H + N_ROWS * ROW_H + FOOT_H;
-    int x = (gfx_w - MENU_W) / 2, y = (gfx_h - h) / 2;
-    if ((model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG) && x < STATUS_RIGHT + 16)
-        x = STATUS_RIGHT + 16;                /* beside the status panel (panels never overlap) */
-    if (model()->status == STATUS_LOG && log_fits())
-        x = 16 + LOG_W + 16;
+    const struct menu *m = menu();
+    const struct menu_group *g = &MENU[m->group];
+    int beside, x = menu_x(&beside), h = MENU_H, y = menu_y();
+    int ix = x + GROUPS_W, top = y + TITLE_H;
     gfx_panel(x, y, MENU_W, h, 8);
     gfx_text(x + PAD, y + 11, "Settings", R_TEXT);
-    const char *brand = "DiVA";
-    gfx_text(x + MENU_W - PAD - gfx_text_width(brand), y + 11, brand, R_DIM);
-    gfx_fill(x + 8, y + TITLE_H - 3, MENU_W - 16, 1, C_RULE);
+    text_right(x + MENU_W - PAD, y + 11, "DiVA", R_DIM);
+    gfx_fill(x + 8, top - 3, MENU_W - 16, 1, C_RULE);
+    gfx_fill(ix, top + 3, 1, MAX_ROWS * ROW_H - 2, C_RULE);
 
-    for (uint32_t i = 0; i < N_ROWS; i++) {
-        uint32_t item = MENU_ROWS[i];
-        int action = item == ROW_RUN_FFC;
-        int ry = y + TITLE_H + (int)i * ROW_H;
-        int on = i == menu()->sel;
-        if (on)
-            gfx_box(x + 6, ry + 1, MENU_W - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
-        gfx_text(x + PAD, ry + TEXT_DY, action ? "Run FFC now" : model_label(item), on ? R_BAR_TEXT : R_TEXT);
-        int editing = on && menu()->state == MENU_EDIT;
-        /* The output in use, if the one set does not suit the display; the one set, to change. */
-        uint32_t value = item == M_OUTPUT && app_output_fallback() && !editing ? 0 : model_get(item);
-        const char *v = action ? SYM_RIGHT : model_name(item, value);
-        int unlisted = item == M_OUTPUT && !app_output_listed(value);   /* dimmed */
-        int vw = gfx_text_width(v);
-        int vx = x + MENU_W - PAD - vw;
-        if (editing) {
-            int aw = gfx_text_width(SYM_LEFT);
-            int cw = vw + 2 * aw + 20;
-            int cx = x + MENU_W - 9 - cw;
-            gfx_box(cx, ry + 3, cw, ROW_H - 6, 4, C_CHIP, R_CHIP_EDGE);
-            gfx_text(cx + 5, ry + TEXT_DY, SYM_LEFT, R_CHIP_TEXT);
-            gfx_text(cx + 10 + aw, ry + TEXT_DY, v, unlisted ? R_DIM : R_CHIP_TEXT);
-            gfx_text(cx + cw - 5 - aw, ry + TEXT_DY, SYM_RIGHT, R_CHIP_TEXT);
-        } else {
-            gfx_text(vx, ry + TEXT_DY, v, unlisted ? R_DIM : on ? R_BAR_TEXT
-                                          : action ? R_DIM : R_ACCENT);
-        }
+    for (uint32_t i = 0; i < N_GROUPS; i++) {
+        int ry = top + 1 + (int)i * ROW_H;
+        gfx_text(x + PAD, ry + TEXT_DY, MENU[i].name,
+                 row_back(x, ry, GROUPS_W, i == m->group, m->level == MENU_GROUPS, R_DIM));
     }
+    /* The group's settings: seen, but dim, while still among the groups. */
+    int in = m->level != MENU_GROUPS, row_y = top;
+    for (uint32_t i = 0; i < g->n; i++) {
+        uint32_t item = g->rows[i];
+        int action = item == ROW_RUN_FFC, ry = top + 1 + (int)i * ROW_H;
+        int at = in && i == m->row[m->group];
+        if (at)
+            row_y = ry;
+        uint8_t ramp = row_back(ix, ry, ITEMS_W, at, m->level == MENU_ITEMS, in ? R_TEXT : R_DIM);
+        gfx_text(ix + PAD, ry + TEXT_DY, action ? "Run FFC now" : model_label(item), ramp);
+        /* The output in use, if the one set does not suit the display. */
+        uint32_t v = item == M_OUTPUT && app_output_fallback() ? 0 : model_get(item);
+        int plain = !action && in && !(item == M_OUTPUT && !app_output_listed(v));
+        text_right(ix + ITEMS_W - PAD, ry + TEXT_DY, action ? SYM_RIGHT : model_name(item, v),
+                   ramp == R_BAR_TEXT ? ramp : plain ? R_ACCENT : R_DIM);
+    }
+
     int fy = y + h - FOOT_H;
-    gfx_fill(x + 8, fy + 2, MENU_W - 16, 1, C_RULE);
-    const char *help = menu()->state == MENU_EDIT ? "A / B  change     hold B  done"
-                                     : "A / B  move     hold A  change     hold B  close";
+    gfx_fill(x + 8, fy, MENU_W - 16, 1, C_RULE);
+    const char *help = m->level == MENU_GROUPS ? "A / B  move     hold A  open     hold B  close"
+        : m->level == MENU_VALUES ? (menu_row() == M_OUTPUT ? "A / B  move     hold A  use     hold B  back"
+                                                            : "A / B  change     hold B  done")
+        : menu_row() == ROW_RUN_FFC ? "A / B  move     hold A  run     hold B  back"
+        : "A / B  move     hold A  change     hold B  back";
     gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 9, help, R_DIM);
+    if (m->level == MENU_VALUES)
+        draw_values(x + MENU_W + MENU_GAP, row_y, menu_row());
 }
 
 #define LINE_H 21
@@ -403,6 +465,11 @@ static void draw_toast(void)
     const char *n = toast_num != NO_NUM ? gfx_fmt_num(num, toast_num) : "";
     int tw = gfx_text_width(toast_msg) + (*n ? 6 + gfx_mono_width(n) : 0);
     int w = tw + 2 * PAD, h = 34, x = (gfx_w - w) / 2, y = gfx_h - 90;
+    if (menu()->level != MENU_HIDDEN) {     /* under the menu, clear of the values */
+        int beside, under = menu_y() + MENU_H + 8;
+        x = menu_x(&beside) + (MENU_W - w) / 2;
+        y = y > under ? y : under;
+    }
     gfx_panel(x, y, w, h, 8);
     int tx = x + PAD + gfx_text(x + PAD, y + 8, toast_msg, R_TEXT);
     if (*n)
@@ -424,13 +491,16 @@ void view_redraw(void)
         [STATUS_TOP] = GFX_TOP, [STATUS_BOTTOM] = GFX_BOTTOM,
     };
     gfx_place(PLACE[model()->status]);
-    if (model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG)
+    int open = menu()->level != MENU_HIDDEN, beside = 1;
+    if (open)
+        menu_x(&beside);
+    if ((model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG) && beside)
         draw_status();
     else if (model()->status == STATUS_TOP || model()->status == STATUS_BOTTOM)
         draw_bar(model()->status == STATUS_BOTTOM);
-    else if (model()->status == STATUS_LOG && (menu()->state == MENU_HIDDEN || log_fits()))
+    else if (model()->status == STATUS_LOG && beside)
         splash_draw_log();
-    if (menu()->state != MENU_HIDDEN)
+    if (open)
         draw_menu();
     if (toast_on)
         draw_toast();
@@ -444,7 +514,7 @@ void view_poll(void)
         seen_revision = model_revision();
         dirty = 1;
     }
-    if (menu()->state != MENU_HIDDEN)
+    if (menu()->level != MENU_HIDDEN)
         splash_end(0);
     dirty |= splash_poll();
     if (splash_showing()) {
