@@ -55,6 +55,8 @@ struct boson_info {
 /* The start-up's steps (camera.c). */
 void boson_reset(int on);               /* its reset line low, or let go */
 uint32_t boson_frames(void);            /* complete frames from its video port (16 bits) */
+uint32_t boson_fresh(void);             /* of them, those not the same picture as the one before */
+uint32_t boson_hash(void);              /* the last one's hash */
 int boson_answers(void);                /* whether it replies to a command (50 ms at most) */
 int boson_setup(struct boson_info *info);  /* who it is, 16-bit output, telemetry; 0 if done */
 int boson_sync(struct boson_info *info);   /* its frames from the display's pulses; 0 if so */

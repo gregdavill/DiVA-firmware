@@ -434,8 +434,7 @@ void app_camera_setup(void)
 {
     apply_ffc();
     apply_averager();                   /* and the sync's rate, which asks for the long FFC */
-    if (long_state == LONG_IDLE)        /* (no external sync, or a camera reset at this rate) */
-        long_state = LONG_WAIT;
+    long_state = LONG_WAIT;             /* (with no external sync too, or a camera reset at this rate) */
     long_ms = now_ms();
 }
 
@@ -443,6 +442,11 @@ int app_camera_ffc(void)
 {
     ffc_poll();
     return long_state == LONG_IDLE;
+}
+
+void app_camera_lost(void)
+{
+    view_toast("Camera stopped: restarting it", NO_NUM, 15000);
 }
 
 void app_video_open(void)

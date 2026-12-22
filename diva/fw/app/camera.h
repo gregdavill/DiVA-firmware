@@ -10,7 +10,8 @@
  *   OWN_FFC    it corrects itself once at the end of its boot: that over, its sync, then the
  *              settings (app_camera_setup). Changing those during it can stop the video
  *   FFC        a long flat field correction, at the rate it will run at
- *   RUN        the video open
+ *   RUN        the video open; a camera whose picture stops changing for 5 s (a live one's noise
+ *              changes every frame) is started again, whatever it goes on sending
  *   NONE       no camera: the test pattern, until one sends video
  */
 #pragma once
@@ -24,4 +25,5 @@ void camera_poll(uint32_t now);
 /* What main.c does at these points. */
 void app_camera_setup(void);            /* it is set up: the settings that go to it */
 int app_camera_ffc(void);               /* the start-up's correction, polled: 1 when it is over */
+void app_camera_lost(void);             /* it has stopped, and is being started again */
 void app_video_open(void);              /* RUN or NONE: show frames (or the pattern) */

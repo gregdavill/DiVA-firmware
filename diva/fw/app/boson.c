@@ -229,6 +229,18 @@ uint32_t boson_frames(void)
     return (BOSON_STATUS & BOSON_STATUS_FRAMES_MASK) >> BOSON_STATUS_FRAMES_SHIFT;
 }
 
+uint32_t boson_fresh(void)
+{
+    uint32_t a, b;
+    do {                        /* (it crosses a clock: a stable pair) */
+        a = BOSON_FRESH;
+        b = BOSON_FRESH;
+    } while (a != b);
+    return a;
+}
+
+uint32_t boson_hash(void) { return BOSON_HASH; }
+
 void boson_reset(int on)
 {
     BOSON_CTRL = BOSON_CTRL_RESET(on ? 1 : 0);  /* (external sync off: master mode after) */

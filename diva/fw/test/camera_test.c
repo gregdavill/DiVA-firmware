@@ -26,10 +26,20 @@ static uint32_t up(void)
 }
 void boson_reset(int on)
 {
-    if (on) { in_reset = 1; reset_from = now; resets++; }
+    if (on) { in_reset = 1; reset_from = now; resets++; opened_on_it = 0; }
     else { in_reset = crashed = stopped = 0; reset_ms = now - reset_from; booted = now; }
 }
 uint32_t boson_frames(void) { return stopped ? 5u : 0xFFF0u + (video_at && up() > video_at ? (up() - video_at) / 16 : 0); }
+/* `hang_at`: from then on (ms after its first boot) it sends the same picture. */
+static uint32_t hang_at;
+static int lost;
+uint32_t boson_fresh(void)
+{
+    uint32_t t = hang_at && resets == 1 && up() > hang_at ? hang_at : up();
+    return video_at && t > video_at && !stopped ? (t - video_at) / 16 : 0;
+}
+uint32_t boson_hash(void) { return 0x1234; }
+void app_camera_lost(void) { lost++; }
 int boson_answers(void)
 {
     if (up() < (ready_at ? ready_at : video_at + 5000)) crashed = asked_early = 1;
@@ -100,6 +110,11 @@ int main(void)
     ffc_never = 1;
     t = run("no ffc", 14120, 15300, 1, 0, 0, 60000);    /* the video opens all the same */
     CHECK(camera_state() == CAM_RUN && opened == 1 && t < 24500);
+    ffc_never = 0;
+    CHECK(!lost);                                       /* nobody restarted a camera that ran */
+    hang_at = 40000;
+    t = run("hangs", 14120, 15300, 1, 0, 0, 90000);     /* its frames still coming */
+    CHECK(camera_state() == CAM_RUN && have_camera && resets == 2 && opened == 2 && lost == 1);
     if (!bad)
         printf("camera: ok\n");
     return bad;

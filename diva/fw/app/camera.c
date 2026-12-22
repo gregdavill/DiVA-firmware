@@ -12,6 +12,7 @@
 #define OWN_FFC_MS  3000u       /* over 1.9 s after the first video (640) */
 #define FFC_MS      6000u
 #define STOPPED_MS  500u
+#define HUNG_MS     5000u       /* well over a correction (0.6 s), or a change of output */
 #define ASK_EVERY   250u
 #define SETTLE_MS   5000u       /* for a camera that does not print that line: long enough before */
 #define READY_MS    100u        /* and a little after the line, for one that does */
@@ -20,6 +21,7 @@
 static enum camera_state state;
 static uint32_t since, asked, frames0, booted, telem0;
 static uint32_t frames_was, moved;      /* the last frame, and when */
+static uint32_t fresh_was, fresh_at;    /* the last picture that was new, and when */
 static int tries, deaf, ready;
 
 enum camera_state camera_state(void) { return state; }
@@ -69,6 +71,10 @@ void camera_poll(uint32_t now)
     if (boson_frames() != frames_was) {
         frames_was = boson_frames();
         moved = now;
+    }
+    if (boson_fresh() != fresh_was) {
+        fresh_was = boson_fresh();
+        fresh_at = now;
     }
     switch (state) {
     case CAM_RESET:
@@ -152,6 +158,7 @@ void camera_poll(uint32_t now)
         }
         EVENT("video: open");
         enter(CAM_RUN, now);
+        fresh_at = now;
         app_video_open();
         break;
     case CAM_NONE:
@@ -163,7 +170,20 @@ void camera_poll(uint32_t now)
             enter(CAM_SETTLE, now);
         }
         break;
-    case CAM_RUN:
+    case CAM_RUN: {
+        if (now - fresh_at < HUNG_MS)
+            break;
+        /* What it was still doing, for the log. */
+        struct boson_telem tm = { 0 };
+        if (camera.telemetry)
+            boson_telemetry(&tm);
+        EVENT_WARN("boson: hung: no new picture in %u s", HUNG_MS / 1000u);
+        EVENT_WARN("  frames %s, telemetry frame %u, ffc %u, hash %08x", now - moved < STOPPED_MS ? "coming" : "stopped",
+                   tm.frame, tm.ffc_state, boson_hash());
+        EVENT_WARN("  commands %s", boson_answers() ? "answered" : "not answered");
+        app_camera_lost();
+        camera_start(now);
         break;
+    }
     }
 }
