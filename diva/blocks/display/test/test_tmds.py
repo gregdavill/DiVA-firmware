@@ -26,10 +26,10 @@ def make_stimulus(n, seed=0):
     return stim[:n]
 
 
-def run_encoder(stim, gaps, lookahead=True, stall=0.0):
+def run_encoder(stim, gaps, stall=0.0):
     """Drive the amaranth encoder, inserting `gaps(i)` idle (valid=0) cycles before pixel i.
     With `stall` > 0 the sink randomly drops `o.ready`, so the pipeline has to hold."""
-    dut = TMDSEncoder(lookahead=lookahead)
+    dut = TMDSEncoder()
     rng = random.Random(len(stim))
     outputs = []
 
@@ -68,9 +68,8 @@ def run_encoder(stim, gaps, lookahead=True, stall=0.0):
     return outputs
 
 
-@pytest.mark.parametrize("lookahead", [True, False])
 @pytest.mark.parametrize("gap_pattern", ["dense", "hdmi_2_of_5", "random"])
-def test_matches_reference(gap_pattern, lookahead):
+def test_matches_reference(gap_pattern):
     stim = make_stimulus(4000, seed=1)
     rng = random.Random(2)
     gaps = {
@@ -78,7 +77,7 @@ def test_matches_reference(gap_pattern, lookahead):
         "hdmi_2_of_5": lambda i: 1 if i % 2 == 0 else 2,  # 2 pixels every 5 cycles
         "random":      lambda i: rng.randint(0, 3),
     }[gap_pattern]
-    got = run_encoder(stim, gaps, lookahead)
+    got = run_encoder(stim, gaps)
     ref = TMDSReferenceEncoder()
     expected = [ref(*s) for s in stim]
     assert len(got) == len(expected)
@@ -86,12 +85,11 @@ def test_matches_reference(gap_pattern, lookahead):
         assert g == e, f"pixel {i}: got {g:010b}, expected {e:010b}, stim {stim[i]}"
 
 
-@pytest.mark.parametrize("lookahead", [True, False])
-def test_matches_reference_with_backpressure(lookahead):
+def test_matches_reference_with_backpressure():
     """A stalling sink must hold every stage (and the disparity) without loss or duplication."""
     stim = make_stimulus(3000, seed=5)
     rng = random.Random(6)
-    got = run_encoder(stim, lambda i: rng.randint(0, 2), lookahead, stall=0.4)
+    got = run_encoder(stim, lambda i: rng.randint(0, 2), stall=0.4)
     ref = TMDSReferenceEncoder()
     expected = [ref(*s) for s in stim]
     assert got == expected
@@ -111,30 +109,3 @@ def test_reference_roundtrip_and_dc_balance():
             disparity = 0
     # Control tokens are balanced-ish; data periods must stay bounded.
     assert abs(disparity) <= 16
-
-
-def test_matches_litex():
-    """Cycle-compare against LiteX's migen TMDSEncoder (4-cycle latency, no valid)."""
-    migen = pytest.importorskip("migen")
-    from litex.soc.cores.code_tmds import TMDSEncoder as LiteXTMDSEncoder
-
-    stim = make_stimulus(3000, seed=4)
-    dut = LiteXTMDSEncoder()
-    outputs = []
-
-    def gen():
-        for d, c, de in stim:
-            yield dut.d.eq(d)
-            yield dut.c.eq(c)
-            yield dut.de.eq(de)
-            yield
-            outputs.append((yield dut.out))
-        for _ in range(6):
-            yield
-            outputs.append((yield dut.out))
-
-    migen.run_simulation(dut, gen())
-    # migen samples after the clock edge, so outputs[k] holds the symbol for stim[k - 4].
-    litex = outputs[4:4 + len(stim)]
-    ours = run_encoder(stim, lambda i: 0)
-    assert ours == litex

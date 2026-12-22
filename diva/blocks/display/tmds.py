@@ -11,17 +11,16 @@ clock rates. Differences from the LiteX version:
 * All three branches of the spec's final encoding step collapse to a single ``invert`` decision.
   Every term that does not depend on the running disparity (both candidate disparity deltas and
   both candidate output words, including the control token) is precomputed a stage earlier, so
-  the only loop-carried path is: zero-detect/sign-compare -> select -> 4-bit add.
+  the only loop-carried path is: zero-detect/sign-compare -> select.
 
 The encoder is a chain of zero-latency ``StreamStage``s on ``lib.stream`` ports::
 
-    TMDSPrefixXor -> TMDSMinimize -> TMDSClassify -> TMDSSelect -> TMDSBalance
+    TMDSNibbles -> TMDSPrefixXor -> TMDSMinimize -> TMDSClassify -> TMDSSelect -> TMDSBalance
 
 each ``BufferValid()`` with a ``StreamBuffer`` behind it, so the placement of the pipeline
 registers is decided where the stages are chained (the ``Pipeline`` dict in
-``TMDSEncoder.__init__``), not inside them. The input is not registered: the first stage's
-prefix XOR and XNOR decision work straight from the driver's ``i.payload``, and a driver that
-needs the encoder's inputs registered puts a ``StreamBuffer`` in front. The stages hold no
+``TMDSEncoder.__init__``), not inside them. The input is not registered, but the first stage is
+one LUT deep (functions of a nibble), so most of its cycle is left for the route from the driver. The stages hold no
 registers on the stream path; the only state anywhere is the running disparity in
 ``TMDSBalance``. With an always-ready sink the buffers are free-running registers qualified by
 ``valid`` and the only clock enable is on that disparity register, which lets the encoder run in
@@ -39,7 +38,7 @@ from diva.blocks.stream.stage import StreamStage
 
 __all__ = [
     "CONTROL_TOKENS", "TMDSInput",
-    "TMDSPrefixXor", "TMDSMinimize", "TMDSClassify", "TMDSSelect", "TMDSBalance",
+    "TMDSNibbles", "TMDSPrefixXor", "TMDSMinimize", "TMDSClassify", "TMDSSelect", "TMDSBalance",
     "TMDSEncoder", "TMDSReferenceEncoder", "tmds_decode",
 ]
 
@@ -58,6 +57,7 @@ def _per_class(shape):
 
 # Payloads at the stage boundaries.
 TMDSInput  = data.StructLayout({"data": 8, "c": 2, "de": 1})
+Halved     = data.StructLayout({"lo": 4, "hi": 4, "n_lo": 3, "n_hi": 3, "d0": 1, "c": 2, "de": 1})
 Prefixed   = data.StructLayout({"prefix": 8, "xnor": 1, "c": 2, "de": 1})
 Minimized  = data.StructLayout({"qm": 9, "n1lo": 3, "n1hi": 3, "c": 2, "de": 1})
 Classified = data.StructLayout({
@@ -69,27 +69,43 @@ Classified = data.StructLayout({
 })
 
 
-def selected_layout(lookahead):
-    """``TMDSSelect`` output: the output word per class plus either the next disparity for each
-    of its 9 possible values (``lookahead``) or the per-class deltas and ``de``."""
-    if lookahead:
-        return data.StructLayout({"word": _per_class(10), "next": data.ArrayLayout(signed(4), 9)})
-    return data.StructLayout({"word": _per_class(10), "delta": _per_class(signed(4)), "de": 1})
+# The output word per class, and the next disparity for each of its 9 possible values.
+Selected = data.StructLayout({"word": _per_class(10), "next": data.ArrayLayout(signed(4), 9)})
+
+
+class TMDSNibbles(StreamStage):
+    """Each nibble's prefix XOR and number of ones: a LUT each. (Yosys maps the whole
+    prefix XOR in one stage to a chain of eight.)"""
+    def __init__(self):
+        super().__init__(TMDSInput, Halved)
+
+    def compute(self, m, i, o):
+        ones = [bin(v).count("1") for v in range(16)]
+        m.d.comb += [
+            o.lo.eq(Cat(i.data[:k + 1].xor() for k in range(4))),
+            o.hi.eq(Cat(i.data[4:k + 5].xor() for k in range(4))),
+            o.n_lo.eq(Array(ones)[i.data[:4]]),
+            o.n_hi.eq(Array(ones)[i.data[4:]]),
+            o.d0.eq(i.data[0]),
+            o.c.eq(i.c),
+            o.de.eq(i.de),
+        ]
 
 
 class TMDSPrefixXor(StreamStage):
-    """Prefix XOR of the data and the XOR/XNOR decision, in parallel.
+    """Prefix XOR of the data and the XOR/XNOR decision, in parallel, from the nibbles'.
 
-    The decision is an 8-input boolean function, looked up as a truth table rather than
-    popcount + compare.
+    The decision is a 7-input boolean function, looked up as a truth table.
     """
     def __init__(self):
-        super().__init__(TMDSInput, Prefixed)
+        super().__init__(Halved, Prefixed)
 
     def compute(self, m, i, o):
+        ones = [(v & 7) + (v >> 3 & 7) for v in range(128)]
         m.d.comb += [
-            o.prefix.eq(Cat(i.data[:k + 1].xor() for k in range(8))),
-            o.xnor.eq(Array(_use_xnor(d) for d in range(256))[i.data]),
+            o.prefix.eq(Cat(i.lo, i.hi ^ i.lo[3].replicate(4))),
+            o.xnor.eq(Array(int(ones[v] > 4 or (ones[v] == 4 and not v >> 6))
+                            for v in range(128))[Cat(i.n_lo, i.n_hi, i.d0)]),
             o.c.eq(i.c),
             o.de.eq(i.de),
         ]
@@ -154,24 +170,16 @@ class TMDSClassify(StreamStage):
 
 
 class TMDSSelect(StreamStage):
-    """Output word for each disparity class, and either the look-ahead table (the next disparity
-    for each of its 9 possible values) or the per-class deltas. Blanking resets the disparity,
-    which is folded in here too."""
-    def __init__(self, *, lookahead=True):
-        self._lookahead = lookahead
-        super().__init__(Classified, selected_layout(lookahead))
+    """Output word for each disparity class, and the look-ahead table: the next disparity for each
+    of its 9 possible values. Blanking resets the disparity, which is folded in here too."""
+    def __init__(self):
+        super().__init__(Classified, Selected)
 
     def compute(self, m, i, o):
         for name in CLASSES:
             m.d.comb += o.word[name].eq(Mux(i.inv[name], i.word_inv, i.word_non))
-        if self._lookahead:
-            for c in _CNT_RANGE:
-                m.d.comb += o.next[c + 4].eq(Mux(i.de, c + i.delta[_cnt_class(c)], 0))
-        else:
-            m.d.comb += [
-                o.delta.eq(i.delta),
-                o.de.eq(i.de),
-            ]
+        for c in _CNT_RANGE:
+            m.d.comb += o.next[c + 4].eq(Mux(i.de, c + i.delta[_cnt_class(c)], 0))
 
 
 class TMDSBalance(StreamStage):
@@ -179,27 +187,22 @@ class TMDSBalance(StreamStage):
 
     ``cnt`` holds half the DVI spec's running disparity, always in [-4, +4], and updates on every
     accepted pixel. Everything else about the loop was precomputed upstream, so the loop-carried
-    path is the class decode of ``cnt``, a select and (without look-ahead) a 4-bit add.
+    path is the class decode of ``cnt`` and a select.
     """
-    def __init__(self, *, lookahead=True):
-        self._lookahead = lookahead
-        super().__init__(selected_layout(lookahead), 10)
+    def __init__(self):
+        super().__init__(Selected, 10)
 
     def compute(self, m, i, o):
         cnt = Signal(signed(4))
         cnt_zero = ~cnt[3] & ~cnt[2] & (cnt[:2] == 0)
-        if self._lookahead:
-            # The loop is a 9:1 mux indexed by itself, written as two 4:1 muxes on cnt[1:0]
-            # (a LUT level plus PFUMX/L6MUX each) and a final 5-input select:
-            #   cnt[3]            -> negative: -4..-1 = 0b11xx
-            #   ~cnt[3] &  cnt[2] -> +4
-            #   ~cnt[3] & ~cnt[2] -> 0..3
-            neg_next = Array(i.next[c + 4] for c in (-4, -3, -2, -1))[cnt[:2]]
-            pos_next = Array(i.next[c + 4] for c in (0, 1, 2, 3))[cnt[:2]]
-            cnt_next = Mux(cnt[3], neg_next, Mux(cnt[2], i.next[4 + 4], pos_next))
-        else:
-            delta = Mux(cnt[3], i.delta.neg, Mux(cnt_zero, i.delta.zero, i.delta.pos))
-            cnt_next = Mux(i.de, cnt + delta, 0)
+        # The loop is a 9:1 mux indexed by itself, written as two 4:1 muxes on cnt[1:0]
+        # (a LUT level plus PFUMX/L6MUX each) and a final 5-input select:
+        #   cnt[3]            -> negative: -4..-1 = 0b11xx
+        #   ~cnt[3] &  cnt[2] -> +4
+        #   ~cnt[3] & ~cnt[2] -> 0..3
+        neg_next = Array(i.next[c + 4] for c in (-4, -3, -2, -1))[cnt[:2]]
+        pos_next = Array(i.next[c + 4] for c in (0, 1, 2, 3))[cnt[:2]]
+        cnt_next = Mux(cnt[3], neg_next, Mux(cnt[2], i.next[4 + 4], pos_next))
 
         m.d.comb += o.eq(Mux(cnt[3], i.word.neg, Mux(cnt_zero, i.word.zero, i.word.pos)))
         with m.If(self.i.valid & self.i.ready):
@@ -207,8 +210,8 @@ class TMDSBalance(StreamStage):
 
 
 class TMDSEncoder(Pipeline):
-    """Pipelined TMDS encoder: the five stages, each with a ``StreamBuffer`` on its output, so
-    ``latency`` is 5. The input is taken as is; register it in the driver if that path needs it.
+    """Pipelined TMDS encoder: the six stages, each with a ``StreamBuffer`` on its output, so
+    ``latency`` is 6. The input is taken as is; register it in the driver if that path needs it.
 
     ``i`` carries one pixel per beat (``TMDSInput``: 8-bit ``data``, 2-bit control ``c``, ``de``);
     ``o`` carries its 10-bit symbol, transmitted LSB first, ``latency`` cycles later. The
@@ -216,19 +219,15 @@ class TMDSEncoder(Pipeline):
     ``valid`` beat on a strobe) and stalls beat-for-beat otherwise; ``ready`` is combinational
     from ``o`` back to ``i``.
     """
-    def __init__(self, *, lookahead=True):
+    def __init__(self):
         super().__init__({
+            "nibbles":  BufferValid()(TMDSNibbles()),
             "prefix":   BufferValid()(TMDSPrefixXor()),
             "minimize": BufferValid()(TMDSMinimize()),
             "classify": BufferValid()(TMDSClassify()),
-            "select":   BufferValid()(TMDSSelect(lookahead=lookahead)),
-            "balance":  BufferValid()(TMDSBalance(lookahead=lookahead)),
+            "select":   BufferValid()(TMDSSelect()),
+            "balance":  BufferValid()(TMDSBalance()),
         })
-
-
-def _use_xnor(data):
-    n1d = bin(data).count("1")
-    return int(n1d > 4 or (n1d == 4 and not data & 1))
 
 
 _CNT_RANGE = range(-4, 5)

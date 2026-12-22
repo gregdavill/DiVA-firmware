@@ -3,11 +3,15 @@
 import pytest
 from amaranth.sim import Simulator
 
-from diva.blocks.display.timing import TimingGenerator, VideoTiming, VIDEO_480P60
+from diva.blocks.display.timing import TimingGenerator, VideoTiming
 
 # Small rasters (both sync polarities) so a few frames simulate quickly.
 TINY_POS = VideoTiming("tiny+", 1e6, 16, 3, 4, 5, 6, 2, 3, 4)
 TINY_NEG = VideoTiming("tiny-", 1e6, 16, 3, 4, 5, 6, 2, 3, 4, h_sync_pos=False, v_sync_pos=False)
+
+
+# As long as the longest line used (720p24), and a few of them.
+WIDE = VideoTiming("wide", 1e6, 1280, 2585, 40, 220, 5, 1, 1, 1)
 
 
 def run(timing, frames=3):
@@ -45,7 +49,7 @@ def test_vsync_edges_on_hsync_leading_edges(t):
     assert ends[0] - starts[0] == t.v_sync * t.h_total
 
 
-@pytest.mark.parametrize("t", [TINY_POS, VIDEO_480P60], ids=lambda t: t.name)
+@pytest.mark.parametrize("t", [TINY_POS, WIDE], ids=lambda t: t.name)
 def test_geometry(t):
     trace = run(t, frames=2)
     de = [d for d, _, _ in trace]
