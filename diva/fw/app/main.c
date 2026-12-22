@@ -9,6 +9,7 @@
 #include "boson.h"
 #include "buttons.h"
 #include "console.h"
+#include "display.h"
 #include "diva.h"
 #include "font.h"
 #include "gfx.h"
@@ -40,7 +41,7 @@ struct output {
     uint32_t inc;
 };
 #define INC_74M25 553648128u
-static const struct output OUTPUTS[] = {
+static const struct output OUTPUTS[N_MODES] = {
     { { 1280,  110, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
     { { 1280,  440, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
     { { 1280, 1760, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
@@ -48,11 +49,22 @@ static const struct output OUTPUTS[] = {
     { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
     { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, 298261618u },
 };
-const char *const OUTPUT_NAMES[] = {
-    "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
+static const char *const AUTO_NAMES[N_MODES] = {
+    "Auto: 720p 60", "Auto: 720p 50", "Auto: 720p 30", "Auto: 720p 25", "Auto: 720p 24",
+    "Auto: 800x600 60",
 };
+const char *OUTPUT_NAMES[] = {
+    "Auto: 720p 60", "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
+};
+static uint8_t auto_mode = MODE_720P60;     /* the MODE_ that Auto stands for */
 
-uint8_t app_output_count(void) { return (FEATURES & FEATURES_NCO_MASK) ? 6 : 5; }
+/* The modes this build can make: 800x600 needs the NCO. */
+static int n_modes(void) { return (FEATURES & FEATURES_NCO_MASK) ? N_MODES : N_MODES - 1; }
+uint8_t app_output_count(void) { return (uint8_t)(1 + n_modes()); }
+int app_output_listed(uint8_t v)
+{
+    return !v || !display.present || !display.edid.valid || (display.edid.listed >> (v - 1) & 1);
+}
 struct settings settings;
 static struct settings saved;
 struct boson_info camera;
@@ -86,12 +98,12 @@ void trap(void)
     }
 }
 
-/* The output's raster from settings.output, taken at the end of the frame being sent. */
+/* The output's raster from settings.output (or Auto's choice), taken at the end of the frame being sent. */
 static void raster_setup(void)
 {
     if (settings.output >= app_output_count())
         settings.output = 0;
-    const struct output *o = &OUTPUTS[settings.output];
+    const struct output *o = &OUTPUTS[settings.output ? settings.output - 1 : auto_mode];
     RASTER_H0 = RASTER_H0_ACTIVE(o->h[0]) | RASTER_H0_FRONT(o->h[1]);
     RASTER_H1 = RASTER_H1_SYNC(o->h[2]) | RASTER_H1_BACK(o->h[3]) | RASTER_H1_POSITIVE(1);
     RASTER_V0 = RASTER_V0_ACTIVE(o->v[0]) | RASTER_V0_FRONT(o->v[1]);
@@ -178,6 +190,17 @@ void app_apply_output(void)
 {
     raster_setup();
     raster_changed();
+}
+
+/* A display's EDID was read: what Auto makes of it. Returns whether that changes the output. */
+static int auto_choose(void)
+{
+    int mode = edid_choose(&display.edid, (1u << n_modes()) - 1);
+    if (mode == auto_mode)
+        return 0;
+    auto_mode = (uint8_t)mode;
+    OUTPUT_NAMES[0] = AUTO_NAMES[mode];
+    return settings.output == 0;
 }
 
 /* ---- Flat field corrections ---- */
@@ -429,6 +452,8 @@ int main(void)
     if (settings.status >= N_STATUS)
         settings.status = STATUS_OFF;
 
+    if (display_start(now_ms()))
+        auto_choose();
     raster_setup();
     gfx_init();
     gfx_resize(raster_h0_active_get(), raster_v0_active_get());
@@ -480,6 +505,13 @@ int main(void)
         if (!host && have_camera) {
             agc_frame();
             ffc_poll();
+        }
+        if (!host && display_poll(now_ms())) {
+            if (auto_choose()) {
+                app_apply_output();
+                ui_toast(OUTPUT_NAMES[0], NO_NUM, 3000);
+            }
+            ui_init();                   /* the menu shows what the display lists */
         }
         measure_poll();
         ui_poll();

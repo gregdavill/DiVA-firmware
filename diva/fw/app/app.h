@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include "boson.h"
+#include "edid.h"
 
 /* The picture's size on the output (video_setup in main.c). */
 enum { SCALE_1TO1, SCALE_INTEGER, SCALE_FIT, SCALE_FILL, SCALE_STRETCH, N_SCALE };
@@ -19,15 +20,17 @@ struct settings {
     uint8_t averager;
     uint8_t status;         /* STATUS_ */
     uint8_t smooth;         /* the cubic filter (else the nearest pixel) */
-    uint8_t output;         /* OUTPUTS[] */
+    uint8_t output;         /* 0: Auto, from the display's EDID; else MODE_ + 1 */
     uint8_t ffc;            /* FFC_ */
 };
 
 extern const char *const SCALE_NAMES[N_SCALE];
 extern const char *const STATUS_NAMES[N_STATUS];
 extern const char *const FFC_NAMES[N_FFC];
-extern const char *const OUTPUT_NAMES[];
+extern const char *OUTPUT_NAMES[];       /* Auto (its choice), then the modes */
 uint8_t app_output_count(void);         /* 800x600 only where the pixel clock is the NCO's */
+/* Whether the display lists settings.output == `v` (or has not said what it takes). */
+int app_output_listed(uint8_t v);
 
 extern struct settings settings;
 extern struct boson_info camera;

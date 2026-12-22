@@ -8,7 +8,7 @@
 #define ALEN          2       /* the board's EEPROM (a 24LC32 or larger): 16-bit addresses */
 #define MAGIC0 'D'
 #define MAGIC1 'V'
-#define VERSION 2       /* 2: scaling, smoothing, output, FFC policy */
+#define VERSION 3       /* 2: scaling, smoothing, output, FFC policy; 3: output 0 is Auto */
 #define LEN (3 + sizeof(struct settings) + 2)
 
 static uint16_t crc16(const uint8_t *p, uint32_t n)
@@ -42,7 +42,7 @@ int settings_load(struct settings *s)
         LOG("settings: no EEPROM\n");
         return -1;
     }
-    if (b[0] != MAGIC0 || b[1] != MAGIC1 || b[2] != VERSION ||
+    if (b[0] != MAGIC0 || b[1] != MAGIC1 || (b[2] != VERSION && b[2] != 2) ||
         crc16(b, LEN) != 0) {
         LOG("settings: none saved\n");
         return -1;
@@ -50,6 +50,8 @@ int settings_load(struct settings *s)
     uint8_t *p = (uint8_t *)s;
     for (uint32_t i = 0; i < sizeof *s; i++)
         p[i] = b[3 + i];
+    if (b[2] == 2)
+        s->output++;            /* the fixed modes were numbered from 0 */
     LOG("settings: loaded\n");
     return 0;
 }

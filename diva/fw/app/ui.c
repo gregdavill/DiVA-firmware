@@ -2,6 +2,7 @@
 #include "agc.h"
 #include "app.h"
 #include "buttons.h"
+#include "display.h"
 #include "diva.h"
 #include "font.h"
 #include "gfx.h"
@@ -144,6 +145,7 @@ static void draw_menu(void)
             gfx_box(x + 6, ry + 1, MENU_W - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
         gfx_text(x + PAD, ry + TEXT_DY, it->label, on ? R_BAR_TEXT : R_TEXT);
         const char *v = it->names ? it->names[*it->value] : SYM_RIGHT;
+        int unlisted = i == OUTPUT_ITEM && !app_output_listed(settings.output);   /* dimmed */
         int vw = gfx_text_width(v);
         int vx = x + MENU_W - PAD - vw;
         if (on && state == EDIT) {
@@ -152,10 +154,11 @@ static void draw_menu(void)
             int cx = x + MENU_W - 9 - cw;
             gfx_box(cx, ry + 3, cw, ROW_H - 6, 4, C_CHIP, R_CHIP_EDGE);
             gfx_text(cx + 5, ry + TEXT_DY, SYM_LEFT, R_CHIP_TEXT);
-            gfx_text(cx + 10 + aw, ry + TEXT_DY, v, R_CHIP_TEXT);
+            gfx_text(cx + 10 + aw, ry + TEXT_DY, v, unlisted ? R_DIM : R_CHIP_TEXT);
             gfx_text(cx + cw - 5 - aw, ry + TEXT_DY, SYM_RIGHT, R_CHIP_TEXT);
         } else {
-            gfx_text(vx, ry + TEXT_DY, v, on ? R_BAR_TEXT : (it->names ? R_ACCENT : R_DIM));
+            gfx_text(vx, ry + TEXT_DY, v, unlisted ? R_DIM : on ? R_BAR_TEXT
+                                          : it->names ? R_ACCENT : R_DIM);
         }
     }
     int fy = y + h - FOOT_H;
@@ -393,6 +396,17 @@ static int debug_readouts(struct readout *r, char bufs[][28])
         ADD("Synced to", fmt_sync(bufs[b++]), 0, R_TEXT);
         ADD("Camera core", hz ? fmt_fixed(bufs[b++], hz, 0, " Hz") : "...", 0, R_ACCENT);
         ADD("Port repeats", 0, boson_repeats_repeats_get(), R_TEXT);
+    }
+    const struct edid *e = &display.edid;
+    ADD("Monitor", !display.present ? "none" : e->name[0] ? e->name : "unnamed", 0, R_TEXT);
+    if (display.present && e->valid) {
+        uint32_t modes = 0;
+        for (int m = 0; m < N_MODES; m++)
+            modes += e->listed >> m & 1;
+        put(gfx_fmt_num(bufs[b], modes), " of our modes");
+        ADD("EDID", bufs[b++], 0, R_TEXT);
+    } else {
+        ADD("EDID", display.present ? "bad" : "none", 0, display.present ? R_WARN : R_TEXT);
     }
     uint32_t late[] = { count_since(C_LATE), count_since(C_DROPPED) };
     uint32_t skip[] = { count_since(C_SKIPPED), count_since(C_REPEATED) };
