@@ -22,7 +22,6 @@ import math
 from amaranth import *
 from amaranth.lib import wiring
 from amaranth.lib.cdc import FFSynchronizer
-from amaranth.lib.memory import Memory
 from amaranth.lib.wiring import In, Out
 
 from diva.blocks.display.timing import PixelLayout, RasterInfo
@@ -64,12 +63,19 @@ COEFFS = keys_coefficients()
 
 
 def _coef_rom(m, domain, phase, name):
-    """The 4 coefficients for `phase`, registered (a LUT ROM)."""
+    """The 4 coefficients for `phase`, a cycle later, to be registered by whoever takes them.
+    The register is inside: four ROMs of 16 (a LUT a bit) behind it, a 4:1 mux after (64 at once
+    were seven levels of LUTs)."""
     out = [Signal(signed(10), name=f"{name}{k}") for k in range(4)]
-    with m.Switch(phase):
-        for p, c in enumerate(COEFFS):
+    quarter = [[Signal(signed(10), name=f"{name}{k}_q{q}") for q in range(4)] for k in range(4)]
+    top = Signal(2, name=f"{name}_top")
+    m.d[domain] += top.eq(phase[4:])
+    with m.Switch(phase[:4]):
+        for p in range(16):
             with m.Case(p):
-                m.d[domain] += [out[k].eq(c[k]) for k in range(4)]
+                m.d[domain] += [quarter[k][q].eq(COEFFS[q * 16 + p][k])
+                                for k in range(4) for q in range(4)]
+    m.d.comb += [out[k].eq(Array(quarter[k])[top]) for k in range(4)]
     return out
 
 
@@ -140,12 +146,10 @@ class ScaledCompositor(wiring.Component):
             m.submodules[f"inter{r}"] = ram
             inter.append(ram)
         # The palette: grey until written.
-        m.submodules.palette = pal = Memory(shape=24, depth=256,
-                                            init=[n * 0x010101 for n in range(256)])
-        pal_w = pal.write_port(domain=self._pal_domain)
-        pal_r = pal.read_port(domain="sync")
-        m.d.comb += [pal_w.en.eq(self.pal_we), pal_w.addr.eq(self.pal_addr),
-                     pal_w.data.eq(self.pal_data)]
+        m.submodules.palette = pal = BlockRAM(24, w_domain=self._pal_domain, r_domain="sync",
+                                              init=[n * 0x010101 for n in range(256)])
+        m.d.comb += [pal.w_en.eq(self.pal_we), pal.w_addr.eq(self.pal_addr),
+                     pal.w_data.eq(self.pal_data)]
         src_aw = len(src[0].w_addr) - 1
         int_aw = len(inter[0].w_addr) - 1
 
@@ -433,9 +437,8 @@ class ScaledCompositor(wiring.Component):
         grey = Signal(8)
         htop = hsum >> 8
         m.d.sync += grey.eq(Mux(hsum < 0, 0, Mux(htop > 255, 255, htop[:8])))   # cycle 8
-        m.d.comb += pal_r.addr.eq(grey)
-        pal_data = Signal(24)
-        m.d.sync += pal_data.eq(pal_r.data)                                 # at 10
+        m.d.comb += pal.r_addr.eq(grey)
+        pal_data = pal.r_data                                               # at 10
         out = pipe[L - 2]
         m.d.sync += self.o.eq(out)
         with m.If(win[L - 2]):
