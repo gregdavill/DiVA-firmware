@@ -413,11 +413,17 @@ void view_redraw(void)
 {
     gfx_begin();
     if (splash_showing()) {
+        gfx_place(GFX_MIDDLE);
         splash_draw();
         gfx_end();
         dirty = 0;
         return;
     }
+    static const uint8_t PLACE[N_STATUS] = {
+        [STATUS_PANEL] = GFX_CORNER, [STATUS_DEBUG] = GFX_CORNER,
+        [STATUS_TOP] = GFX_TOP, [STATUS_BOTTOM] = GFX_BOTTOM,
+    };
+    gfx_place(PLACE[model()->status]);
     if (model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG)
         draw_status();
     else if (model()->status == STATUS_TOP || model()->status == STATUS_BOTTOM)

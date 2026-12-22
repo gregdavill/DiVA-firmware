@@ -26,7 +26,7 @@ int main(void)
             return 1;
         struct edid e;
         edid_parse(b, n, &e);
-        printf("%d %d %d %d %d %s\n", e.valid, e.listed, e.preferred, edid_choose(&e, 0x3F),
+        printf("%d %d %d %d %d %s\n", e.valid, e.listed, e.preferred, edid_choose(&e, 0xFF),
                edid_choose(&e, 0x1F), e.name);
     }
     return 0;

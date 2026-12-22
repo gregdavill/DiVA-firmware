@@ -14,7 +14,7 @@ static int detailed(const uint8_t *d)
 {
     static const struct { uint16_t w, h; uint8_t hz; } SIZE[N_MODES] = {
         { 1280, 720, 60 }, { 1280, 720, 50 }, { 1280, 720, 30 }, { 1280, 720, 25 },
-        { 1280, 720, 24 }, { 800, 600, 60 },
+        { 1280, 720, 24 }, { 800, 600, 60 }, { 1920, 1080, 30 }, { 1920, 1080, 24 },
     };
     uint32_t clk = (d[0] | (uint32_t)d[1] << 8) * 10000u;
     uint32_t h = d[2] | (d[4] & 0xF0u) << 4, hb = d[3] | (d[4] & 0x0Fu) << 8;
@@ -46,6 +46,8 @@ static int vic_mode(uint8_t b)
     case 62: return MODE_720P30;
     case 61: return MODE_720P25;
     case 60: return MODE_720P24;
+    case 34: return MODE_1080P30;
+    case 32: return MODE_1080P24;
     }
     return -1;
 }
@@ -109,9 +111,10 @@ int edid_parse(const uint8_t *b, uint32_t len, struct edid *e)
 int edid_choose(const struct edid *e, uint32_t can)
 {
     static const uint8_t MERIT[N_MODES] = { MODE_720P60, MODE_720P50, MODE_800X600,
-                                            MODE_720P30, MODE_720P25, MODE_720P24 };
+                                            MODE_720P30, MODE_720P25, MODE_720P24,
+                                            MODE_1080P30, MODE_1080P24 };
     uint32_t ok = e->valid ? e->listed & can : 0;
-    if (e->valid && e->preferred >= 0 && (ok >> e->preferred & 1))
+    if (e->valid && e->preferred >= 0 && e->preferred < MODE_1080P30 && (ok >> e->preferred & 1))
         return e->preferred;
     for (int i = 0; i < N_MODES; i++)
         if (ok >> MERIT[i] & 1)

@@ -3,8 +3,10 @@
 #pragma once
 #include <stdint.h>
 
-/* The output modes, in the order of OUTPUTS[] (main.c). */
-enum { MODE_720P60, MODE_720P50, MODE_720P30, MODE_720P25, MODE_720P24, MODE_800X600, N_MODES };
+/* The output modes, in the order of OUTPUTS[] (main.c); saved by number, so only add at the end.
+ * Those from MODE_800X600 on need the NCO, or are offered with it only. */
+enum { MODE_720P60, MODE_720P50, MODE_720P30, MODE_720P25, MODE_720P24, MODE_800X600,
+       MODE_1080P30, MODE_1080P24, N_MODES };
 
 struct edid {
     uint8_t valid;          /* block 0 was good */
@@ -18,7 +20,7 @@ struct edid {
 int edid_parse(const uint8_t *b, uint32_t len, struct edid *e);
 
 /* The mode to use: of those in `can` (a bit per MODE_), the display's preferred one, or the
- * first it lists in order of merit; 720p60 if there is none, or no valid EDID. */
+ * first it lists in order of merit (1080p, at 30 Hz at most, only as a last resort); 720p60 if there is none, or no valid EDID. */
 int edid_choose(const struct edid *e, uint32_t can);
 /* Whether the display takes `mode`: it lists it, or has not said (no valid EDID). */
 int edid_takes(const struct edid *e, int mode);

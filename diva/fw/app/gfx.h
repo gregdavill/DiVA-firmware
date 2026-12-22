@@ -10,7 +10,8 @@
 #define GFX_MAX_W 1280         /* a plane's room */
 #define GFX_MAX_H 720
 
-/* The screen: the raster's active size (gfx_resize), the planes' rows that many bytes. */
+/* The screen: the raster's active size (gfx_resize), up to a plane's room, the planes' rows that
+ * many bytes. */
 extern int gfx_w, gfx_h;
 
 /* Palette: single colours, and 16-entry ramps from one colour (entry 0) to another (15) for the
@@ -32,6 +33,10 @@ enum {
 void gfx_init(void);
 /* A new screen size: both planes cleared, the overlay sized to it; draw the scene again. */
 void gfx_resize(int w, int h);
+/* Where the screen is in a larger raster (1080p): in its middle, against its top or bottom
+ * (centred across), or in its top left corner. */
+enum { GFX_MIDDLE, GFX_TOP, GFX_BOTTOM, GFX_CORNER };
+void gfx_place(int where);
 /* From the interrupt handler: IrqPending's bits (frame, blit). */
 void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */

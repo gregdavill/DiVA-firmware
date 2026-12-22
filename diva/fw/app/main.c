@@ -52,19 +52,22 @@ static const struct output OUTPUTS[N_MODES] = {
     { { 1280, 2420, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
     { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
     { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, INC_800X600 },
+    { { 1920,   88, 44, 148 }, { 1080, 4, 5, 36 }, INC_720P },      /* (the same clock) */
+    { { 1920,  638, 44, 148 }, { 1080, 4, 5, 36 }, INC_720P },
 };
 static const char *const AUTO_NAMES[N_MODES] = {
     "Auto: 720p 60", "Auto: 720p 50", "Auto: 720p 30", "Auto: 720p 25", "Auto: 720p 24",
-    "Auto: 800x600 60",
+    "Auto: 800x600 60", "Auto: 1080p 30", "Auto: 1080p 24",
 };
 static const char *const OUTPUT_NAMES[N_MODES] = {
     "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
+    "1080p 30", "1080p 24",
 };
 static uint8_t auto_mode = MODE_720P60;     /* the MODE_ that Auto stands for */
 static int fallback;                        /* and used for the mode set, too (app.h) */
 
-/* The modes this build can make: 800x600 needs the NCO. */
-static int n_modes(void) { return (FEATURES & FEATURES_NCO_MASK) ? N_MODES : N_MODES - 1; }
+/* The modes on offer: 800x600 needs the NCO, and those after it come with it. */
+static int n_modes(void) { return (FEATURES & FEATURES_NCO_MASK) ? N_MODES : MODE_800X600; }
 uint32_t app_output_count(void) { return 1u + (uint32_t)n_modes(); }
 const char *app_output_name(uint32_t v) { return v ? OUTPUT_NAMES[v - 1] : AUTO_NAMES[auto_mode]; }
 int app_output_listed(uint32_t v)

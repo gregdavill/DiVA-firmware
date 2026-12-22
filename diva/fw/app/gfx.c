@@ -34,6 +34,7 @@ static int overflow;
 
 /* Resources for the blitter: the font's coverage and the corners', in 4-bit rows. */
 int gfx_w = GFX_MAX_W, gfx_h = GFX_MAX_H;
+static int raster_w = GFX_MAX_W, raster_h = GFX_MAX_H;
 static uint8_t font_ram[8192];
 static uint8_t mono_ram[4096];
 static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
@@ -322,12 +323,26 @@ void gfx_init(void)
     gfx_resize(gfx_w, gfx_h);
 }
 
+void gfx_place(int where)
+{
+    int x = (raster_w - gfx_w) / 2, y = raster_h - gfx_h;
+    if (where == GFX_CORNER)
+        x = 0;
+    if (where == GFX_CORNER || where == GFX_TOP)
+        y = 0;
+    else if (where == GFX_MIDDLE)
+        y /= 2;
+    OVERLAY_POS = OVERLAY_POS_X0(x) | OVERLAY_POS_Y0(y);
+}
+
 void gfx_resize(int w, int h)
 {
     /* The last chain done, and the overlay off while the planes change shape. */
     uint32_t end = deadline_ms(100);
     while ((blit_running || flip_pending) && !time_after(end)) {}
     OVERLAY_CTRL = 0;
+    raster_w = w;
+    raster_h = h;
     gfx_w = w < GFX_MAX_W ? w : GFX_MAX_W;
     gfx_h = h < GFX_MAX_H ? h : GFX_MAX_H;
     OVERLAY_SIZE = OVERLAY_SIZE_WIDTH(gfx_w) | OVERLAY_SIZE_HEIGHT(gfx_h);

@@ -79,8 +79,8 @@ class FirmwareHostTestCase(unittest.TestCase):
             dell = (FW / "test/edid/dell-u2723qe.bin").read_bytes()
             cam = (FW / "test/edid/camlink-4k.bin").read_bytes()
             cases = {
-                "a 4K monitor": (dell, (1, {"720p60", "720p50", "800x600"}, None, "720p60",
-                                        "720p60", "DELL U2723QE")),
+                "a 4K monitor": (dell, (1, {"720p60", "720p50", "800x600", "1080p24"}, None,
+                                        "720p60", "720p60", "DELL U2723QE")),
                 "the capture device": (cam, (1, set(MODES), None, "720p60", "720p60",
                                              "Cam Link 4K")),
                 "its extension missing": (cam[:128], (1, {"720p60", "800x600"}, None, "720p60",
@@ -103,6 +103,11 @@ class FirmwareHostTestCase(unittest.TestCase):
                                (1, set(), None, "720p60", "720p60", "")),
                 "only slow ones": (block(ext=cta([60, 61])), (1, {"720p24", "720p25"}, None,
                                                               "720p25", "720p25", "")),
+                "1080p with others": (block(timings=[P1080_30], ext=cta([32, 60])),
+                                      (1, {"1080p30", "1080p24", "720p24"}, "1080p30", "720p24",
+                                       "720p24", "")),
+                "only 1080p": (block(ext=cta([32, 34])), (1, {"1080p30", "1080p24"}, None,
+                                                          "1080p30", "720p60", "")),
                 "a native mode": (block(ext=cta([0x80 | 19])), (1, {"720p50"}, None, "720p50",
                                                                 "720p50", "")),
                 "VIC 132 is not 4": (block(ext=cta([193, 200])), (1, set(), None, "720p60",
@@ -137,7 +142,8 @@ class FirmwareHostTestCase(unittest.TestCase):
                         self.assertIn(m, got[1])
 
 
-MODES = ("720p60", "720p50", "720p30", "720p25", "720p24", "800x600")
+MODES = ("720p60", "720p50", "720p30", "720p25", "720p24", "800x600",
+         "1080p30", "1080p24")
 
 
 def timing(khz10, h, hb, v, vb):
@@ -147,6 +153,7 @@ def timing(khz10, h, hb, v, vb):
 
 P60, P50 = timing(7425, 1280, 370, 720, 30), timing(7425, 1280, 700, 720, 30)
 P5994, SVGA = timing(7418, 1280, 370, 720, 30), timing(4000, 800, 256, 600, 28)
+P1080_30 = timing(7425, 1920, 280, 1080, 45)
 
 
 def checksums(e):
