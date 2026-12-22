@@ -197,7 +197,12 @@ static void raster_changed(void)
     view_invalidate();
 }
 
-static void apply_palette(void) { palette_load(model()->palette); }
+static void apply_palette(void)
+{
+    palette_load(model()->palette);
+    for (uint32_t i = 0; i < 64; i++)           /* the histogram's strip of it */
+        gfx_picture(i, palette_colour(model()->palette, i * 4 + 2));
+}
 static void apply_agc(void) { agc_mode(model()->agc); }
 static void apply_scaling(void) { video_setup(); view_reset_counts(); }
 static void splash_output(void)
@@ -439,7 +444,7 @@ void app_apply(uint32_t item)
     case M_AVERAGER:  apply_averager(); break;
     case M_OUTPUT:    fallback = 0; apply_output(); break;     /* picked: used, listed or not */
     case M_FFC:       apply_ffc();      break;
-    }                                   /* (M_STATUS: the view's) */
+    }                                   /* (M_STATUS, M_HISTOGRAM: the view's) */
 }
 
 int app_run_ffc(void)

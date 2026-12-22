@@ -62,7 +62,19 @@ i2c-test: test/i2c_test.c app/i2c.c app/i2c.h $(HDR)
 camera-test: test/camera_test.c app/camera.c app/camera.h app/boson.h $(HDR)
 	$(HOSTCC) $(EDID_CFLAGS) -I$(BUILD) -Icommon test/camera_test.c app/camera.c -o $(BUILD)/camera_test
 	$(BUILD)/camera_test
-.PHONY: camera-test agc-test edid-test model-test text-test i2c-test
+# The histogram panel's columns.
+histogram-test: test/histogram_test.c app/histogram.c app/histogram.h
+	@mkdir -p $(BUILD)
+	$(HOSTCC) $(EDID_CFLAGS) test/histogram_test.c app/histogram.c -o $(BUILD)/histogram_test
+	$(BUILD)/histogram_test
+
+# The settings' EEPROM format, and the older ones.
+settings-test: test/settings_test.c app/settings.c app/settings.h app/model.h $(HDR)
+	$(HOSTCC) $(EDID_CFLAGS) -include test/sim_regs.h -Icommon -I$(BUILD) \
+	    test/settings_test.c app/settings.c -o $(BUILD)/settings_test
+	$(BUILD)/settings_test
+
+.PHONY: camera-test agc-test edid-test model-test text-test i2c-test histogram-test settings-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py

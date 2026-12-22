@@ -24,10 +24,11 @@ struct settings {
     uint8_t smooth;         /* the cubic filter (else the nearest pixel) */
     uint8_t output;         /* 0: Auto, from the display's EDID; else MODE_ + 1 */
     uint8_t ffc;            /* FFC_ */
+    uint8_t histogram;      /* its panel shown */
 };
 /* The items (the host's commands use these numbers: only add at the end). */
 enum { M_PALETTE, M_CONTRAST, M_SCALING, M_AVERAGER, M_STATUS, M_SMOOTHING, M_OUTPUT, M_FFC,
-       N_MODEL };
+       M_HISTOGRAM, N_MODEL };
 
 /* The settings, to read. */
 const struct settings *model(void);

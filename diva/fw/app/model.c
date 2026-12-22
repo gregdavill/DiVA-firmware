@@ -32,6 +32,7 @@ static const struct {
     [M_SMOOTHING] = { "Smoothing",      OFF_ON,        2 },
     [M_OUTPUT]    = { "Output",         0,             0 },     /* the build's: app.h */
     [M_FFC]       = { "Auto FFC",       FFC_NAMES,     N_FFC },
+    [M_HISTOGRAM] = { "Histogram",      OFF_ON,        2 },
 };
 _Static_assert(sizeof(struct settings) == N_MODEL, "a byte per item");
 

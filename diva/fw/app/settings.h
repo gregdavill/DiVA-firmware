@@ -3,5 +3,6 @@
 #pragma once
 #include "model.h"
 
-int settings_load(struct settings *s);        /* 0: loaded; else *s untouched */
+int settings_load(struct settings *s);        /* 0: loaded (those an older save lacks
+                                                 * untouched); else *s untouched */
 int settings_save(const struct settings *s);  /* 0: written and read back */

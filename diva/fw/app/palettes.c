@@ -49,23 +49,25 @@ static uint32_t sample(const struct stop *s, uint32_t n, uint32_t i)
 
 #define STOPS(x) x, sizeof x / sizeof x[0]
 
+uint32_t palette_colour(uint32_t n, uint32_t i)
+{
+    switch (n) {
+    default:
+    case 0: return sample(STOPS(WHITE_HOT), i);
+    case 1: return sample(STOPS(WHITE_HOT), 255 - i);
+    case 2: return sample(STOPS(RAINBOW), i);
+    case 3: return sample(STOPS(RAINBOW), (i * 3) & 255);
+    case 4: return sample(STOPS(IRONBOW), i);
+    case 5: return sample(STOPS(LAVA), i);
+    case 6: return sample(STOPS(ARCTIC), i);
+    case 7: return sample(STOPS(GLOWBOW), i);
+    case 8: return sample(STOPS(FIRE), (i & ~15u) + 8);
+    case 9: return sample(STOPS(HOTTEST), i);
+    }
+}
+
 void palette_load(uint32_t n)
 {
-    for (uint32_t i = 0; i < 256; i++) {
-        uint32_t rgb;
-        switch (n) {
-        default:
-        case 0: rgb = sample(STOPS(WHITE_HOT), i); break;
-        case 1: rgb = sample(STOPS(WHITE_HOT), 255 - i); break;
-        case 2: rgb = sample(STOPS(RAINBOW), i); break;
-        case 3: rgb = sample(STOPS(RAINBOW), (i * 3) & 255); break;
-        case 4: rgb = sample(STOPS(IRONBOW), i); break;
-        case 5: rgb = sample(STOPS(LAVA), i); break;
-        case 6: rgb = sample(STOPS(ARCTIC), i); break;
-        case 7: rgb = sample(STOPS(GLOWBOW), i); break;
-        case 8: rgb = sample(STOPS(FIRE), (i & ~15u) + 8); break;
-        case 9: rgb = sample(STOPS(HOTTEST), i); break;
-        }
-        PALETTE = PALETTE_RGB(rgb) | PALETTE_ADDR(i);
-    }
+    for (uint32_t i = 0; i < 256; i++)
+        PALETTE = PALETTE_RGB(palette_colour(n, i)) | PALETTE_ADDR(i);
 }

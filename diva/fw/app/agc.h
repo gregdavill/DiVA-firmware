@@ -16,3 +16,11 @@ struct agc_stats {
 void agc_mode(uint32_t mode);
 int agc_frame(void);            /* 1 if a frame was taken */
 const struct agc_stats *agc_stats(void);
+/* The last histogram taken (none at first: 0): 256 bins, bin n the pixels of raw values from
+ * lo + (n << shift). */
+struct agc_histogram {
+    const uint32_t *bins;
+    uint32_t lo, shift;
+};
+int agc_histogram(struct agc_histogram *h);
+uint32_t agc_level(uint32_t raw);       /* the level (0..255) a raw value is shown as */

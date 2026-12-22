@@ -6,6 +6,7 @@
 #include "diva.h"
 #include "font.h"
 #include "gfx.h"
+#include "histogram.h"
 #include "menu.h"
 #include "model.h"
 #include "splash.h"
@@ -16,7 +17,7 @@ static uint32_t seen_revision;
 static const char *toast_msg;
 static uint32_t toast_num, toast_until;
 static int toast_on;
-static uint32_t status_frame, debug_drawn;
+static uint32_t status_frame, debug_drawn, histo_drawn;
 
 void view_invalidate(void) { dirty = 1; }
 
@@ -435,7 +436,7 @@ static void draw_status(void)
  * each readout "label value", the value in the monospaced font. */
 #define BAR_GAP   20
 #define BAR_EDGE  12
-static void draw_bar(int bottom)
+static int draw_bar(int bottom)         /* returns its height */
 {
     struct readout r[MAX_READOUTS];
     char bufs[N_BUFS][28], nums[MAX_READOUTS][12];
@@ -460,6 +461,84 @@ static void draw_bar(int bottom)
         int lw = gfx_text(rx[i], ty, r[i].label, R_DIM);
         gfx_mono(rx[i] + lw + 8, ty, r[i].text, r[i].ramp);
     }
+    return h;
+}
+
+/* The histogram, at the top right: the camera's raw values over the range shown (bars; dimmer
+ * outside it), the level each is shown as (the line: the tone curve), and under them the colour
+ * that makes. The range's ends are under theirs. */
+#define HISTO_BAR  2            /* a column's width */
+#define HISTO_H    80
+#define HISTO_PW   (HISTO_COLS * HISTO_BAR)
+#define HISTO_W    (HISTO_PW + 2 * PAD)
+#define HISTO_ALL  (34 + 6 + HISTO_H + 3 + 8 + 3 + LINE_H + 4)
+
+static int histo_on(void)       /* (the host tools have the camera: nothing new to show) */
+{
+    struct agc_histogram a;
+    return model()->histogram && have_camera && !fw_ctrl_host_get() && agc_histogram(&a);
+}
+
+/* `bar`: a bar's height along the top (or, negative, the bottom), to keep clear of. Drawn last:
+ * where there is no room beside the rest, it gives way. */
+static void draw_histogram(int bar)
+{
+    static uint32_t peak;
+    int x = gfx_w - 16 - HISTO_W, y = bar < 0 ? gfx_h + bar - 8 - HISTO_ALL : bar ? bar + 8 : 16;
+    if (!gfx_free(x, y, HISTO_W, HISTO_ALL))
+        return;
+    const struct agc_stats *s = agc_stats();
+    struct agc_histogram a;
+    uint32_t cols[HISTO_COLS];
+    uint8_t height[HISTO_COLS], level[HISTO_COLS];
+    agc_histogram(&a);
+    histogram_columns(a.bins, a.lo, a.shift, s->lo, s->hi, cols);
+    histogram_heights(cols, HISTO_H, &peak, height);
+    for (int i = 0; i < HISTO_COLS; i++) {
+        int32_t raw = (histogram_raw(s->lo, s->hi, i) + histogram_raw(s->lo, s->hi, i + 1)) / 512;
+        level[i] = (uint8_t)agc_level(raw < 0 ? 0 : (uint32_t)raw);
+    }
+
+    gfx_panel(x, y, HISTO_W, HISTO_ALL, 8);
+    gfx_text(x + 12, y + 8, "Histogram", R_TEXT);
+    text_right(x + HISTO_W - 12, y + 8, model_name(M_CONTRAST, model()->agc), R_DIM);
+    gfx_fill(x + 8, y + 31, HISTO_W - 16, 1, C_RULE);
+
+    int px = x + PAD, base = y + 40 + HISTO_H;
+    /* Neighbours alike are one fill: a scene's time goes by their number. */
+#define IN_RANGE(i) ((i) >= HISTO_EDGE && (i) < HISTO_COLS - HISTO_EDGE)
+    for (int i = 0, j; i < HISTO_COLS; i = j) {
+        for (j = i + 1; j < HISTO_COLS && height[j] == height[i] && IN_RANGE(j) == IN_RANGE(i);)
+            j++;
+        gfx_fill(px + i * HISTO_BAR, base - height[i], (j - i) * HISTO_BAR, height[i],
+                 IN_RANGE(i) ? R_DIM + 10 : R_DIM + 5);
+    }
+#undef IN_RANGE
+    for (int i = 0, j; i < HISTO_COLS; i = j) {
+        for (j = i + 1; j < HISTO_COLS && level[j] >> 2 == level[i] >> 2;)
+            j++;
+        gfx_fill(px + i * HISTO_BAR, base + 3, (j - i) * HISTO_BAR, 8,
+                 (uint8_t)(R_PICTURE + (level[i] >> 2)));
+    }
+    /* The curve: at each column a line from the last one's height to its own. */
+#define CURVE_Y(i) (base - 2 - level[i] * (HISTO_H - 2) / 255)     /* (2 thick) */
+    for (int i = 0, j, was = CURVE_Y(0); i < HISTO_COLS; i = j) {
+        int at = CURVE_Y(i);
+        for (j = i + 1; j < HISTO_COLS && CURVE_Y(j) == at;)
+            j++;
+        int top = at < was ? at : was, bottom = at < was ? was : at;
+        if (bottom - top > 2)                   /* joined to it, in the first column */
+            gfx_fill(px + i * HISTO_BAR, top, HISTO_BAR, bottom - top + 2, R_ACCENT + 15);
+        gfx_fill(px + i * HISTO_BAR, at, (j - i) * HISTO_BAR, 2, R_ACCENT + 15);
+        was = at;
+    }
+#undef CURVE_Y
+
+    char num[12];
+    int ly = base + 3 + 8 + 3, in = HISTO_EDGE * HISTO_BAR;
+    gfx_mono(px + in, ly, gfx_fmt_num(num, s->lo), R_TEXT);
+    gfx_fmt_num(num, s->hi);
+    gfx_mono(px + HISTO_PW - in - gfx_mono_width(num), ly, num, R_TEXT);
 }
 
 static void draw_toast(void)
@@ -494,19 +573,23 @@ void view_redraw(void)
         [STATUS_TOP] = GFX_TOP, [STATUS_BOTTOM] = GFX_BOTTOM,
     };
     gfx_place(PLACE[model()->status]);
-    int open = menu()->level != MENU_HIDDEN, beside = 1;
+    int open = menu()->level != MENU_HIDDEN, beside = 1, bar = 0;
     if (open)
         menu_x(&beside);
     if ((model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG) && beside)
         draw_status();
-    else if (model()->status == STATUS_TOP || model()->status == STATUS_BOTTOM)
-        draw_bar(model()->status == STATUS_BOTTOM);
+    else if (model()->status == STATUS_TOP)
+        bar = draw_bar(0);
+    else if (model()->status == STATUS_BOTTOM)
+        bar = -draw_bar(1);
     else if (model()->status == STATUS_LOG && beside)
         splash_draw_log();
     if (open)
         draw_menu();
     if (toast_on)
         draw_toast();
+    if (histo_on())
+        draw_histogram(bar);
     gfx_end();
     dirty = 0;
 }
@@ -530,12 +613,29 @@ void view_poll(void)
         toast_on = 0;
         dirty = 1;
     }
-    /* The status panel, every frame: drawn for each frame start (the scene takes a few ms). */
-    if (model()->status == STATUS_DEBUG) {         /* a longer scene, slower values */
+    static int histo_was;
+    int histo = histo_on();
+    if (histo != histo_was) {
+        histo_was = histo;
+        dirty = 1;
+    }
+    if (histo) {
+        /* The histogram, with any status readout: 33 times a second at most, and in at most a
+         * third of the CPU's time, by what the last scene took; and not before there is a
+         * plane for it. Any more, or waiting for one, and the AGC misses histograms. */
+        uint32_t every = 3 * gfx_layout_cycles;
+        if (every < 30u * CYCLES_MS)
+            every = 30u * CYCLES_MS;
+        if (UPTIME - histo_drawn >= every && gfx_ready()) {
+            histo_drawn = UPTIME;
+            dirty = 1;
+        }
+    } else if (model()->status == STATUS_DEBUG) {   /* a longer scene, slower values */
         if (UPTIME - debug_drawn >= 250u * CYCLES_MS) {   /* right however old, unlike a deadline */
             debug_drawn = UPTIME;
             dirty = 1;
         }
+    /* The status panel, every frame: drawn for each frame start (the scene takes a few ms). */
     } else if (model()->status && model()->status != STATUS_LOG && gfx_frames() != status_frame) {
         status_frame = gfx_frames();
         dirty = 1;

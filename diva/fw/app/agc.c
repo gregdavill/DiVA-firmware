@@ -14,6 +14,8 @@ static uint32_t h_lo, h_shift = 8;      /* the histogram's setting */
 static int skip;                        /* the next histogram straddles a setting change */
 static int32_t lo_s = -1, hi_s;         /* smoothed range, x16 */
 static uint32_t bins[256];
+static uint32_t bins_lo, bins_shift;     /* the setting they were counted at */
+static int have_bins;
 static struct agc_stats stats;
 
 /* The equalised curve, smoothed over frames in raw values (not histogram bins, whose meaning
@@ -50,6 +52,33 @@ void agc_mode(uint32_t m)
 }
 
 const struct agc_stats *agc_stats(void) { return &stats; }
+
+int agc_histogram(struct agc_histogram *h)
+{
+    *h = (struct agc_histogram){ bins, bins_lo, bins_shift };
+    return have_bins;
+}
+
+/* The last curve's level (x256) at a raw value; beyond its range, its end. */
+static uint32_t curve_at(int32_t raw)
+{
+    int32_t x = (raw - c_lo) * 16 * N_PT / (c_hi - c_lo);       /* its point, x16 */
+    if (x <= 0)
+        return curve[0];
+    if (x >= N_PT * 16)
+        return curve[N_PT];
+    return curve[x >> 4] + (uint32_t)(((int32_t)curve[(x >> 4) + 1] - (int32_t)curve[x >> 4])
+                                      * (x & 15) >> 4);
+}
+
+uint32_t agc_level(uint32_t raw)
+{
+    if (mode == AGC_EQUALISE && have_curve)
+        return curve_at((int32_t)raw) >> 8;
+    if (raw <= stats.lo)
+        return 0;
+    return raw >= stats.hi ? 255 : (raw - stats.lo) * 255u / (stats.hi - stats.lo);
+}
 
 static uint32_t bits(uint32_t v)
 {
@@ -97,6 +126,9 @@ int agc_frame(void)
         bins[i] = HIST_COUNT;
         total += bins[i];
     }
+    bins_lo = h_lo;
+    bins_shift = h_shift;
+    have_bins = total != 0;
     if (!total)
         return 1;
 
@@ -161,7 +193,7 @@ int agc_frame(void)
     }
     /* The new curve over the new range: at each point, the target (between its bin's edges)
      * blended with the last curve at the same raw value (beyond its range: its end). */
-    int32_t r_span = (int32_t)(r_hi - r_lo), c_span = c_hi - c_lo;
+    int32_t r_span = (int32_t)(r_hi - r_lo);
     uint32_t bin_w = 1u << h_shift;
     for (int32_t k = 0; k <= N_PT; k++) {
         int32_t raw = (int32_t)r_lo + r_span * k / N_PT;
@@ -178,15 +210,7 @@ int agc_frame(void)
         }
         uint32_t level = target;
         if (have_curve) {
-            int32_t x = (raw - c_lo) * 16 * N_PT / c_span;      /* the last curve's point, x16 */
-            uint32_t was;
-            if (x <= 0)
-                was = curve[0];
-            else if (x >= N_PT * 16)
-                was = curve[N_PT];
-            else
-                was = curve[x >> 4] + (uint32_t)(((int32_t)curve[(x >> 4) + 1]
-                                                  - (int32_t)curve[x >> 4]) * (x & 15) >> 4);
+            uint32_t was = curve_at(raw);
             level = (uint32_t)((int32_t)was + (((int32_t)target - (int32_t)was) >> SMOOTH));
         }
         next[k] = (uint16_t)level;

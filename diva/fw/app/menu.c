@@ -6,7 +6,7 @@
 const struct menu_group MENU[N_GROUPS] = {
     { "Image",   4, { M_PALETTE, M_CONTRAST, M_SCALING, M_SMOOTHING } },
     { "Camera",  3, { M_AVERAGER, M_FFC, ROW_RUN_FFC } },
-    { "Display", 2, { M_OUTPUT, M_STATUS } },
+    { "Display", 3, { M_OUTPUT, M_STATUS, M_HISTOGRAM } },
 };
 #define IDLE_MS 20000u
 

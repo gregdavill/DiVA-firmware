@@ -26,9 +26,12 @@ enum {
     R_BAR_TEXT = 96,       /* bar → text */
     R_GOOD = 144,          /* panel → green */
     R_WARN = 160,          /* panel → red */
+    R_PICTURE = 192,       /* the picture's palette, every fourth level (gfx_picture) */
 };
 
 void gfx_init(void);
+/* R_PICTURE's entry `i` (0..63): opaque, `rgb`. */
+void gfx_picture(uint32_t i, uint32_t rgb);
 /* A new screen size: both planes cleared, the overlay sized to it; draw the scene again. */
 void gfx_resize(int w, int h);
 /* Where the screen is in a larger raster (1080p): in its middle, against its top or bottom
@@ -45,11 +48,15 @@ void gfx_poll(void);        /* from the main loop */
 uint32_t gfx_frames(void);
 /* The same, with the time (UPTIME) of the last one. */
 uint32_t gfx_frame_time(uint32_t *at);
+extern volatile uint32_t gfx_layout_cycles;     /* the CPU's time for the last scene */
+int gfx_ready(void);        /* whether gfx_begin has nothing to wait for (up to a frame or two) */
 void gfx_begin(void);
 void gfx_end(void);
 
 /* A panel (rounded, on clear), recorded for clearing later. */
 void gfx_panel(int x, int y, int w, int h, int r);
+/* Whether it would be on the screen, and clear of the scene's panels so far. */
+int gfx_free(int x, int y, int w, int h);
 /* A rounded box on something already drawn: fill `fill`, corners `edge_ramp`. */
 void gfx_box(int x, int y, int w, int h, int r, uint8_t fill, uint8_t edge_ramp);
 void gfx_fill(int x, int y, int w, int h, uint8_t c);

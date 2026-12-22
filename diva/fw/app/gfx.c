@@ -100,6 +100,8 @@ static void ramp(uint32_t base, uint32_t from, uint32_t to)
 #define GOOD   0xFF4ADE80u
 #define WARN   0xFFFF5A5Au
 
+void gfx_picture(uint32_t i, uint32_t rgb) { pal(R_PICTURE + i, 0xFF000000u | rgb); }
+
 static void nib(uint8_t *img, int stride, int x, int y, uint8_t v)
 {
     uint8_t *b = &img[y * stride + x / 2];
@@ -211,6 +213,16 @@ void gfx_panel(int x, int y, int w, int h, int r)
     if (n_scene < MAX_PANELS)
         scene[n_scene++] = (struct rect){ (int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h };
     gfx_box(x, y, w, h, r, C_PANEL, R_PANEL_EDGE);
+}
+
+int gfx_free(int x, int y, int w, int h)
+{
+    int ok = x >= 0 && y >= 0 && x + w <= gfx_w && y + h <= gfx_h;
+    for (int i = 0; i < n_scene; i++) {
+        const struct rect *p = &scene[i];
+        ok &= x + w <= p->x || p->x + p->w <= x || y + h <= p->y || p->y + p->h <= y;
+    }
+    return ok;
 }
 
 static int width(const struct font *f, const char *s)
@@ -433,19 +445,21 @@ uint32_t gfx_frame_time(uint32_t *at)
     return n;
 }
 
+/* The plane to draw is free once the last chain has run, its flip written, and the
+ * display has taken the plane flipped to (if shown; if not, a frame start since). */
+int gfx_ready(void)
+{
+    if (blit_running || flip_pending)
+        return 0;
+    return overlay_ctrl_enable_get() ? overlay_shown_buffer_get() == (uint32_t)shown_plane
+                                     : frame_events != flip_event;
+}
+
 void gfx_begin(void)
 {
-    /* The plane to draw is free once the last chain has run, its flip written, and the
-     * display has taken the plane flipped to (if shown; if not, a frame start since). */
     uint32_t end = deadline_ms(60);
     gfx_poll();
-    while (!time_after(end)) {
-        if (blit_running || flip_pending)
-            continue;
-        if (overlay_ctrl_enable_get() ? overlay_shown_buffer_get() == (uint32_t)shown_plane
-                                      : frame_events != flip_event)
-            break;
-    }
+    while (!gfx_ready() && !time_after(end)) {}
     n_scene = 0;
     overflow = 0;
     t_begin = UPTIME;
