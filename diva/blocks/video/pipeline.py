@@ -9,7 +9,8 @@ into `hr`. The settings are quasi-static and pass through plain synchronisers
 back the same way, so a read can tear while one changes.
 
 Frame buffers: three of `FRAME_STRIDE` words from `FRAME_BASE` (word addresses in the
-HyperRAM): 4 MiB up, clear of the CPU's data at the start.
+HyperRAM), the memory's last 3 MiB; the overlay's planes, 2 MiB each (1920 x 1080), are below
+them, and the CPU's data has the first MiB.
 
 The overlay: an indexed image (a byte a pixel, `ov_width` × `ov_height` packed, the first
 pixel in a word's low byte) in one of two planes of `OVERLAY_STRIDE` words from
@@ -39,12 +40,12 @@ from .stream import RawPixel, GreyPixel
 __all__ = ["VideoControl", "VideoPipeline", "FRAME_BASE", "FRAME_STRIDE", "OVERLAY_BASE",
            "OVERLAY_STRIDE", "OVERLAY_MAX_WIDTH"]
 
-FRAME_BASE = 0x100000
+FRAME_BASE = 0x140000
 FRAME_STRIDE = 0x40000
-OVERLAY_BASE = 0x080000
-OVERLAY_STRIDE = 0x40000
-OVERLAY_MAX_WIDTH = 1280
-OVERLAY_MAX_PIXELS = 1280 * 720
+OVERLAY_BASE = 0x040000
+OVERLAY_STRIDE = 0x80000
+OVERLAY_MAX_WIDTH = 1920
+OVERLAY_MAX_PIXELS = 1920 * 1080
 BURST = 128   # the controller's longest (tCSM); bursts are watermarked at this
 MAX_PIXELS = 640 * 512
 

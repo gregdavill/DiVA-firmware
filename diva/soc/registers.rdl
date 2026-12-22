@@ -186,7 +186,7 @@ addrmap registers {
         field {} buttons[7:4] = 0;
     } FwCtrl @ 0xC0;
     // The overlay: an indexed plane (a byte a pixel, packed) in HyperRAM, plane 0 at
-    // HYPERRAM_BASE + 0x200000, plane 1 a MiB above; drawn through a 256-entry ARGB palette
+    // HYPERRAM_BASE + 0x100000, plane 1 2 MiB above; drawn through a 256-entry ARGB palette
     // over the picture. `buffer` (the plane shown) is taken at the start of a frame.
     reg {
         default sw = rw;
@@ -195,7 +195,7 @@ addrmap registers {
     } OverlayCtrl @ 0xC4;
     reg {
         default sw = rw;
-        field {} width[10:0] = 0;      // ≤ 1280
+        field {} width[10:0] = 0;      // ≤ 1920
         field {} height[26:16] = 0;
     } OverlaySize @ 0xC8;
     reg {

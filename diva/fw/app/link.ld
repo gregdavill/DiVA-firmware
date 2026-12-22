@@ -6,7 +6,7 @@ ENTRY(_start)
 MEMORY {
     flash (rx)  : ORIGIN = 0x200C0000, LENGTH = 0x00740000
     fast  (rwx) : ORIGIN = 0x00001000, LENGTH = 0x00000800
-    ram   (rw)  : ORIGIN = 0x10000000, LENGTH = 0x00200000   /* below the overlay planes */
+    ram   (rw)  : ORIGIN = 0x10000000, LENGTH = 0x00100000   /* below the overlay planes */
 }
 ORIGIN_FLASH = ORIGIN(flash);
 
