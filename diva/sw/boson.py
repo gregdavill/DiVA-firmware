@@ -24,6 +24,8 @@ _UNESCAPED = {v: k for k, v in _ESCAPED.items()}
 FN = {
     "BOSON_GETCAMERASN": 0x00050002,
     "BOSON_GETCAMERAPN": 0x00050004,
+    "BOSON_GETSENSORSN": 0x00050006,
+    "BOSON_GETSENSORPN": 0x0005003F,
     "BOSON_RUNFFC": 0x00050007,
     "BOSON_GETSOFTWAREREV": 0x00050022,
     "TELEMETRY_SETSTATE": 0x00040001,
@@ -124,9 +126,12 @@ def main():
     if args.cmd == "info":
         sn = struct.unpack(">I", b.set("BOSON_GETCAMERASN"))[0]
         pn = b.set("BOSON_GETCAMERAPN").rstrip(b"\0").decode(errors="replace")
+        ssn = struct.unpack(">I", b.set("BOSON_GETSENSORSN"))[0]
+        spn = b.set("BOSON_GETSENSORPN").rstrip(b"\0").decode(errors="replace")
         rev = struct.unpack(">III", b.set("BOSON_GETSOFTWAREREV"))
         dvo = struct.unpack(">I", b.set("DVO_GETTYPE"))[0]
         print(f"serial {sn}  part {pn}  software {'.'.join(map(str, rev))}  dvo type {dvo}")
+        print(f"sensor serial {ssn}  part {spn}")
     elif args.cmd == "mono16":
         b.set("DVO_SETDISPLAYMODE", 0)
         b.set("TELEMETRY_SETSTATE", 0)

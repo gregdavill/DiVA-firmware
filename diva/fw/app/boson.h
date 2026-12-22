@@ -4,6 +4,8 @@
 
 #define BOSON_GETCAMERASN          0x00050002u
 #define BOSON_GETCAMERAPN          0x00050004u
+#define BOSON_GETSENSORSN          0x00050006u
+#define BOSON_GETSENSORPN          0x0005003Fu
 #define BOSON_RUNFFC               0x00050007u
 #define BOSON_SETFFCMODE           0x00050012u   /* 0: manual (on command), 1: automatic */
 #define BOSON_GETSOFTWAREREV       0x00050022u
@@ -43,9 +45,11 @@ void boson_telemetry(struct boson_telem *t);
 struct boson_info {
     uint32_t serial;
     char part[21];
+    uint32_t sensor_serial;     /* 0 and "" if it does not say */
+    char sensor_part[21];
     uint16_t width, height;
-    uint8_t ext_sync;
-    uint8_t telemetry;          /* a telemetry row at the top of each frame (TelemCtrl set) */           /* running from the display's frame pulses */
+    uint8_t ext_sync;           /* running from the display's frame pulses */
+    uint8_t telemetry;          /* a telemetry row at the top of each frame (TelemCtrl set) */
 };
 
 /* Find the camera (retrying for up to `timeout_ms`) and set it up for 16-bit output. */

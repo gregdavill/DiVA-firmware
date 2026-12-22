@@ -186,6 +186,18 @@ static int get_serial(uint8_t *buf, uint32_t n, uint32_t timeout_ms)
     return r;
 }
 
+/* A part number: 20 characters, NUL-padded. Returns its length. */
+static uint32_t get_part(uint32_t fn, char *out)
+{
+    uint8_t buf[32];
+    int r = boson_command(fn, 0, 0, buf, sizeof buf, 0);
+    uint32_t i = 0;
+    for (; r > 0 && i < 20 && i < (uint32_t)r && buf[i] >= 0x20 && buf[i] < 0x7F; i++)
+        out[i] = (char)buf[i];
+    out[i] = 0;
+    return i;
+}
+
 int boson_init(struct boson_info *info, uint32_t timeout_ms)
 {
     uint8_t buf[32];
@@ -223,11 +235,10 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
         return -1;
     }
     info->serial = get32(buf);
-    r = boson_command(BOSON_GETCAMERAPN, 0, 0, buf, sizeof buf, 0);
-    uint32_t i = 0;
-    for (; r > 0 && i < 20 && i < (uint32_t)r && buf[i] >= 0x20 && buf[i] < 0x7F; i++)
-        info->part[i] = (char)buf[i];
-    info->part[i] = 0;
+    uint32_t i = get_part(BOSON_GETCAMERAPN, info->part);
+    get_part(BOSON_GETSENSORPN, info->sensor_part);
+    r = boson_command(BOSON_GETSENSORSN, 0, 0, buf, sizeof buf, 0);
+    info->sensor_serial = r >= 4 ? get32(buf) : 0;
     /* Part numbers 20320... and 20640...: the sensor's width. */
     int big = i >= 5 && info->part[2] == '6' && info->part[3] == '4' && info->part[4] == '0';
     info->width = big ? 640 : 320;
