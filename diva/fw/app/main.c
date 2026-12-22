@@ -30,21 +30,28 @@
 
 volatile uint32_t ticks;
 
-/* The output modes: CEA-861 720p at 74.25 MHz (the lower rates by a longer front porch, so
- * one pixel clock serves all of them), and VESA 800x600 at 40 MHz where the pixel clock is
+/* The output modes: CEA-861 720p at 74.32 MHz (the lower rates by a longer front porch, so
+ * one pixel clock serves all of them), and VESA 800x600 at 39.72 MHz where the pixel clock is
  * the NCO's (Features.nco). `inc` is its NcoInc: pclk * 5 / 16 / 180 MHz * 2^32. */
 struct output {
     uint16_t h[4], v[4];        /* active, front porch, sync, back porch */
     uint32_t inc;
 };
-#define INC_74M25 553648128u
+/* The NCO's edges are up to half a cycle of 180 MHz off, in a pattern that depends on the fraction
+ * of it: the PLL filters that only if it repeats quickly, so these are simple fractions.
+ *   720p     4/31: 74.32 MHz pixels, 60.06 Hz
+ *   800x600  2/29: no pattern (14.5 cycles), 39.72 MHz, 59.90 Hz
+ * Both stay within what a Boson in external sync can follow. The rasters are the standards'
+ * exactly, as some displays reject any other. */
+#define INC_720P    554189329u
+#define INC_800X600 296204641u
 static const struct output OUTPUTS[N_MODES] = {
-    { { 1280,  110, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
-    { { 1280,  440, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
-    { { 1280, 1760, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
-    { { 1280, 2420, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
-    { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, INC_74M25 },
-    { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, 298261618u },
+    { { 1280,  110, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
+    { { 1280,  440, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
+    { { 1280, 1760, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
+    { { 1280, 2420, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
+    { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
+    { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, INC_800X600 },
 };
 static const char *const AUTO_NAMES[N_MODES] = {
     "Auto: 720p 60", "Auto: 720p 50", "Auto: 720p 30", "Auto: 720p 25", "Auto: 720p 24",
