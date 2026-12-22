@@ -31,7 +31,16 @@ agc-test: test/agc_sim.c app/agc.c $(HDR)
 	$(HOSTCC) -O2 -Wall -Wextra -std=c11 -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) \
 	    test/agc_sim.c app/agc.c -o $(BUILD)/agc_sim
 	$(BUILD)/agc_sim
-.PHONY: agc-test
+
+# An EDID file through the parser, and the poller against a simulated display.
+EDID_CFLAGS := -O1 -g -Wall -Wextra -std=c11 -fsanitize=undefined \
+               -fno-sanitize-recover=all -Iapp -Itest/stub
+edid-test: $(BUILD)/edid_test $(BUILD)/display_test
+$(BUILD)/edid_test: test/edid_test.c app/edid.c app/edid.h
+	$(HOSTCC) $(EDID_CFLAGS) test/edid_test.c app/edid.c -o $@
+$(BUILD)/display_test: test/display_test.c app/display.c app/edid.c app/display.h app/edid.h app/i2c.h
+	$(HOSTCC) $(EDID_CFLAGS) test/display_test.c app/display.c app/edid.c -o $@
+.PHONY: agc-test edid-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py
