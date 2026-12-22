@@ -300,14 +300,13 @@ class VideoPipeline(wiring.Component):
         m.submodules.overlay = ov = DomainRenamer({"sync": "sclk", "cpu": "sync",
                                                    "fill": "hr"})(
             Compositor(self.timing, palette_domain="cpu", fill_domain="fill",
-                       max_width=OVERLAY_MAX_WIDTH, indexed=True))
+                       max_width=OVERLAY_MAX_WIDTH))
         m.d.comb += [
             ov.g.valid.eq(ov_fifo.r_rdy), ov.g.payload.eq(ov_fifo.r_data),
             ov_fifo.r_en.eq(ov.g.ready),
             ov.i.eq(comp.o), self.raster_o.eq(ov.o), ov.raster.eq(self.raster),
             ov.enable.eq(px["ov_enable"]), ov.width.eq(px["ov_width"]),
             ov.height.eq(px["ov_height"]), ov.x0.eq(px["ov_x0"]), ov.y0.eq(px["ov_y0"]),
-            ov.scale.eq(1),
             ov.fill_width.eq(hr["ov_width"]), ov.fill_height.eq(hr["ov_height"]),
             ov.fill_start.eq(ov_reader.request),
             ov.pal_we.eq(c.ov_pal_we), ov.pal_addr.eq(c.ov_pal_addr),

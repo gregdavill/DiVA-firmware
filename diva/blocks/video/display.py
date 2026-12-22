@@ -144,24 +144,18 @@ def _from_gray(m, domain, g, name):
 
 
 class Compositor(wiring.Component):
-    """Fills a two-line buffer from the grey stream (in `fill`, the memory's domain) and draws
-    it in the raster (in `sync`, the pixel stream's). The line buffer is the crossing: the two
-    sides exchange only line counts, Gray coded -- lines filled, and the line on show -- so
-    each side sees the other's late, which only makes it more careful.
+    """The overlay. Fills a two-line buffer from the stream of palette indices (in `fill`, the
+    memory's domain) and draws it over the raster (in `sync`, the pixel stream's), through a
+    palette of 256 ARGB colours (`pal_data` = 0xAARRGGBB; alpha 255 opaque, 0 transparent). A
+    late line is not drawn. The line buffer is the crossing: the two sides exchange only line
+    counts, Gray coded -- lines filled, and the line on show -- so each side sees the other's
+    late, which only makes it more careful."""
 
-    `indexed`: an overlay. The line buffer holds the stream's values as indices, and the
-    display side looks them up in a palette of 256 ARGB colours (alpha 255 opaque, 0
-    transparent), blended over the raster; a late line is not drawn. The palette is then
-    written as `pal_data` = 0xAARRGGBB."""
+    LATENCY = 8
 
-    LATE_COLOUR = (0xff, 0x00, 0xff)
-
-    def __init__(self, timing, *, palette_domain="cpu", fill_domain="fill", max_width=1024,
-                 indexed=False):
+    def __init__(self, timing, *, palette_domain="cpu", fill_domain="fill", max_width=1024):
         self.timing = timing
         self.MAX_WIDTH = max_width
-        self.indexed = indexed
-        self.LATENCY = 8 if indexed else 3
         self._aw = (max_width - 1).bit_length()
         self._pal_domain = palette_domain
         self._fill = fill_domain
@@ -180,7 +174,6 @@ class Compositor(wiring.Component):
             "height":   In(range(1025)),
             "x0":       In(12),
             "y0":       In(12),
-            "scale":    In(2),                   # 1 or 2 (0 is taken as 1)
             # The fill domain's own copies of the frame size.
             "fill_width":  In(range(self.MAX_WIDTH + 1)),
             "fill_height": In(range(1025)),
@@ -188,7 +181,7 @@ class Compositor(wiring.Component):
             # The palette's write port, in `palette_domain`.
             "pal_we":   In(1),
             "pal_addr": In(8),
-            "pal_data": In(32 if indexed else 24),
+            "pal_data": In(32),
             # Counters (frames and late in `sync`, restarts in the fill domain).
             "frames":   Out(16),                 # frames drawn whole
             "late":     Out(16),                 # lines drawn late
@@ -200,29 +193,14 @@ class Compositor(wiring.Component):
         t = self.timing
         i, g = self.i, self.g
         fd = self._fill
-        scale_m1 = Signal()
-        m.d.comb += scale_m1.eq(self.scale == 2)
 
-        # The palette is applied as lines are filled, so the line buffer holds colours and the
-        # fast side only reads it.
+        # Indices in the line buffer; the palette on the display side.
         aw = self._aw
-        if self.indexed:
-            # Indices in the line buffer; the palette on the display side.
-            m.submodules.lines = lines = BlockRAM(8, w_domain=fd, r_domain="sync",
-                                                  depth=2 << aw)
-            m.submodules.palette = pal = BlockRAM(32, w_domain=self._pal_domain,
-                                                  r_domain="sync", depth=1024)
-            m.d.comb += [pal.w_en.eq(self.pal_we), pal.w_addr.eq(self.pal_addr),
-                         pal.w_data.eq(self.pal_data)]
-        else:
-            m.submodules.lines = lines = BlockRAM(24, w_domain=fd, r_domain="sync",
-                                                  depth=2 << aw)
-            m.submodules.palette = pal = Memory(shape=24, depth=256,
-                                                init=[n * 0x010101 for n in range(256)])
-            pw = pal.write_port(domain=self._pal_domain)
-            pr = pal.read_port(domain=fd)
-            m.d.comb += [pw.en.eq(self.pal_we), pw.addr.eq(self.pal_addr),
-                         pw.data.eq(self.pal_data)]
+        m.submodules.lines = lines = BlockRAM(8, w_domain=fd, r_domain="sync", depth=2 << aw)
+        m.submodules.palette = pal = BlockRAM(32, w_domain=self._pal_domain, r_domain="sync",
+                                              depth=1024)
+        m.d.comb += [pal.w_en.eq(self.pal_we), pal.w_addr.eq(self.pal_addr),
+                     pal.w_data.eq(self.pal_data)]
 
         # --- Line counts across: filled (fill → display), shown (display → fill).
         filled = Signal(11)               # source lines in the buffer, this frame
@@ -263,7 +241,6 @@ class Compositor(wiring.Component):
         m.d.comb += self.request.eq(step & last_active & self.enable)
 
         v_in = Signal()
-        v_rep = Signal()
         h_in = Signal()
         sx = Signal(range(self.MAX_WIDTH + 1))
         late_line = Signal()
@@ -280,32 +257,29 @@ class Compositor(wiring.Component):
 
         with m.If(step):
             with m.If(last_active):
-                m.d.sync += [v_in.eq(0), disp_line.eq(0), v_rep.eq(0)]
+                m.d.sync += [v_in.eq(0), disp_line.eq(0)]
                 # A window reaching the raster's last line ends here.
-                with m.If(v_in & last_line & (v_rep == scale_m1) & ~late_line):
+                with m.If(v_in & last_line & ~late_line):
                     m.d.sync += self.frames.eq(self.frames + 1)
             with m.Elif(~v_in & next_top):
-                m.d.sync += [v_in.eq(1), disp_line.eq(0), v_rep.eq(0), late_line.eq(~first_ready)]
+                m.d.sync += [v_in.eq(1), disp_line.eq(0), late_line.eq(~first_ready)]
                 with m.If(~first_ready):
                     m.d.sync += self.late.eq(self.late + 1)
             with m.Elif(v_in):
-                with m.If(v_rep != scale_m1):
-                    m.d.sync += v_rep.eq(v_rep + 1)
-                with m.Elif(last_line):
+                with m.If(last_line):
                     m.d.sync += v_in.eq(0)
                     with m.If(~late_line):
                         m.d.sync += self.frames.eq(self.frames + 1)
                 with m.Else():
-                    m.d.sync += [disp_line.eq(disp_line + 1), v_rep.eq(0),
+                    m.d.sync += [disp_line.eq(disp_line + 1),
                                  late_line.eq(~next_ready)]
                     with m.If(~next_ready):
                         m.d.sync += self.late.eq(self.late + 1)
 
-        # Horizontally: `sx` is the source pixel of the next strobe once in the window, `half`
-        # set when that strobe repeats it (scale 2). The compares are registered between
-        # strobes (at least two cycles apart, the raster's fields holding): `next_x0` says the
-        # next pixel is the window's first, `sx_last` that `sx` is the line's last source pixel.
-        half = Signal()
+        # Horizontally: `sx` is the source pixel of the next strobe once in the window. The compares are
+        # registered between strobes (at least two cycles apart, the raster's fields holding):
+        # `next_x0` says the next pixel is the window's first, `sx_last` that `sx` is the line's
+        # last source pixel.
         x0_prev = Signal(12)
         next_x0 = Signal()
         sx_last = Signal()
@@ -322,12 +296,9 @@ class Compositor(wiring.Component):
         cur_last = Mux(h_in, sx_last, width_1)
         with m.If(i.valid):
             with m.If(~i.de):
-                m.d.sync += [h_in.eq(0), half.eq(0)]
+                m.d.sync += h_in.eq(0)
             with m.Elif(cur_in):
-                with m.If(scale_m1 & ~Mux(h_in, half, 0)):
-                    m.d.sync += [h_in.eq(1), half.eq(1), sx.eq(cur_sx)]
-                with m.Else():
-                    m.d.sync += [h_in.eq(~cur_last), half.eq(0), sx.eq(cur_sx + 1)]
+                m.d.sync += [h_in.eq(~cur_last), sx.eq(cur_sx + 1)]
         m.d.comb += lines.r_addr.eq(Cat(cur_sx[:aw], disp_line[0]))
         in_win = cur_in & v_in
 
@@ -338,19 +309,9 @@ class Compositor(wiring.Component):
         room = Signal()
         m.d[fd] += room.eq(fill_on & (filled < self.fill_height) & (filled <= disp_f + 1))
         px = g.payload
-        # A pixel taken looks up its colour, which is written a cycle later.
         wr_en = Signal()
         wr_addr = Signal(aw + 1)
-        wr_en_d = Signal()
-        wr_addr_d = Signal(aw + 1)
-        m.d[fd] += [wr_en_d.eq(wr_en), wr_addr_d.eq(wr_addr)]
-        m.d.comb += [lines.w_en.eq(wr_en_d), lines.w_addr.eq(wr_addr_d)]
-        if self.indexed:
-            value_d = Signal(8)
-            m.d[fd] += value_d.eq(px.value)
-            m.d.comb += lines.w_data.eq(value_d)
-        else:
-            m.d.comb += [pr.addr.eq(px.value), lines.w_data.eq(pr.data)]
+        m.d[fd] += [lines.w_en.eq(wr_en), lines.w_addr.eq(wr_addr), lines.w_data.eq(px.value)]
         with m.If(self.fill_start):
             m.d[fd] += [fill_on.eq(0), filled.eq(0), room.eq(0)]
         # Before a frame's `first`, pixels are discarded; a `first` is taken at any time.
@@ -370,24 +331,7 @@ class Compositor(wiring.Component):
                 with m.Else():
                     m.d[fd] += fill_x.eq(fill_x + 1)
 
-        if self.indexed:
-            self._blend(m, lines, pal, in_win, late_line)
-            return m
-
-        # --- Output: line buffer, register, colour.
-        pipe = [Signal(PixelLayout(), name=f"s{n}") for n in range(2)]
-        win = [Signal(name=f"win{n}") for n in range(2)]
-        late = [Signal(name=f"late{n}") for n in range(2)]
-        m.d.sync += [pipe[0].eq(i), win[0].eq(in_win), late[0].eq(late_line),
-                     pipe[1].eq(pipe[0]), win[1].eq(win[0]), late[1].eq(late[0])]
-        rgb = lines.r_data                    # registered in the RAM: two cycles
-        m.d.sync += self.o.eq(pipe[1])
-        with m.If(win[1]):
-            with m.If(late[1]):
-                r, gg, b = self.LATE_COLOUR
-                m.d.sync += [self.o.r.eq(r), self.o.g.eq(gg), self.o.b.eq(b)]
-            with m.Else():
-                m.d.sync += [self.o.r.eq(rgb[16:]), self.o.g.eq(rgb[8:16]), self.o.b.eq(rgb[:8])]
+        self._blend(m, lines, pal, in_win, late_line)
         return m
 
     def _blend(self, m, lines, pal, in_win, late_line):

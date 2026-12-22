@@ -90,9 +90,9 @@ TIMING = VideoTiming("small", 1e6, 24, 2, 2, 4, 16, 1, 1, 2)
 
 
 class Raster(Elaboratable):
-    def __init__(self, bg=None, **kwargs):
+    def __init__(self, bg):
         self.gen = TimingGenerator(TIMING)
-        self.comp = Compositor(TIMING, palette_domain="sync", fill_domain="sync", **kwargs)
+        self.comp = Compositor(TIMING, palette_domain="sync", fill_domain="sync")
         self.bg = bg
 
     def elaborate(self, platform):
@@ -103,9 +103,8 @@ class Raster(Elaboratable):
         m.d.sync += phase.eq(Mux(phase == 4, 0, phase + 1))
         m.d.comb += self.gen.ce.eq((phase == 0) | (phase == 2))   # 2 pixels in 5 cycles
         m.d.sync += self.comp.i.eq(self.gen.out)    # a stage, as ColourBars adds (valid too)
-        if self.bg:
-            m.d.sync += [self.comp.i.r.eq(self.bg[0]), self.comp.i.g.eq(self.bg[1]),
-                         self.comp.i.b.eq(self.bg[2])]
+        m.d.sync += [self.comp.i.r.eq(self.bg[0]), self.comp.i.g.eq(self.bg[1]),
+                     self.comp.i.b.eq(self.bg[2])]
         c = self.comp
         m.d.comb += [c.fill_start.eq(c.request), c.fill_width.eq(c.width),
                      c.fill_height.eq(c.height)]
@@ -128,18 +127,15 @@ def blend(v, under):
     return tuple(u + (((f - u) * a) >> 8) for f, u in zip(fg, under))
 
 
-@pytest.mark.parametrize("scale,indexed,place", [(1, False, None), (2, False, None),
-                                                 (1, True, None), (1, True, "origin"),
-                                                 (2, False, "origin"), (1, True, "bottom"),
-                                                 (2, False, "bottom")])
-def test_compositor(scale, indexed, place):
+@pytest.mark.parametrize("place", [None, "origin", "bottom"])
+def test_compositor(place):
     W, H, X0, Y0 = 8, 6, 4, 2
     if place == "origin":
         X0, Y0 = 0, 0
     elif place == "bottom":            # the window's last line is the raster's
-        X0, Y0 = 24 - W * scale, TIMING.v_active - H * scale
+        X0, Y0 = 24 - W, TIMING.v_active - H
     BG = (10, 200, 77)
-    dut = Raster(bg=BG if indexed else None, indexed=indexed)
+    dut = Raster(BG)
     c = dut.comp
     sim = Simulator(dut)
     sim.add_clock(1e-6)
@@ -164,26 +160,24 @@ def test_compositor(scale, indexed, place):
         cur = {}
         async for _, _, o in ctx.tick().sample(c.o):
             if o.valid and o.de:
-                cur[(o.x, o.y)] = (o.r, o.g, o.b) if indexed else o.r
+                cur[(o.x, o.y)] = (o.r, o.g, o.b)
                 if o.x == TIMING.h_active - 1 and o.y == TIMING.v_active - 1:
                     frames_out.append(cur)
                     cur = {}
     sim.add_process(sink)
 
     async def tb(ctx):
-        if indexed:
-            for v in range(256):
-                ctx.set(c.pal_we, 1)
-                ctx.set(c.pal_addr, v)
-                ctx.set(c.pal_data, argb(v))
-                await ctx.tick()
-            ctx.set(c.pal_we, 0)
+        for v in range(256):
+            ctx.set(c.pal_we, 1)
+            ctx.set(c.pal_addr, v)
+            ctx.set(c.pal_data, argb(v))
+            await ctx.tick()
+        ctx.set(c.pal_we, 0)
         ctx.set(c.enable, 1)
         ctx.set(c.width, W)
         ctx.set(c.height, H)
         ctx.set(c.x0, X0)
         ctx.set(c.y0, Y0)
-        ctx.set(c.scale, scale)
         frame = TIMING.h_total * TIMING.v_total * 5 // 2
         await ctx.tick().repeat(frame + 50)
         late = ctx.get(c.late)        # the first frame: nothing had been requested yet
@@ -195,13 +189,10 @@ def test_compositor(scale, indexed, place):
     sim.add_testbench(tb)
     sim.run()
 
-    # The first frame is drawn before any was sent (late, magenta); the later ones are whole.
+    # The first frame is drawn before any was sent (late); the later ones are whole.
     assert len(frames_out) >= 3
     for f in frames_out[1:]:
         for (x, y), r in f.items():
-            inside = X0 <= x < X0 + W * scale and Y0 <= y < Y0 + H * scale
-            if indexed:
-                want = blend(value(x - X0, y - Y0), BG) if inside else BG
-            else:
-                want = value((x - X0) // scale, (y - Y0) // scale) if inside else 0
+            inside = X0 <= x < X0 + W and Y0 <= y < Y0 + H
+            want = blend(value(x - X0, y - Y0), BG) if inside else BG
             assert r == want, (x, y, r, want)
