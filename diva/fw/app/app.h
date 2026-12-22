@@ -5,8 +5,9 @@
 
 /* The picture's size on the output (video_setup in main.c). */
 enum { SCALE_1TO1, SCALE_INTEGER, SCALE_FIT, SCALE_FILL, SCALE_STRETCH, N_SCALE };
-/* The status readout: none, a panel at the top left, or a bar along the top or bottom. */
-enum { STATUS_OFF, STATUS_PANEL, STATUS_TOP, STATUS_BOTTOM, N_STATUS };
+/* The status readout: none, a panel at the top left, a bar along the top or bottom, or the
+ * output's and the sync's details (a panel). */
+enum { STATUS_OFF, STATUS_PANEL, STATUS_TOP, STATUS_BOTTOM, STATUS_DEBUG, N_STATUS };
 /* Flat field corrections: by the camera's own rules, never (but from the menu), at a fixed
  * interval, or when the sensor's temperature has moved since the last. */
 enum { FFC_CAMERA, FFC_OFF, FFC_1MIN, FFC_5MIN, FFC_15MIN, FFC_HALF_C, FFC_1C, FFC_2C, N_FFC };
@@ -41,7 +42,14 @@ void app_apply_ffc(void);
 int32_t app_ffc_age_s(void);
 void app_apply_averager(void);
 void app_apply_sync(void);              /* sync pulses to suit the averager and rate */
-uint32_t app_display_mhz(void);          /* the output's frame rate, mHz */
+/* The output's clocks and rates as set: from the raster registers and NcoInc. */
+uint32_t app_nco_hz(void);               /* the NCO's frequency; 0 if this build has none */
+uint32_t app_pixel_hz(void);
+uint32_t app_line_hz(void);
+uint32_t app_display_mhz(void);          /* the frame rate, mHz */
+/* The rates as measured; 0 until known. */
+uint32_t app_measured_mhz(void);         /* the output's frames against the system clock, mHz */
+uint32_t app_camera_hz(void);            /* the camera core's frames, from its telemetry */
 void app_apply_debug(void);
 void app_run_ffc(void);
 void app_settings_done(void);      /* an edit is finished: save the settings if they changed */

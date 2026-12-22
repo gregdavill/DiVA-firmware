@@ -36,6 +36,8 @@ void gfx_resize(int w, int h);
 void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */
 uint32_t gfx_frames(void);
+/* The same, with the time (UPTIME) of the last one. */
+uint32_t gfx_frame_time(uint32_t *at);
 void gfx_begin(void);
 void gfx_end(void);
 

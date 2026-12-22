@@ -26,7 +26,7 @@ static const struct settings DEFAULTS = {
 };
 
 const char *const SCALE_NAMES[N_SCALE] = { "1:1", "Integer", "Fit", "Fill", "Stretch" };
-const char *const STATUS_NAMES[N_STATUS] = { "Off", "Panel", "Top bar", "Bottom bar" };
+const char *const STATUS_NAMES[N_STATUS] = { "Off", "Panel", "Top bar", "Bottom bar", "Debug" };
 const char *const FFC_NAMES[N_FFC] = {
     "Camera", "Off", "Every 1 min", "Every 5 min", "Every 15 min",
     "At 0.5" SYM_DEGREE "C", "At 1" SYM_DEGREE "C", "At 2" SYM_DEGREE "C",
@@ -158,6 +158,7 @@ static void video_setup(void)
 
 /* The raster changed (here or from the host): the overlay, the picture and the sync to suit. */
 static uint32_t raster_seen;
+static void measure_reset(void);
 static void raster_changed(void)
 {
     raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
@@ -165,6 +166,7 @@ static void raster_changed(void)
     if (!fw_ctrl_host_get())
         video_setup();
     app_apply_sync();
+    measure_reset();
     ui_reset_counts();
     ui_init();
 }
@@ -186,6 +188,7 @@ static uint32_t now_ms(void) { return ticks * 10u; }
 static uint32_t ffc_seen_frame, ffc_seen_ms, ffc_asked_ms, ffc_poll_ms;
 static int ffc_seen;
 static uint32_t rate_frame, rate_ms, rate_hz = 60;   /* the camera core's frame rate */
+static int rate_known;
 
 void app_apply_ffc(void)
 {
@@ -217,8 +220,10 @@ static void ffc_poll(void)
         boson_telemetry(&t);
         if (now - rate_ms >= 2000) {
             uint32_t df = t.frame - rate_frame;
-            if (rate_ms && df > 10 && df < 1000)
+            if (rate_ms && df > 10 && df < 1000) {
                 rate_hz = (df * 1000 + (now - rate_ms) / 2) / (now - rate_ms);
+                rate_known = 1;
+            }
             rate_frame = t.frame;
             rate_ms = now;
         }
@@ -254,17 +259,61 @@ void app_apply_averager(void)
     app_apply_sync();
 }
 
-/* The output's frame rate in mHz, from the raster registers and the pixel clock: NcoInc's,
- * or the built 74.25 MHz. */
-uint32_t app_display_mhz(void)
+/* a / b in thousandths, without a 64-bit divide: b up to 4.29 million. */
+static uint32_t milli(uint32_t a, uint32_t b) { return b ? a / b * 1000u + a % b * 1000u / b : 0; }
+
+/* inc / 2^32 of `hz`, rounded. */
+static uint32_t nco_of(uint32_t hz)
 {
-    uint32_t khz = (FEATURES & FEATURES_NCO_MASK) ? (NCO_INC >> 13) * 1125u / 1024u : 74250u;
-    uint32_t h = raster_h0_active_get() + raster_h0_front_get() + raster_h1_sync_get()
-                 + raster_h1_back_get();
-    uint32_t v = raster_v0_active_get() + raster_v0_front_get() + raster_v1_sync_get()
-                 + raster_v1_back_get();
-    return khz * 1000u / h * 1000u / v;  /* the line rate first: 32-bit, no 64-bit divide */
+    return (uint32_t)(((uint64_t)NCO_INC * hz + 0x80000000u) >> 32);
 }
+
+/* The NCO runs from 180 MHz; the video PLL makes the pixel clock 16 / 5 of it. Without one the
+ * pixel clock is the built 74.25 MHz. */
+uint32_t app_nco_hz(void) { return (FEATURES & FEATURES_NCO_MASK) ? nco_of(180000000u) : 0; }
+uint32_t app_pixel_hz(void)
+{
+    return (FEATURES & FEATURES_NCO_MASK) ? nco_of(576000000u) : 74250000u;
+}
+
+static uint32_t h_total(void)
+{
+    return raster_h0_active_get() + raster_h0_front_get() + raster_h1_sync_get()
+           + raster_h1_back_get();
+}
+
+static uint32_t v_total(void)
+{
+    return raster_v0_active_get() + raster_v0_front_get() + raster_v1_sync_get()
+           + raster_v1_back_get();
+}
+
+uint32_t app_line_hz(void) { uint32_t h = h_total(); return h ? app_pixel_hz() / h : 0; }
+uint32_t app_display_mhz(void) { return milli(app_pixel_hz(), h_total() * v_total()); }
+
+/* The output's frame rate measured: the frame interrupts of about a second against UPTIME. */
+static uint32_t meas_frame, meas_at, meas_mhz;
+static int meas_on;
+
+static void measure_reset(void) { meas_on = 0; meas_mhz = 0; }
+
+static void measure_poll(void)
+{
+    uint32_t at, n = gfx_frame_time(&at);
+    if (!meas_on) {
+        meas_on = 1;
+    } else {
+        uint32_t dt = at - meas_at, df = n - meas_frame;
+        if (dt < SYNC_HZ || !df)
+            return;
+        meas_mhz = milli(SYNC_HZ, (dt + df / 2) / df);
+    }
+    meas_frame = n;
+    meas_at = at;
+}
+
+uint32_t app_measured_mhz(void) { return meas_mhz; }
+uint32_t app_camera_hz(void) { return rate_known ? rate_hz : 0; }
 
 /* The averaging core takes every other sync pulse: two a frame keep it at our rate, where
  * that stays within the camera's limit (60.4 Hz; closer pulses are ignored). */
@@ -325,6 +374,8 @@ int main(void)
             settings_save(&settings);
     }
     saved = settings;
+    if (settings.status >= N_STATUS)
+        settings.status = STATUS_OFF;
 
     raster_setup();
     gfx_init();
@@ -378,6 +429,7 @@ int main(void)
             agc_frame();
             ffc_poll();
         }
+        measure_poll();
         ui_poll();
     }
 }

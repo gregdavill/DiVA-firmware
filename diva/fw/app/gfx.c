@@ -6,7 +6,7 @@
 
 #define MAX_PANELS 8
 #define MAX_R 12
-#define MAX_DESC 512
+#define MAX_DESC 1024        /* the debug panel with the menu is ~550 */
 
 /* The blitter's descriptor (blocks/video/blitter.py): byte offsets in the HyperRAM. */
 struct blit { uint32_t next, ctrl, dst, src, size, strides, value, unused; };
@@ -43,7 +43,7 @@ static uint16_t corner_off[MAX_R + 1];
 static volatile int blit_running;
 static volatile uint32_t flip_ctrl;
 static volatile int flip_pending;
-static volatile uint32_t frame_events, flip_event = ~0u;
+static volatile uint32_t frame_events, frame_at, flip_event = ~0u;
 
 /* The last scene's times, in CPU cycles: laid out (gfx_begin to gfx_end), and drawn (the
  * blitter's run); with its descriptors. For host tools, by symbol. */
@@ -350,8 +350,10 @@ void gfx_resize(int w, int h)
 
 void gfx_irq(uint32_t pending)
 {
-    if (pending & IRQ_PENDING_FRAME_MASK)
+    if (pending & IRQ_PENDING_FRAME_MASK) {
+        frame_at = UPTIME;
         frame_events++;
+    }
     if (pending & IRQ_PENDING_BLIT_MASK) {
         blit_running = 0;
         gfx_blit_cycles = UPTIME - t_run;
@@ -364,6 +366,16 @@ void gfx_irq(uint32_t pending)
 }
 
 uint32_t gfx_frames(void) { return frame_events; }
+
+uint32_t gfx_frame_time(uint32_t *at)
+{
+    uint32_t n;
+    do {
+        n = frame_events;
+        *at = frame_at;
+    } while (n != frame_events);
+    return n;
+}
 
 void gfx_begin(void)
 {

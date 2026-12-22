@@ -40,7 +40,7 @@ static uint32_t menu_deadline;
 static const char *toast_msg;
 static uint32_t toast_num, toast_until;
 static int toast_on;
-static uint32_t status_frame;
+static uint32_t status_frame, debug_drawn;
 
 #define MENU_IDLE_MS 20000u
 
@@ -128,7 +128,7 @@ static void draw_menu(void)
 {
     int h = TITLE_H + (int)N_ITEMS * ROW_H + FOOT_H;
     int x = (gfx_w - MENU_W) / 2, y = (gfx_h - h) / 2;
-    if (settings.status == STATUS_PANEL && x < STATUS_RIGHT + 16)
+    if ((settings.status == STATUS_PANEL || settings.status == STATUS_DEBUG) && x < STATUS_RIGHT + 16)
         x = STATUS_RIGHT + 16;                /* beside the status panel (panels never overlap) */
     gfx_panel(x, y, MENU_W, h, 8);
     gfx_text(x + PAD, y + 11, "Settings", R_TEXT);
@@ -240,23 +240,82 @@ static char *fmt_dk(char *buf, uint32_t dk)
     return buf;
 }
 
+/* `v` with `places` decimals (its last digits), then `unit`: 74250 as "74.250 MHz". */
+static char *fmt_fixed(char *buf, uint32_t v, int places, const char *unit)
+{
+    uint32_t one = 1;
+    for (int i = 0; i < places; i++)
+        one *= 10;
+    char frac[12];
+    uint32_t f = v % one;
+    frac[0] = '.';
+    for (int i = places; i > 0; i--, f /= 10)
+        frac[i] = (char)('0' + f % 10);
+    frac[places ? places + 1 : 0] = 0;
+    put(put(gfx_fmt_num(buf, v / one), frac), unit);
+    return buf;
+}
+
+/* Numbers with `sep` between: "110 / 40 / 220". */
+static char *fmt_list(char *buf, const char *sep, const uint32_t *v, int n)
+{
+    char num[12];
+    buf[0] = 0;
+    for (int i = 0; i < n; i++) {
+        if (i)
+            put(buf, sep);
+        put(buf, gfx_fmt_num(num, v[i]));
+    }
+    return buf;
+}
+
+static char *fmt_hex(char *buf, uint32_t v)
+{
+    buf[0] = '0';
+    buf[1] = 'x';
+    for (int i = 0; i < 8; i++)
+        buf[2 + i] = "0123456789abcdef"[(v >> (28 - 4 * i)) & 15u];
+    buf[10] = 0;
+    return buf;
+}
+
+static const char *camera_name(void)
+{
+    return !have_camera ? "none" : camera.width == 640 ? "Boson 640"
+         : camera.width == 320 ? "Boson 320" : "bad size";
+}
+
+static uint8_t camera_ramp(void)
+{
+    return have_camera && (camera.width == 640 || camera.width == 320) ? R_GOOD : R_WARN;
+}
+
+/* The external sync's rate: a pulse a frame, or two (the averager's, app_apply_sync). */
+static const char *fmt_sync(char *buf)
+{
+    if (!have_camera || !camera.ext_sync)
+        return "off";
+    return fmt_fixed(buf, app_display_mhz() * (boson_ctrl_double_rate_get() ? 2 : 1), 3, " Hz");
+}
+
 /* The readouts: a label, and a value (text, or a number) in a ramp. */
 struct readout {
     const char *label, *text;
     uint32_t num;
     uint8_t ramp;
 };
-#define MAX_READOUTS 12
+#define MAX_READOUTS 21      /* what fits above a notice at 800x600 */
+#define N_BUFS 20
+#define ADD(l, t, v, c) (r[n] = (struct readout){ (l), (t), (v), (c) }, n++)
 
 static int readouts(struct readout *r, char bufs[][28], int bar)
 {
     int n = 0;
     int telem = have_camera && camera.telemetry;
-#define ADD(l, t, v, c) (r[n] = (struct readout){ (l), (t), (v), (c) }, n++)
     if (!bar || !have_camera)
-        ADD("Camera", have_camera ? (camera.width == 640 ? (camera.ext_sync ? "Boson 640, synced" : "Boson 640")
-                                                        : (camera.ext_sync ? "Boson 320, synced" : "Boson 320"))
-                                  : "none", 0, have_camera ? R_GOOD : R_WARN);
+        ADD("Camera", camera_name(), 0, camera_ramp());
+    if (have_camera)
+        ADD("Synced to", fmt_sync(bufs[6]), 0, R_TEXT);
     ADD(bar ? "Display" : "Display frame", 0, gfx_frames(), R_TEXT);
     if (telem) {
         struct boson_telem t;
@@ -293,18 +352,67 @@ static int readouts(struct readout *r, char bufs[][28], int bar)
         ADD("Range low", 0, a->lo, R_TEXT);
         ADD("Range high", 0, a->hi, R_TEXT);
     }
-#undef ADD
     return n;
 }
+
+/* The output's frame, its clocks, and what the camera is synced to: "set" from the registers,
+ * "measured" from the frame interrupts and the camera's telemetry. */
+static int debug_readouts(struct readout *r, char bufs[][28])
+{
+    int n = 0, b = 0;
+    uint32_t h[] = { raster_h0_active_get(), raster_h0_front_get(), raster_h1_sync_get(),
+                     raster_h1_back_get() };
+    uint32_t v[] = { raster_v0_active_get(), raster_v0_front_get(), raster_v1_sync_get(),
+                     raster_v1_back_get() };
+    uint32_t active[] = { h[0], v[0] };
+    uint32_t total[] = { h[0] + h[1] + h[2] + h[3], v[0] + v[1] + v[2] + v[3] };
+    uint32_t drawn[] = { scale_out_out_w_get(), scale_out_out_h_get() };
+    uint32_t at[] = { video_window_x0_get(), video_window_y0_get() };
+    ADD("Active", fmt_list(bufs[b++], " x ", active, 2), 0, R_TEXT);
+    ADD("Total", fmt_list(bufs[b++], " x ", total, 2), 0, R_TEXT);
+    ADD("H front/sync/back", fmt_list(bufs[b++], "/", h + 1, 3), 0, R_TEXT);
+    ADD("V front/sync/back", fmt_list(bufs[b++], "/", v + 1, 3), 0, R_TEXT);
+    bufs[b][0] = 0;
+    put(put(bufs[b], raster_h1_positive_get() ? "+H " : "-H "),
+        raster_v1_positive_get() ? "+V" : "-V");
+    ADD("Sync polarity", bufs[b++], 0, R_TEXT);
+    ADD("Picture size", fmt_list(bufs[b++], " x ", drawn, 2), 0, R_TEXT);
+    ADD("Picture at", fmt_list(bufs[b++], ", ", at, 2), 0, R_TEXT);
+    ADD("Pixel clock", fmt_fixed(bufs[b++], app_pixel_hz(), 6, " MHz"), 0, R_TEXT);
+    uint32_t nco = app_nco_hz();
+    ADD("NCO", nco ? fmt_fixed(bufs[b++], nco, 6, " MHz") : "none", 0, R_TEXT);
+    if (nco)
+        ADD("NCO word", fmt_hex(bufs[b++], NCO_INC), 0, R_TEXT);
+    ADD("Line rate", fmt_fixed(bufs[b++], app_line_hz(), 3, " kHz"), 0, R_TEXT);
+    ADD("Frame rate, set", fmt_fixed(bufs[b++], app_display_mhz(), 3, " Hz"), 0, R_TEXT);
+    uint32_t m = app_measured_mhz();
+    ADD("Measured", m ? fmt_fixed(bufs[b++], m, 3, " Hz") : "...", 0, R_ACCENT);
+    ADD("Camera", camera_name(), 0, camera_ramp());
+    if (have_camera) {
+        uint32_t hz = app_camera_hz();
+        ADD("Synced to", fmt_sync(bufs[b++]), 0, R_TEXT);
+        ADD("Camera core", hz ? fmt_fixed(bufs[b++], hz, 0, " Hz") : "...", 0, R_ACCENT);
+        ADD("Port repeats", 0, boson_repeats_repeats_get(), R_TEXT);
+    }
+    uint32_t late[] = { count_since(C_LATE), count_since(C_DROPPED) };
+    uint32_t skip[] = { count_since(C_SKIPPED), count_since(C_REPEATED) };
+    ADD("Late / dropped", fmt_list(bufs[b++], " / ", late, 2), 0,
+        late[0] | late[1] ? R_WARN : R_TEXT);
+    ADD("Skipped / repeated", fmt_list(bufs[b++], " / ", skip, 2), 0,
+        skip[0] | skip[1] ? R_WARN : R_TEXT);
+    return n;
+}
+#undef ADD
 
 static void draw_status(void)
 {
     struct readout r[MAX_READOUTS];
-    char bufs[6][28];
-    int n = readouts(r, bufs, 0);
+    char bufs[N_BUFS][28];
+    int debug = settings.status == STATUS_DEBUG;
+    int n = debug ? debug_readouts(r, bufs) : readouts(r, bufs, 0);
     int x = 16, y = 16, w = 264, h = 34 + n * LINE_H + 8;
     gfx_panel(x, y, w, h, 8);
-    gfx_text(x + 12, y + 8, "Status", R_TEXT);
+    gfx_text(x + 12, y + 8, debug ? "Output" : "Status", R_TEXT);
     gfx_fill(x + 8, y + 31, w - 16, 1, C_RULE);
     int ly = y + 37, lx = x + 12, lw = w - 24;
     for (int i = 0; i < n; i++)
@@ -318,7 +426,7 @@ static void draw_status(void)
 static void draw_bar(int bottom)
 {
     struct readout r[MAX_READOUTS];
-    char bufs[6][28], nums[MAX_READOUTS][12];
+    char bufs[N_BUFS][28], nums[MAX_READOUTS][12];
     int n = readouts(r, bufs, 1);
     int rx[MAX_READOUTS], row[MAX_READOUTS], rows = 1, cx = BAR_EDGE;
     for (int i = 0; i < n; i++) {
@@ -357,7 +465,7 @@ static void draw_toast(void)
 void ui_redraw(void)
 {
     gfx_begin();
-    if (settings.status == STATUS_PANEL)
+    if (settings.status == STATUS_PANEL || settings.status == STATUS_DEBUG)
         draw_status();
     else if (settings.status == STATUS_TOP || settings.status == STATUS_BOTTOM)
         draw_bar(settings.status == STATUS_BOTTOM);
@@ -380,7 +488,12 @@ void ui_poll(void)
         dirty = 1;
     }
     /* The status panel, every frame: drawn for each frame start (the scene takes a few ms). */
-    if (settings.status && gfx_frames() != status_frame) {
+    if (settings.status == STATUS_DEBUG) {         /* a longer scene, slower values */
+        if (UPTIME - debug_drawn >= 250u * CYCLES_MS) {   /* right however old, unlike a deadline */
+            debug_drawn = UPTIME;
+            dirty = 1;
+        }
+    } else if (settings.status && gfx_frames() != status_frame) {
         status_frame = gfx_frames();
         dirty = 1;
     }
