@@ -14,7 +14,8 @@ void splash_text(const char *s);                /* a line of the camera's own, d
 #define EVENT_WARN(fmt, ...) do { LOG(fmt "\n", ##__VA_ARGS__); splash_warn(fmt, ##__VA_ARGS__); } while (0)
 
 void splash_start(void);                        /* the overlay is up: show it */
-void splash_end(uint32_t ms);                   /* take it away after `ms` (from view_poll) */
+void splash_end(uint32_t s);                    /* take it away after `s` seconds, counted down (3 at
+                                                 * most; from view_poll) */
 int splash_showing(void);
 void splash_draw(void);                         /* the scene's one panel (view.c) */
 #define LOG_W 656

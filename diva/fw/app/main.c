@@ -450,7 +450,7 @@ void app_video_open(void)
     video_open = 1;
     video_setup();
     view_reset_counts();
-    splash_end(have_camera ? 200 : 4000);       /* the first frames in; or time to read it */
+    splash_end(3);
 }
 
 static void splash_display(void)

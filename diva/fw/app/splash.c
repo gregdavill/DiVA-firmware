@@ -33,7 +33,7 @@ struct line {
 static struct line lines[MAX_LINES];
 static uint32_t n_lines;        /* ever */
 static int showing, ending, cursor;
-static uint32_t end_at, blink_at;
+static uint32_t end_at, blink_at, left;  /* `left`: the seconds the countdown shows */
 
 static void add(int kind, const char *fmt, va_list ap)
 {
@@ -77,9 +77,10 @@ void splash_start(void)
     view_redraw();
 }
 
-void splash_end(uint32_t ms)
+void splash_end(uint32_t s)
 {
-    end_at = deadline_ms(ms);
+    end_at = deadline_ms(s * 1000u);
+    left = s;
     ending = 1;
 }
 
@@ -91,6 +92,13 @@ int splash_poll(void)
         return 0;
     if (ending && time_after(end_at)) {
         showing = 0;
+        return 1;
+    }
+    if (ending) {
+        uint32_t s = (end_at - UPTIME) / (1000u * CYCLES_MS) + 1;
+        if (s >= left)
+            return 0;
+        left = s;
         return 1;
     }
     if (ticks - blink_at < 50)
@@ -146,6 +154,9 @@ void splash_draw(void)
     gfx_mono(X, y, "Digital Video Interface for Boson", R_DIM);
     y += LINE_H + 8;
     y = draw_lines(X, y, rows_from(y, LINE_H + 8));     /* (the cursor under them) */
-    if (cursor)
+    if (ending)
+        gfx_mono(X + TIME_W + 12, y, left >= 3 ? "Closing log 3" : left == 2 ? "Closing log 3..2"
+                                               : "Closing log 3..2..1", R_ACCENT);
+    else if (cursor)
         gfx_mono(X + TIME_W + 12, y, "_", R_TEXT);
 }

@@ -78,7 +78,7 @@ void camera_poll(uint32_t now)
         boson_listen(1);
         frames0 = boson_frames();
         booted = now;
-        EVENT("boson: reset, booting (about 14 s)");
+        EVENT("boson: reset, booting");
         enter(CAM_BOOT, now);
         break;
     case CAM_BOOT:
