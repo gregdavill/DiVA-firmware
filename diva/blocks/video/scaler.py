@@ -324,6 +324,7 @@ class ScaledCompositor(wiring.Component):
         rs = self.raster
         line_end = i.valid & (i.x == rs.h_active)
         step = Signal()
+        v_last = Signal(11)
         last_active = Signal()
         next_top = Signal()
         y0_prev = Signal(12)
@@ -332,7 +333,8 @@ class ScaledCompositor(wiring.Component):
             step.eq(line_end),
             y0_prev.eq(Mux(self.y0 == 0, rs.v_total - 1, self.y0 - 1)),
             out_h_m1.eq(self.out_h - 1),
-            last_active.eq(i.y == rs.v_active - 1),
+            v_last.eq(rs.v_active - 1),
+            last_active.eq(i.y == v_last),
             next_top.eq((i.y == y0_prev) & self.enable & (self.out_h != 0)),
         ]
         m.d.comb += self.request.eq(step & last_active & self.enable)

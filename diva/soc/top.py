@@ -198,12 +198,20 @@ class DiVASoC(Elaboratable):
                                                   o_domain="sclk")
         pulse = Signal()
         t = hdmi.core.timing
-        mid = Signal(11)                 # the second pulse's line (double rate)
-        m.d.sclk += mid.eq(hdmi.core.raster.v_total >> 1)
-        with m.If(t.valid & (t.x == 0)):
-            with m.If((t.y == 0) | (sync_en[1] & (t.y == mid))):
+        # The compares are registered (with the strobe they go with), so the pulse is a cycle late.
+        mid, mid_end = Signal(11), Signal(11)       # the second pulse's lines (double rate)
+        line, rise, fall = Signal(), Signal(), Signal()
+        m.d.sclk += [
+            mid.eq(hdmi.core.raster.v_total >> 1),
+            mid_end.eq(mid + 4),
+            line.eq(t.valid & (t.x == 0)),
+            rise.eq((t.y == 0) | (sync_en[1] & (t.y == mid))),
+            fall.eq((t.y == 4) | (t.y == mid_end)),
+        ]
+        with m.If(line):
+            with m.If(rise):
                 m.d.sclk += pulse.eq(1)
-            with m.Elif((t.y == 4) | (t.y == mid + 4)):
+            with m.Elif(fall):
                 m.d.sclk += pulse.eq(0)
         m.d.comb += [ext_sync.o.eq(pulse), ext_sync.oe.eq(sync_en[0])]
         m.domains.boson = cd_boson = ClockDomain("boson")

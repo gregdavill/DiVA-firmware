@@ -225,6 +225,7 @@ class Compositor(wiring.Component):
         rs = self.raster
         line_end = i.valid & (i.x == rs.h_active)
         step = Signal()
+        v_last = Signal(11)
         last_active = Signal()      # the line ending is the frame's last active line
         next_top = Signal()         # the line that follows is the window's first
         y0_prev = Signal(12)
@@ -235,7 +236,8 @@ class Compositor(wiring.Component):
             y0_prev.eq(Mux(self.y0 == 0, rs.v_total - 1, self.y0 - 1)),
             height_m1.eq(self.height - 1),
             width_m1.eq(self.width - 1),
-            last_active.eq(i.y == rs.v_active - 1),
+            v_last.eq(rs.v_active - 1),
+            last_active.eq(i.y == v_last),
             next_top.eq((i.y == y0_prev) & self.enable & (self.height != 0)),
         ]
         m.d.comb += self.request.eq(step & last_active & self.enable)
