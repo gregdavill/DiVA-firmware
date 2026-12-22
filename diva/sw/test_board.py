@@ -88,3 +88,13 @@ def test_choosing_a_board():
     for devices, want in (([], None), ([a, b], None), ([a], "0-1.3")):
         with pytest.raises(SystemExit):
             wb.find_board(devices, want)
+
+
+def test_choosing_by_id(monkeypatch):
+    ids = {"a": "01a2-52993c", "b": "01a2-b65486", "old": None}
+    monkeypatch.setattr(wb, "board_id", lambda d: ids[d.name])
+    devs = [SimpleNamespace(name=n, bus=i, port_numbers=(1,)) for i, n in enumerate(ids)]
+    assert wb.find_by_id(devs, "B65486").name == "b"
+    for devices, want in ((devs, "ffff"), (devs, "") , (devs[:1], "b65486"), ([], "b65486")):
+        with pytest.raises(SystemExit):     # none, more than one, the wrong one, nothing there
+            wb.find_by_id(devices, want)

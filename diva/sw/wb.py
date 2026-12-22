@@ -6,8 +6,9 @@
     python -m diva.sw.wb reboot [--bootloader]
     python -m diva.sw.wb boards               # the boards attached, and their USB ports
 
-With more than one board attached, every tool here needs to be told which: DIVA_PORT=2-1.3
-(as `boards` prints it) in the environment.
+With more than one board attached, every tool here needs to be told which, in the environment:
+DIVA_BOARD=<the end of its UUID>, or DIVA_PORT=2-1.3 (as `boards` prints them). Prefer the
+UUID: ports change as boards are moved. With only one attached, DIVA_BOARD still has to match.
 
 The same protocol as `wishbone-tool` (litex-hub wishbone-utils): vendor requests 0x43
 (write) and 0xC3 (read), bRequest 0, the byte address in wValue (low) and wIndex (high).
@@ -45,12 +46,33 @@ def find_board(devices, want=None):
     return devices[0]
 
 
+def board_id(dev):
+    """A board's ID from its firmware (fw/app/board.h), or None: too old, or not running."""
+    from .settings import CommandFailed, Settings
+    try:
+        return Settings(Bridge(dev=dev)).board()
+    except (CommandFailed, TimeoutError, ValueError, usb.core.USBError):
+        return None
+
+
+def find_by_id(devices, want):
+    """The device whose board's ID ends in `want`."""
+    ids = [(d, board_id(d)) for d in devices]
+    hits = [d for d, i in ids if i and i.endswith(want.lower())]
+    if len(hits) != 1:
+        sys.exit(f"{len(hits) or 'no'} board{'s' * (len(hits) > 1)} with an ID ending in {want}; "
+                 f"attached: {', '.join(f'{port(d)} {i}' for d, i in ids) or 'none'}")
+    return hits[0]
+
+
 def _attached():
     return usb.core.find(find_all=True, idVendor=VID, idProduct=PID)
 
 
 class Bridge:
     def __init__(self, timeout_ms=1000, dev=None):
+        if dev is None and (want := os.environ.get("DIVA_BOARD")):
+            dev = find_by_id(_attached(), want)
         self.dev = dev or find_board(_attached(), os.environ.get("DIVA_PORT"))
         self.timeout = timeout_ms
 
@@ -89,13 +111,8 @@ def main():
     args = ap.parse_args()
 
     if args.cmd == "boards":
-        from .settings import Settings
         for dev in _attached():
-            try:
-                id = Settings(Bridge(dev=dev)).board()
-            except Exception as e:          # old firmware, or starting up
-                id = f"({type(e).__name__}: its firmware gives no ID)"
-            print(f"{port(dev):10} {id}")
+            print(f"{port(dev):10} {board_id(dev) or '(its firmware gives no ID)'}")
         return
     bridge = Bridge()
     regs = registers()
