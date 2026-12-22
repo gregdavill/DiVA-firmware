@@ -209,6 +209,17 @@ def _raster_modes():
     return VIDEO_MODES
 
 
+def nco_inc(pixel_clock):
+    """NcoInc for about a pixel clock (-0.7 to +0.1 %, so that a 60 Hz mode is no faster than a
+    Boson follows): of the NCO's 180 MHz in half cycles (its output times 16 / 5 is the pixel
+    clock), the fraction with the smallest denominator, whose jitter the PLL filters best."""
+    want = pixel_clock * 5 / 16 / 360e6
+    for q in range(1, 1000):
+        p = round(want * q)
+        if -0.007 < p / q / want - 1 < 0.001:
+            return round(2**33 * p / q)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="python -m diva.sw.video", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -247,7 +258,7 @@ def main():
         v.write("RasterV0", t.v_active | t.v_front << 16)
         v.write("RasterV1", t.v_sync | t.v_back << 16 | int(t.v_sync_pos) << 31)
         # NCO builds: the pixel clock (the PLL at x16 of inc / 2**32 x 180 MHz, pixels at / 5).
-        v.write("NcoInc", round(t.pixel_clock * 5 / 16 / 180e6 * 2**32))
+        v.write("NcoInc", nco_inc(t.pixel_clock))
         v.write("RasterCommit", 1)
         print(f"{t.name}: {t.h_total}x{t.v_total}, "
               f"{t.pixel_clock / (t.h_total * t.v_total):.3f} Hz at {t.pixel_clock / 1e6} MHz")
