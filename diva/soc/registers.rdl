@@ -358,6 +358,27 @@ addrmap registers {
         field {} scl[0:0] = 0;
         field {} sda[1:1] = 0;
     } DdcIn @ 0x154;
+    // The host's commands to the firmware's settings (fw/app/command.c, sw/settings.py). The
+    // host writes `op` (not 0) and its arguments; the firmware carries it out, writes FwReply,
+    // then clears `op` and says in `failed` whether it could not.
+    enum fw_op {
+        COUNT = 1;      // how many values `item` has (0: no such item)
+        GET = 2;        // its value
+        SET = 3;        // to `value`, applied at once; not saved
+        LABEL = 4;      // the address of its name (NUL-ended)
+        NAME = 5;       // the address of the name of `value`
+        SAVE = 6;       // keep the settings over a restart
+        DEFAULTS = 7;   // set them all to the defaults; not saved
+        FFC = 8;        // run a flat field correction
+    };
+    reg {
+        default sw = rw;
+        field {} value[7:0] = 0;
+        field {} item[15:8] = 0;
+        field {} failed[16:16] = 0;
+        field { encode = fw_op; } op[31:24] = 0;
+    } FwCmd @ 0x158;
+    reg { default sw = rw; field {} data[32] = 0; } FwReply @ 0x15C;
 };
 
 // The memory map.

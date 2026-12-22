@@ -5,6 +5,7 @@ from diva.soc.memory_map import memory_map
 
 EXPECTED = {
     "FwCtrl": {"host": (0, 0), "buttons": (7, 4)},
+    "FwCmd": {"value": (7, 0), "item": (15, 8), "failed": (16, 16), "op": (31, 24)},
     "I2cOut": {"scl": (0, 0), "sda": (1, 1)},
     "DdcOut": {"scl": (0, 0), "sda": (1, 1)},
     "OverlayCtrl": {"enable": (0, 0), "buffer": (1, 1)},
