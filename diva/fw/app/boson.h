@@ -18,6 +18,8 @@
 #define DVO_SETDISPLAYMODE         0x0006000Du
 #define DVO_SETTYPE                0x0006000Fu
 #define GAO_SETAVERAGERSTATE       0x0000000Bu
+#define GAO_SETNUMFFCFRAMES        0x0000000Du   /* frames an FFC averages: 2, 4, 8 or 16 */
+#define GAO_GETNUMFFCFRAMES        0x0000000Eu
 
 #define DVO_MONO16 0u
 

@@ -208,6 +208,55 @@ int32_t app_ffc_age_s(void)
     return (int32_t)((t.frame - t.ffc_frame) / rate_hz);
 }
 
+/* A long correction (16 frames averaged, the camera's most) whenever the sync's rate changes,
+ * whatever settings.ffc says: the camera's correction only suits the rate it was made at. It
+ * waits for the rate to settle, and for the menu to stop being stepped through. */
+#define LONG_FFC_FRAMES 16u
+#define LONG_FFC_SETTLE_MS 1500u
+enum { LONG_IDLE, LONG_WAIT, LONG_RUNNING };
+static int long_state;
+static uint32_t long_ms, long_rate, long_frames_was;
+
+static void long_ffc_rate(uint32_t rate)
+{
+    if (rate == long_rate)
+        return;
+    long_rate = rate;
+    if (long_state != LONG_RUNNING)
+        long_state = LONG_WAIT;
+    long_ms = now_ms();
+}
+
+/* Returns whether it is busy: no other correction then. */
+static int long_ffc_poll(uint32_t now, const struct boson_telem *t)
+{
+    static uint32_t ran_rate;
+    if (long_state == LONG_WAIT && now - long_ms >= LONG_FFC_SETTLE_MS && t->ffc_state != 2) {
+        uint8_t b[4];
+        long_frames_was = 8;             /* the camera's default, if it does not say */
+        if (boson_command(GAO_GETNUMFFCFRAMES, 0, 0, b, sizeof b, 0) >= 2) {
+            uint32_t n = (uint32_t)b[0] << 8 | b[1];
+            if (n == 2 || n == 4 || n == 8 || n == 16)
+                long_frames_was = n;
+        }
+        ran_rate = long_rate;
+        uint8_t n16[2] = { 0, LONG_FFC_FRAMES };
+        int bad = boson_command(GAO_SETNUMFFCFRAMES, n16, 2, 0, 0, 0) < 0;
+        bad |= boson_run(BOSON_RUNFFC) != 0;
+        LOG("ffc: long, for sync at %u mHz%s\n", ran_rate & 0x7FFFFFFFu, bad ? " refused" : "");
+        ui_toast(bad ? "Long FFC refused" : "Long flat field correction", NO_NUM, 2000);
+        long_state = LONG_RUNNING;
+        long_ms = ffc_asked_ms = now_ms();
+    } else if (long_state == LONG_RUNNING && now - long_ms >= (camera.telemetry ? 1000u : 5000u)
+               && t->ffc_state != 2) {
+        uint8_t was[2] = { 0, (uint8_t)long_frames_was };
+        boson_command(GAO_SETNUMFFCFRAMES, was, 2, 0, 0, 0);
+        long_state = long_rate != ran_rate ? LONG_WAIT : LONG_IDLE;   /* changed meanwhile */
+        long_ms = now;
+    }
+    return long_state != LONG_IDLE;
+}
+
 /* A few times a second: the camera's rate, and our own corrections when they are due. */
 static void ffc_poll(void)
 {
@@ -233,6 +282,8 @@ static void ffc_poll(void)
             ffc_seen_ms = now;
         }
     }
+    if (long_ffc_poll(now, &t))
+        return;
     if (settings.ffc <= FFC_OFF || t.ffc_state == 2 || now - ffc_asked_ms < 10000)
         return;
     static const uint16_t MINUTES[] = { 1, 5, 15 }, DECI_C[] = { 5, 10, 20 };
@@ -323,6 +374,7 @@ void app_apply_sync(void)
         return;
     int dbl = settings.averager && app_display_mhz() <= 30200u;
     BOSON_CTRL = (BOSON_CTRL & ~BOSON_CTRL_DOUBLE_RATE_MASK) | BOSON_CTRL_DOUBLE_RATE(dbl);
+    long_ffc_rate(app_display_mhz() | (uint32_t)settings.averager << 31);
 }
 
 static int same(const struct settings *a, const struct settings *b)
