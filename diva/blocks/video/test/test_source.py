@@ -196,3 +196,43 @@ def test_boson_rx_drops_port_repeats():
     firsts = [v for v, first, _ in got if first]
     assert firsts == [0x100 * k + W for k in (5, 6, 7)]
     assert len(got) == 3 * W * H
+
+
+def test_boson_rx_tells_a_hung_camera():
+    """`fresh` counts frames that differ from the last: not the same picture again (its telemetry
+    counting on or not), nor a cut-off frame; one bit of one pixel is a difference."""
+    dut = BosonRx(max_pixels=4096)
+    sim = Simulator(dut)
+    sim.add_clock(1e-6)
+    W, H = 48, 2
+    # (frame number, picture, a flipped bit, pixels sent), the count of fresh frames after it
+    frames = [((1, 7, 0, W * H), 1), ((2, 8, 0, W * H), 2), ((3, 8, 0, W * H), 2),
+              ((4, 8, 0, W * H), 2), ((5, 8, 1, W * H), 3), ((6, 8, 0, W * H), 4),
+              ((7, 9, 0, W * H - 5), 4), ((8, 8, 0, W * H), 4), ((8, 9, 0, W * H), 4),
+              ((9, 9, 0, W * H + 3), 5)]
+
+    async def tb(ctx):
+        ctx.set(dut.width, W)
+        ctx.set(dut.height, H)
+        ctx.set(dut.telem_rows, 1)
+        ctx.set(dut.o.ready, 1)
+        ctx.set(dut.drop_repeats, 1)
+        await ctx.tick().repeat(4)
+
+        async def vsync():
+            ctx.set(dut.vsync, 1)
+            await ctx.tick().repeat(3)
+            ctx.set(dut.vsync, 0)
+            await ctx.tick().repeat(3)
+        await vsync()
+        for (number, picture, flip, pixels), fresh in frames:
+            for n in range(W + pixels):
+                v = number if n < W else (picture * 0x1357 + (n - W) * 0x0101) & 0xffff
+                ctx.set(dut.data, v ^ (flip << 9 if n == W + 50 else 0))
+                ctx.set(dut.valid, 1)
+                await ctx.tick()
+            ctx.set(dut.valid, 0)
+            await vsync()
+            assert ctx.get(dut.fresh) == fresh, (number, picture)
+    sim.add_testbench(tb)
+    sim.run()

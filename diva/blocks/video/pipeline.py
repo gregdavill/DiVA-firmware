@@ -67,6 +67,7 @@ _COUNTERS = [
     "shown", "late", "restarts", "boson_frames", "boson_overflow", "boson_short",
     "boson_long", "hist_frames", "hist_missed", "hist_min", "hist_max",
     "ov_frames", "ov_late", "blit_count", "skipped", "repeated", "port_repeats",
+    "boson_fresh", "boson_hash_lo", "boson_hash_hi",
 ]
 
 
@@ -360,7 +361,9 @@ class VideoPipeline(wiring.Component):
                 ("hist_min", hist.min), ("hist_max", hist.max),
                 ("ov_frames", ov.frames), ("ov_late", ov.late), ("blit_count", blit.count),
                 ("skipped", manager.skipped), ("repeated", manager.repeated),
-                ("port_repeats", boson.repeats)):
+                ("port_repeats", boson.repeats),
+                ("boson_fresh", boson.fresh), ("boson_hash_lo", boson.hash[:16]),
+                ("boson_hash_hi", boson.hash[16:])):
             m.submodules[f"sync_{name}"] = FFSynchronizer(value, getattr(c, name),
                                                           o_domain="sync")
         return m

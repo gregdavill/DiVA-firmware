@@ -10,6 +10,12 @@ With the camera's telemetry on, its first `telem_rows` rows of `width` are telem
 picture: they are written out (`telem_we`, `telem_addr`, `telem_data`; the first 2048 words)
 and the counting above is of the pixels after them.
 
+A camera can hang with its video running, the same picture sent again and again. Each frame's
+pixels (not its telemetry) go through a signature register: `hash` is the last whole frame's, and
+`fresh` counts the whole frames whose hash is not the one before's. A live sensor's noise makes
+every frame different (two alike by chance: 1 in 2**32), so a `fresh` that stands still is a
+camera that has stopped, whether it repeats a picture, its frame number, or sends nothing.
+
 All of this is in `domain` (the camera clock); `width`, `height` are expected to be held
 stable (they are synchronised in from the CPU's registers), and the counters are free-running
 for the CPU to sample.
@@ -51,6 +57,8 @@ class BosonRx(wiring.Component):
             # in with repeats. With the telemetry on they are dropped here, before any pixel.
             "repeats":  Out(16),
             "drop_repeats": In(1),
+            "fresh":    Out(16),
+            "hash":     Out(32),
         })
 
     def elaborate(self, platform):
@@ -76,6 +84,18 @@ class BosonRx(wiring.Component):
         last_lo = Signal(16)
         have_lo = Signal()
         repeat = Signal()
+
+        # The signature: an LFSR (x^32 + x^22 + x^2 + x + 1) a step a pixel, the pixel added in.
+        sig = Signal(32)
+        sig_next = (sig << 1)[:32] ^ Mux(sig[31], 0x00400007, 0) ^ d
+        with m.If(start):
+            m.d.sync += sig.eq(0xFFFFFFFF)
+            with m.If(in_frame & ~repeat & (count >= total) & (tcount == tele)):
+                m.d.sync += self.hash.eq(sig)
+                with m.If(sig != self.hash):
+                    m.d.sync += self.fresh.eq(self.fresh + 1)
+        with m.Elif(valid & in_frame & (tcount == tele) & (count < total)):
+            m.d.sync += sig.eq(sig_next)
 
         o = self.o
         with m.If(o.ready):

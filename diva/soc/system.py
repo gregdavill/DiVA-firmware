@@ -371,7 +371,9 @@ class DiVASystem(wiring.Component):
                 (r.hist_frames, (("frames", "hist_frames"), ("missed", "hist_missed"))),
                 (r.hist_range, (("min", "hist_min"), ("max", "hist_max"))),
                 (r.video_cadence, (("skipped", "skipped"), ("repeated", "repeated"))),
-                (r.boson_repeats, (("repeats", "port_repeats"),))):
+                (r.boson_repeats, (("repeats", "port_repeats"),)),
+                (r.boson_fresh, (("frames", "boson_fresh"),)),
+                (r.boson_hash, (("lo", "boson_hash_lo"), ("hi", "boson_hash_hi")))):
             for field, port in fields:
                 m.d.comb += getattr(reg.f, field).r_data.eq(getattr(v, port))
         m.d.comb += r.features.f.nco.r_data.eq(self.has_nco)

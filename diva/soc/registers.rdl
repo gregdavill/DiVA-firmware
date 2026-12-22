@@ -380,6 +380,11 @@ addrmap registers {
         field { encode = fw_op; } op[31:24] = 0;
     } FwCmd @ 0x158;
     reg { default sw = rw; field {} data[32] = 0; } FwReply @ 0x15C;
+    // Whole frames from the camera whose pixels were not those of the frame before (by a 32-bit
+    // hash of them): it stands still if the camera hangs, whatever it goes on sending. And the
+    // last frame's hash (it can tear while it changes: read it twice).
+    reg { default sw = r; field {} frames[16] = 0; } BosonFresh @ 0x160;
+    reg { default sw = r; field {} lo[16] = 0; field {} hi[16] = 0; } BosonHash @ 0x164;
 };
 
 // The memory map.
