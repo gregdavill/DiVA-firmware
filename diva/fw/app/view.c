@@ -1,118 +1,30 @@
-#include "ui.h"
+#include "view.h"
 #include "agc.h"
 #include "app.h"
-#include "buttons.h"
 #include "display.h"
 #include "diva.h"
 #include "font.h"
 #include "gfx.h"
-#include "palettes.h"
+#include "menu.h"
+#include "model.h"
 #include "timing.h"
 
-static const char *const OFF_ON[] = { "Off", "On" };
-
-struct item {
-    const char *label;
-    const char *const *names;   /* the values' names; none: an action */
-    uint8_t count;
-    uint8_t *value;
-    void (*apply)(void);
-};
-
-static struct item ITEMS[] = {
-    { "Colour palette", PALETTE_NAMES, N_PALETTES, &settings.palette, app_apply_palette },
-    { "Contrast",       AGC_NAMES,     N_AGC,      &settings.agc,     app_apply_agc },
-    { "Scaling",        SCALE_NAMES,   N_SCALE,    &settings.scaling, app_apply_scaling },
-    { "Smoothing",      OFF_ON,        2,          &settings.smooth,  app_apply_scaling },
-    { "Output",         OUTPUT_NAMES,  0,          &settings.output,  app_apply_output },
-    { "Averager",       OFF_ON,        2,          &settings.averager, app_apply_averager },
-    { "Auto FFC",       FFC_NAMES,     N_FFC,      &settings.ffc,     app_apply_ffc },
-    { "Run FFC now",    0,             0,          0,                 app_run_ffc },
-    { "Status",         STATUS_NAMES,  N_STATUS,   &settings.status,  app_apply_debug },
-};
-#define OUTPUT_ITEM 4
-#define N_ITEMS (sizeof ITEMS / sizeof ITEMS[0])
-
-enum { HIDDEN, BROWSE, EDIT };
-static int state = HIDDEN;
-static unsigned sel;
 static int dirty = 1;
-static uint32_t menu_deadline;
+static uint32_t seen_revision;
 static const char *toast_msg;
 static uint32_t toast_num, toast_until;
 static int toast_on;
 static uint32_t status_frame, debug_drawn;
 
-#define MENU_IDLE_MS 20000u
+void view_invalidate(void) { dirty = 1; }
 
-void ui_init(void)
-{
-    ITEMS[OUTPUT_ITEM].count = app_output_count();
-    dirty = 1;
-}
-
-static uint8_t last_status = STATUS_PANEL;
-
-void ui_toast(const char *msg, uint32_t num, uint32_t ms)
+void view_toast(const char *msg, uint32_t num, uint32_t ms)
 {
     toast_msg = msg;
     toast_num = num;
     toast_until = deadline_ms(ms);
     toast_on = 1;
     dirty = 1;
-}
-
-static void step(const struct item *it, int dir)
-{
-    if (!it->count)
-        return;
-    uint8_t v = *it->value;
-    v = dir > 0 ? (uint8_t)((v + 1) % it->count) : (uint8_t)((v + it->count - 1) % it->count);
-    *it->value = v;
-    it->apply();
-}
-
-void ui_event(uint32_t ev)
-{
-    menu_deadline = deadline_ms(MENU_IDLE_MS);
-    dirty = 1;
-    const struct item *it = &ITEMS[sel];
-    switch (state) {
-    case HIDDEN:
-        if (ev & BTN_A_HOLD)
-            state = BROWSE;
-        else if (ev & BTN_B_HOLD) {          /* the status readout on and off */
-            if (settings.status)
-                last_status = settings.status;
-            settings.status = settings.status ? STATUS_OFF : last_status;
-            app_apply_debug();
-        }
-        break;
-    case BROWSE:
-        if ((ev & BTN_A_PRESS) && sel > 0)
-            sel--;
-        if ((ev & BTN_B_PRESS) && sel + 1 < N_ITEMS)
-            sel++;
-        if (ev & BTN_A_HOLD) {
-            if (ITEMS[sel].names)
-                state = EDIT;
-            else
-                ITEMS[sel].apply();
-        }
-        if (ev & BTN_B_HOLD)
-            state = HIDDEN;
-        break;
-    case EDIT:
-        if (ev & BTN_A_PRESS)
-            step(it, +1);
-        if (ev & BTN_B_PRESS)
-            step(it, -1);
-        if (ev & (BTN_B_HOLD | BTN_A_HOLD)) {
-            state = BROWSE;
-            app_settings_done();
-        }
-        break;
-    }
 }
 
 /* ---- Drawing ---- */
@@ -127,9 +39,9 @@ void ui_event(uint32_t ev)
 
 static void draw_menu(void)
 {
-    int h = TITLE_H + (int)N_ITEMS * ROW_H + FOOT_H;
+    int h = TITLE_H + N_ROWS * ROW_H + FOOT_H;
     int x = (gfx_w - MENU_W) / 2, y = (gfx_h - h) / 2;
-    if ((settings.status == STATUS_PANEL || settings.status == STATUS_DEBUG) && x < STATUS_RIGHT + 16)
+    if ((model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG) && x < STATUS_RIGHT + 16)
         x = STATUS_RIGHT + 16;                /* beside the status panel (panels never overlap) */
     gfx_panel(x, y, MENU_W, h, 8);
     gfx_text(x + PAD, y + 11, "Settings", R_TEXT);
@@ -137,18 +49,19 @@ static void draw_menu(void)
     gfx_text(x + MENU_W - PAD - gfx_text_width(brand), y + 11, brand, R_DIM);
     gfx_fill(x + 8, y + TITLE_H - 3, MENU_W - 16, 1, C_RULE);
 
-    for (unsigned i = 0; i < N_ITEMS; i++) {
-        const struct item *it = &ITEMS[i];
+    for (uint32_t i = 0; i < N_ROWS; i++) {
+        uint32_t item = MENU_ROWS[i];
+        int action = item == ROW_RUN_FFC;
         int ry = y + TITLE_H + (int)i * ROW_H;
-        int on = i == sel;
+        int on = i == menu()->sel;
         if (on)
             gfx_box(x + 6, ry + 1, MENU_W - 12, ROW_H - 2, 5, C_BAR, R_BAR_EDGE);
-        gfx_text(x + PAD, ry + TEXT_DY, it->label, on ? R_BAR_TEXT : R_TEXT);
-        const char *v = it->names ? it->names[*it->value] : SYM_RIGHT;
-        int unlisted = i == OUTPUT_ITEM && !app_output_listed(settings.output);   /* dimmed */
+        gfx_text(x + PAD, ry + TEXT_DY, action ? "Run FFC now" : model_label(item), on ? R_BAR_TEXT : R_TEXT);
+        const char *v = action ? SYM_RIGHT : model_name(item, model_get(item));
+        int unlisted = item == M_OUTPUT && !app_output_listed(model_get(item));   /* dimmed */
         int vw = gfx_text_width(v);
         int vx = x + MENU_W - PAD - vw;
-        if (on && state == EDIT) {
+        if (on && menu()->state == MENU_EDIT) {
             int aw = gfx_text_width(SYM_LEFT);
             int cw = vw + 2 * aw + 20;
             int cx = x + MENU_W - 9 - cw;
@@ -158,12 +71,12 @@ static void draw_menu(void)
             gfx_text(cx + cw - 5 - aw, ry + TEXT_DY, SYM_RIGHT, R_CHIP_TEXT);
         } else {
             gfx_text(vx, ry + TEXT_DY, v, unlisted ? R_DIM : on ? R_BAR_TEXT
-                                          : it->names ? R_ACCENT : R_DIM);
+                                          : action ? R_DIM : R_ACCENT);
         }
     }
     int fy = y + h - FOOT_H;
     gfx_fill(x + 8, fy + 2, MENU_W - 16, 1, C_RULE);
-    const char *help = state == EDIT ? "A / B  change     hold B  done"
+    const char *help = menu()->state == MENU_EDIT ? "A / B  change     hold B  done"
                                      : "A / B  move     hold A  change     hold B  close";
     gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 9, help, R_DIM);
 }
@@ -183,7 +96,7 @@ static int line(int x, int y, int w, const char *label, const char *text, uint32
 }
 
 /* `s` onto the end of the string at `p`; returns its new end. */
-/* Frame counts (16-bit, wrapping) since ui_reset_counts, plus its settling time. */
+/* Frame counts (16-bit, wrapping) since view_reset_counts, plus its settling time. */
 enum { C_LATE, C_DROPPED, C_SKIPPED, C_REPEATED, N_COUNTS };
 static uint16_t count_base[N_COUNTS];
 static uint32_t count_settle;
@@ -197,7 +110,7 @@ static void counts_now(uint16_t *c)
     c[C_REPEATED] = video_cadence_repeated_get();
 }
 
-void ui_reset_counts(void)
+void view_reset_counts(void)
 {
     counts_now(count_base);
     count_settle = deadline_ms(2000);
@@ -422,7 +335,7 @@ static void draw_status(void)
 {
     struct readout r[MAX_READOUTS];
     char bufs[N_BUFS][28];
-    int debug = settings.status == STATUS_DEBUG;
+    int debug = model()->status == STATUS_DEBUG;
     int n = debug ? debug_readouts(r, bufs) : readouts(r, bufs, 0);
     int x = 16, y = 16, w = 264, h = 34 + n * LINE_H + 8;
     gfx_panel(x, y, w, h, 8);
@@ -476,14 +389,14 @@ static void draw_toast(void)
         gfx_mono(tx + 6, y + 8, n, R_ACCENT);
 }
 
-void ui_redraw(void)
+void view_redraw(void)
 {
     gfx_begin();
-    if (settings.status == STATUS_PANEL || settings.status == STATUS_DEBUG)
+    if (model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG)
         draw_status();
-    else if (settings.status == STATUS_TOP || settings.status == STATUS_BOTTOM)
-        draw_bar(settings.status == STATUS_BOTTOM);
-    if (state != HIDDEN)
+    else if (model()->status == STATUS_TOP || model()->status == STATUS_BOTTOM)
+        draw_bar(model()->status == STATUS_BOTTOM);
+    if (menu()->state != MENU_HIDDEN)
         draw_menu();
     if (toast_on)
         draw_toast();
@@ -491,10 +404,10 @@ void ui_redraw(void)
     dirty = 0;
 }
 
-void ui_poll(void)
+void view_poll(void)
 {
-    if (state != HIDDEN && time_after(menu_deadline)) {
-        state = HIDDEN;
+    if (model_revision() != seen_revision) {
+        seen_revision = model_revision();
         dirty = 1;
     }
     if (toast_on && time_after(toast_until)) {
@@ -502,15 +415,15 @@ void ui_poll(void)
         dirty = 1;
     }
     /* The status panel, every frame: drawn for each frame start (the scene takes a few ms). */
-    if (settings.status == STATUS_DEBUG) {         /* a longer scene, slower values */
+    if (model()->status == STATUS_DEBUG) {         /* a longer scene, slower values */
         if (UPTIME - debug_drawn >= 250u * CYCLES_MS) {   /* right however old, unlike a deadline */
             debug_drawn = UPTIME;
             dirty = 1;
         }
-    } else if (settings.status && gfx_frames() != status_frame) {
+    } else if (model()->status && gfx_frames() != status_frame) {
         status_frame = gfx_frames();
         dirty = 1;
     }
     if (dirty)
-        ui_redraw();
+        view_redraw();
 }

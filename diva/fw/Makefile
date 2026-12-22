@@ -40,7 +40,14 @@ $(BUILD)/edid_test: test/edid_test.c app/edid.c app/edid.h
 	$(HOSTCC) $(EDID_CFLAGS) test/edid_test.c app/edid.c -o $@
 $(BUILD)/display_test: test/display_test.c app/display.c app/edid.c app/display.h app/edid.h app/i2c.h
 	$(HOSTCC) $(EDID_CFLAGS) test/display_test.c app/display.c app/edid.c -o $@
-.PHONY: agc-test edid-test
+
+# The settings, changed by the menu and by the host's commands.
+MODEL_SRC := test/model_test.c app/model.c app/menu.c app/command.c
+model-test: $(MODEL_SRC) $(HDR) $(wildcard app/*.h)
+	$(HOSTCC) -O1 -g -Wall -Wextra -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
+	    -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) $(MODEL_SRC) -o $(BUILD)/model_test
+	$(BUILD)/model_test
+.PHONY: agc-test edid-test model-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py

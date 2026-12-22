@@ -1,0 +1,131 @@
+/* The model, with the menu (buttons) and the host (commands) both changing it. */
+#include <stdio.h>
+#include <string.h>
+#include "agc.h"
+#include "app.h"
+#include "buttons.h"
+#include "command.h"
+#include "diva.h"
+#include "menu.h"
+#include "palettes.h"
+#include "settings.h"
+#include "view.h"
+
+static volatile uint32_t cmd, reply, ctrl, other;
+volatile uint32_t *sim_reg(uint32_t a)
+{
+    return a == FW_CMD_ADDRESS ? &cmd : a == FW_REPLY_ADDRESS ? &reply
+         : a == FW_CTRL_ADDRESS ? &ctrl : &other;
+}
+
+const char *const AGC_NAMES[N_AGC] = { "Linear", "Equalise" };
+const char *const PALETTE_NAMES[N_PALETTES] = { "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9" };
+static uint32_t outputs = 7, applied[N_MODEL], ffcs, toasts, saves;
+static int camera_ok = 1, eeprom_ok = 1, stored;
+static struct settings rom;
+uint32_t app_output_count(void) { return outputs; }
+const char *app_output_name(uint32_t v) { return v ? "mode" : "Auto"; }
+void app_apply(uint32_t i) { applied[i]++; }
+int app_run_ffc(void) { ffcs++; return camera_ok ? 0 : -1; }
+void view_toast(const char *m, uint32_t n, uint32_t ms) { (void)m; (void)n; (void)ms; toasts++; }
+int settings_load(struct settings *s) { if (!stored) return -1; *s = rom; return 0; }
+int settings_save(const struct settings *s)
+{
+    if (!eeprom_ok) return -1;
+    rom = *s; stored = 1; saves++;
+    return 0;
+}
+
+static int bad;
+#define CHECK(c) do { if (!(c)) { printf("line %d: %s\n", __LINE__, #c); bad = 1; } } while (0)
+
+static int run(uint32_t op, uint32_t item, uint32_t value)      /* 0, or -1: refused */
+{
+    cmd = FW_CMD_OP(op) | FW_CMD_ITEM(item) | FW_CMD_VALUE(value);
+    command_poll();
+    CHECK(!(cmd & FW_CMD_OP_MASK));                             /* taken */
+    return cmd & FW_CMD_FAILED_MASK ? -1 : 0;
+}
+
+int main(void)
+{
+    /* Nothing saved; then a save from another build, with a mode this one lacks. */
+    model_load(0);
+    CHECK(model()->palette == 4 && model()->scaling == SCALE_FIT && model()->smooth == 1 && !saves);
+    rom = *model(); rom.output = 6; rom.ffc = FFC_1C; rom.status = 99; stored = 1; outputs = 6;
+    model_load(0);
+    CHECK(model()->output == 0 && model()->ffc == FFC_1C && model()->status == STATUS_OFF);
+    outputs = 7;
+    for (int i = 0; i < N_MODEL; i++) CHECK(!applied[i]);       /* loading applies nothing */
+    model_load(1);
+    CHECK(model()->ffc == FFC_CAMERA && rom.ffc == FFC_CAMERA && saves == 1);
+
+    /* Every item and value by command, each applied once; none past the end. */
+    for (uint32_t i = 0; i < N_MODEL; i++) {
+        CHECK(run(FW_CMD_OP_COUNT, i, 0) == 0 && reply == model_count(i) && reply > 1);
+        CHECK(run(FW_CMD_OP_LABEL, i, 0) == 0 && model_label(i)[0]);
+        for (uint32_t v = 0, n = model_count(i); v < n; v++) {
+            uint32_t was = applied[i], same = model_get(i) == v;
+            CHECK(run(FW_CMD_OP_SET, i, v) == 0 && reply == v && model_get(i) == v);
+            CHECK(applied[i] == was + !same);
+            CHECK(run(FW_CMD_OP_NAME, i, v) == 0 && model_name(i, v)[0]);
+        }
+        uint32_t was = model_get(i);
+        CHECK(run(FW_CMD_OP_SET, i, model_count(i)) == -1 && model_get(i) == was);
+        CHECK(run(FW_CMD_OP_NAME, i, model_count(i)) == -1);
+    }
+    CHECK(run(FW_CMD_OP_COUNT, N_MODEL, 0) == 0 && reply == 0);
+    CHECK(run(FW_CMD_OP_SET, N_MODEL, 0) == -1 && run(FW_CMD_OP_GET, 255, 0) == -1);
+    CHECK(run(FW_CMD_OP_LABEL, N_MODEL, 0) == -1 && run(99, 0, 0) == -1);
+    CHECK(saves == 1);                                          /* none of it saved */
+    CHECK(run(FW_CMD_OP_DEFAULTS, 0, 0) == 0 && model()->palette == 4 && model()->output == 0);
+    CHECK(run(FW_CMD_OP_SAVE, 0, 0) == 0 && saves == 1);        /* as saved already */
+
+    /* The menu open on the output, being changed, and the host changing it and others: the menu
+     * stays where it is, and steps on from the host's value. */
+    menu_event(BTN_A_HOLD);
+    for (int i = 0; i < 4; i++) menu_event(BTN_B_PRESS);
+    CHECK(MENU_ROWS[menu()->sel] == M_OUTPUT);
+    menu_event(BTN_A_HOLD);
+    menu_event(BTN_A_PRESS);
+    CHECK(menu()->state == MENU_EDIT && model()->output == 1);
+    uint32_t rev = model_revision();
+    CHECK(run(FW_CMD_OP_SET, M_OUTPUT, 5) == 0 && run(FW_CMD_OP_SET, M_PALETTE, 2) == 0);
+    CHECK(model_revision() != rev);                             /* the view draws it again */
+    CHECK(menu()->state == MENU_EDIT && menu()->sel == 4);
+    menu_event(BTN_A_PRESS); CHECK(model()->output == 6);
+    menu_event(BTN_A_PRESS); CHECK(model()->output == 0);       /* round the end, and back */
+    menu_event(BTN_B_PRESS); CHECK(model()->output == 6 && model()->palette == 2);
+    menu_event(BTN_B_HOLD);
+    CHECK(menu()->state == MENU_BROWSE && saves == 2 && rom.output == 6 && rom.palette == 2);
+
+    /* The menu's ends, its action and its time-out. */
+    for (int i = 0; i < 20; i++) menu_event(BTN_B_PRESS);
+    CHECK(menu()->sel == N_ROWS - 1);
+    menu_event(BTN_A_PRESS); menu_event(BTN_A_HOLD);
+    CHECK(ffcs == 1 && menu()->state == MENU_BROWSE);
+    menu_poll(1000); menu_poll(20999); CHECK(menu()->state == MENU_BROWSE);
+    CHECK(run(FW_CMD_OP_SET, M_PALETTE, 3) == 0);               /* (not a touch) */
+    menu_poll(21000); CHECK(menu()->state == MENU_HIDDEN);
+
+    /* Hidden, B turns the status readout on and off: the last one used. */
+    CHECK(run(FW_CMD_OP_SET, M_STATUS, STATUS_DEBUG) == 0);
+    menu_event(BTN_B_HOLD); CHECK(model()->status == STATUS_OFF);
+    menu_event(BTN_B_HOLD); CHECK(model()->status == STATUS_DEBUG);
+
+    /* Failures are reported; the host tools' hold on the video is respected. */
+    eeprom_ok = 0;
+    CHECK(run(FW_CMD_OP_SAVE, 0, 0) == -1);
+    eeprom_ok = 1;
+    CHECK(run(FW_CMD_OP_SAVE, 0, 0) == 0 && rom.palette == 3);
+    CHECK(run(FW_CMD_OP_FFC, 0, 0) == 0 && ffcs == 2);
+    camera_ok = 0;
+    CHECK(run(FW_CMD_OP_FFC, 0, 0) == -1 && ffcs == 3);
+    ctrl = 1;
+    CHECK(run(FW_CMD_OP_SET, M_PALETTE, 1) == -1 && model()->palette == 3);
+    CHECK(run(FW_CMD_OP_FFC, 0, 0) == -1 && ffcs == 3);
+    CHECK(run(FW_CMD_OP_GET, M_PALETTE, 0) == 0 && reply == 3);
+    cmd = 0; reply = 7; command_poll(); CHECK(reply == 7);      /* no command: nothing done */
+    printf("model: %s\n", bad ? "FAILED" : "ok");
+    return bad;
+}

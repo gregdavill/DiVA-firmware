@@ -2,36 +2,29 @@
  *
  * At start it finds the Boson, sets it to 16-bit output and shows it, scaled to fit; each frame
  * it sets the contrast from the frame's histogram (agc.c); the buttons drive the on-screen
- * menu (ui.c). While the host tools have FwCtrl.host set, it leaves the video and the camera
- * to them; a button press takes them back. */
+ * menu (menu.c), drawn by view.c, and the host can change the same settings (command.c): both
+ * through the model (model.c), which calls app_apply here. While the host tools have
+ * FwCtrl.host set, it leaves the video and the camera to them; a button press takes them
+ * back. */
 #include "agc.h"
 #include "app.h"
 #include "boson.h"
 #include "buttons.h"
+#include "command.h"
 #include "console.h"
 #include "display.h"
 #include "diva.h"
 #include "font.h"
 #include "gfx.h"
+#include "menu.h"
+#include "model.h"
 #include "palettes.h"
-#include "settings.h"
 #include "timing.h"
-#include "ui.h"
+#include "view.h"
 
 #define TICK (SYNC_HZ / 100)          /* 100 Hz */
 
 volatile uint32_t ticks;
-
-static const struct settings DEFAULTS = {
-    .palette = 4, .agc = AGC_EQUALISE, .scaling = SCALE_FIT, .smooth = 1,
-};
-
-const char *const SCALE_NAMES[N_SCALE] = { "1:1", "Integer", "Fit", "Fill", "Stretch" };
-const char *const STATUS_NAMES[N_STATUS] = { "Off", "Panel", "Top bar", "Bottom bar", "Debug" };
-const char *const FFC_NAMES[N_FFC] = {
-    "Camera", "Off", "Every 1 min", "Every 5 min", "Every 15 min",
-    "At 0.5" SYM_DEGREE "C", "At 1" SYM_DEGREE "C", "At 2" SYM_DEGREE "C",
-};
 
 /* The output modes: CEA-861 720p at 74.25 MHz (the lower rates by a longer front porch, so
  * one pixel clock serves all of them), and VESA 800x600 at 40 MHz where the pixel clock is
@@ -53,20 +46,19 @@ static const char *const AUTO_NAMES[N_MODES] = {
     "Auto: 720p 60", "Auto: 720p 50", "Auto: 720p 30", "Auto: 720p 25", "Auto: 720p 24",
     "Auto: 800x600 60",
 };
-const char *OUTPUT_NAMES[] = {
-    "Auto: 720p 60", "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
+static const char *const OUTPUT_NAMES[N_MODES] = {
+    "720p 60", "720p 50", "720p 30", "720p 25", "720p 24", "800x600 60",
 };
 static uint8_t auto_mode = MODE_720P60;     /* the MODE_ that Auto stands for */
 
 /* The modes this build can make: 800x600 needs the NCO. */
 static int n_modes(void) { return (FEATURES & FEATURES_NCO_MASK) ? N_MODES : N_MODES - 1; }
-uint8_t app_output_count(void) { return (uint8_t)(1 + n_modes()); }
-int app_output_listed(uint8_t v)
+uint32_t app_output_count(void) { return 1u + (uint32_t)n_modes(); }
+const char *app_output_name(uint32_t v) { return v ? OUTPUT_NAMES[v - 1] : AUTO_NAMES[auto_mode]; }
+int app_output_listed(uint32_t v)
 {
     return !v || !display.present || !display.edid.valid || (display.edid.listed >> (v - 1) & 1);
 }
-struct settings settings;
-static struct settings saved;
 struct boson_info camera;
 int have_camera;
 
@@ -101,9 +93,7 @@ void trap(void)
 /* The output's raster from settings.output (or Auto's choice), taken at the end of the frame being sent. */
 static void raster_setup(void)
 {
-    if (settings.output >= app_output_count())
-        settings.output = 0;
-    const struct output *o = &OUTPUTS[settings.output ? settings.output - 1 : auto_mode];
+    const struct output *o = &OUTPUTS[model()->output ? model()->output - 1 : auto_mode];
     RASTER_H0 = RASTER_H0_ACTIVE(o->h[0]) | RASTER_H0_FRONT(o->h[1]);
     RASTER_H1 = RASTER_H1_SYNC(o->h[2]) | RASTER_H1_BACK(o->h[3]) | RASTER_H1_POSITIVE(1);
     RASTER_V0 = RASTER_V0_ACTIVE(o->v[0]) | RASTER_V0_FRONT(o->v[1]);
@@ -116,7 +106,7 @@ static void raster_setup(void)
  * up, so the picture's edges are the window's. */
 static uint32_t step_for(uint32_t size, uint32_t out) { return (size * 65536u + out / 2) / out; }
 
-/* The picture into the raster, by settings.scaling: unscaled; the largest whole multiple that
+/* The picture into the raster, by the scaling setting: unscaled; the largest whole multiple that
  * fits; the largest size that fits (its aspect kept: bars at two sides, the inside edge); the
  * smallest that covers the raster (the outside edge, the rest cropped); or the raster's size. */
 static void video_setup(void)
@@ -124,7 +114,7 @@ static void video_setup(void)
     uint32_t w = have_camera ? camera.width : 640, h = have_camera ? camera.height : 512;
     uint32_t rw = raster_h0_active_get(), rh = raster_v0_active_get();
     uint32_t ow = w, oh = h;                 /* the picture's whole size on the output */
-    switch (settings.scaling) {
+    switch (model()->scaling) {
     case SCALE_INTEGER: {
         uint32_t k = rw / w < rh / h ? rw / w : rh / h;
         ow = w * (k ? k : 1);
@@ -133,7 +123,7 @@ static void video_setup(void)
     }
     case SCALE_FIT:
     case SCALE_FILL:
-        if ((rw * h <= rh * w) == (settings.scaling == SCALE_FIT)) {
+        if ((rw * h <= rh * w) == (model()->scaling == SCALE_FIT)) {
             ow = rw;
             oh = (h * rw + w / 2) / w;
         } else {
@@ -150,7 +140,7 @@ static void video_setup(void)
     uint32_t hs = step_for(w, ow), vs = step_for(h, oh);
     int32_t h0 = ((int32_t)hs - 65536) / 2 + (int32_t)((ow - vw) / 2 * hs);
     int32_t v0 = ((int32_t)vs - 65536) / 2 + (int32_t)((oh - vh) / 2 * vs);
-    if (!settings.smooth) {                  /* the nearest pixel: round, not floor */
+    if (!model()->smooth) {                  /* the nearest pixel: round, not floor */
         h0 += 32768;
         v0 += 32768;
     }
@@ -165,11 +155,12 @@ static void video_setup(void)
     int32_t top = (v0 >> 16) - 1;            /* the first line the picture shown uses */
     SCALE_SKIP = SCALE_SKIP_LINES(top > 0 ? (uint32_t)top : 0);
     VIDEO_CTRL = VIDEO_CTRL_ENABLE(1) | VIDEO_CTRL_SOURCE(have_camera ? 1 : 0)
-               | VIDEO_CTRL_PATTERN_MODE(1) | VIDEO_CTRL_SMOOTH(settings.smooth);
+               | VIDEO_CTRL_PATTERN_MODE(1) | VIDEO_CTRL_SMOOTH(model()->smooth);
 }
 
 /* The raster changed (here or from the host): the overlay, the picture and the sync to suit. */
 static uint32_t raster_seen;
+static void apply_sync(void);
 static void measure_reset(void);
 static void raster_changed(void)
 {
@@ -177,16 +168,16 @@ static void raster_changed(void)
     gfx_resize(raster_h0_active_get(), raster_v0_active_get());
     if (!fw_ctrl_host_get())
         video_setup();
-    app_apply_sync();
+    apply_sync();
     measure_reset();
-    ui_reset_counts();
-    ui_init();
+    view_reset_counts();
+    view_invalidate();
 }
 
-void app_apply_palette(void) { palette_load(settings.palette); }
-void app_apply_agc(void) { agc_mode(settings.agc); }
-void app_apply_scaling(void) { video_setup(); ui_reset_counts(); }
-void app_apply_output(void)
+static void apply_palette(void) { palette_load(model()->palette); }
+static void apply_agc(void) { agc_mode(model()->agc); }
+static void apply_scaling(void) { video_setup(); view_reset_counts(); }
+static void apply_output(void)
 {
     raster_setup();
     raster_changed();
@@ -199,8 +190,8 @@ static int auto_choose(void)
     if (mode == auto_mode)
         return 0;
     auto_mode = (uint8_t)mode;
-    OUTPUT_NAMES[0] = AUTO_NAMES[mode];
-    return settings.output == 0;
+    model_touch();
+    return model()->output == 0;
 }
 
 /* ---- Flat field corrections ---- */
@@ -213,10 +204,10 @@ static int ffc_seen;
 static uint32_t rate_frame, rate_ms, rate_hz = 60;   /* the camera core's frame rate */
 static int rate_known;
 
-void app_apply_ffc(void)
+static void apply_ffc(void)
 {
-    if (have_camera && boson_set(BOSON_SETFFCMODE, settings.ffc == FFC_CAMERA ? 1 : 0) != 0)
-        ui_toast("Camera did not answer", NO_NUM, 2000);
+    if (have_camera && boson_set(BOSON_SETFFCMODE, model()->ffc == FFC_CAMERA ? 1 : 0) != 0)
+        view_toast("Camera did not answer", NO_NUM, 2000);
     ffc_asked_ms = now_ms();
 }
 
@@ -232,7 +223,7 @@ int32_t app_ffc_age_s(void)
 }
 
 /* A long correction (16 frames averaged, the camera's most) whenever the sync's rate changes,
- * whatever settings.ffc says: the camera's correction only suits the rate it was made at. It
+ * whatever the FFC setting says: the camera's correction only suits the rate it was made at. It
  * waits for the rate to settle, and for the menu to stop being stepped through. */
 #define LONG_FFC_FRAMES 16u
 #define LONG_FFC_SETTLE_MS 1500u
@@ -267,7 +258,7 @@ static int long_ffc_poll(uint32_t now, const struct boson_telem *t)
         int bad = boson_command(GAO_SETNUMFFCFRAMES, n16, 2, 0, 0, 0) < 0;
         bad |= boson_run(BOSON_RUNFFC) != 0;
         LOG("ffc: long, for sync at %u mHz%s\n", ran_rate & 0x7FFFFFFFu, bad ? " refused" : "");
-        ui_toast(bad ? "Long FFC refused" : "Long flat field correction", NO_NUM, 2000);
+        view_toast(bad ? "Long FFC refused" : "Long flat field correction", NO_NUM, 2000);
         long_state = LONG_RUNNING;
         long_ms = ffc_asked_ms = now_ms();
     } else if (long_state == LONG_RUNNING && now - long_ms >= (camera.telemetry ? 1000u : 5000u)
@@ -307,16 +298,16 @@ static void ffc_poll(void)
     }
     if (long_ffc_poll(now, &t))
         return;
-    if (settings.ffc <= FFC_OFF || t.ffc_state == 2 || now - ffc_asked_ms < 10000)
+    if (model()->ffc <= FFC_OFF || t.ffc_state == 2 || now - ffc_asked_ms < 10000)
         return;
     static const uint16_t MINUTES[] = { 1, 5, 15 }, DECI_C[] = { 5, 10, 20 };
     int due = 0;
-    if (settings.ffc <= FFC_15MIN) {
+    if (model()->ffc <= FFC_15MIN) {
         uint32_t last = ffc_seen && ffc_seen_ms > ffc_asked_ms ? ffc_seen_ms : ffc_asked_ms;
-        due = now - last >= MINUTES[settings.ffc - FFC_1MIN] * 60000u;
+        due = now - last >= MINUTES[model()->ffc - FFC_1MIN] * 60000u;
     } else if (camera.telemetry && t.ffc_state) {
         int32_t d = (int32_t)t.fpa_dk - (int32_t)t.ffc_fpa_dk;
-        due = (uint32_t)(d < 0 ? -d : d) >= DECI_C[settings.ffc - FFC_HALF_C];
+        due = (uint32_t)(d < 0 ? -d : d) >= DECI_C[model()->ffc - FFC_HALF_C];
     }
     if (due) {
         ffc_asked_ms = now;
@@ -324,13 +315,12 @@ static void ffc_poll(void)
             LOG("ffc: no answer");
     }
 }
-void app_apply_debug(void) {}
 
-void app_apply_averager(void)
+static void apply_averager(void)
 {
-    if (have_camera && boson_set(GAO_SETAVERAGERSTATE, settings.averager) != 0)
-        ui_toast("Camera did not answer", NO_NUM, 2000);
-    app_apply_sync();
+    if (have_camera && boson_set(GAO_SETAVERAGERSTATE, model()->averager) != 0)
+        view_toast("Camera did not answer", NO_NUM, 2000);
+    apply_sync();
 }
 
 /* a / b in thousandths, without a 64-bit divide: b up to 4.29 million. */
@@ -391,42 +381,36 @@ uint32_t app_camera_hz(void) { return rate_known ? rate_hz : 0; }
 
 /* The averaging core takes every other sync pulse: two a frame keep it at our rate, where
  * that stays within the camera's limit (60.4 Hz; closer pulses are ignored). */
-void app_apply_sync(void)
+static void apply_sync(void)
 {
     if (!have_camera || !camera.ext_sync)
         return;
-    int dbl = settings.averager && app_display_mhz() <= 30200u;
+    int dbl = model()->averager && app_display_mhz() <= 30200u;
     BOSON_CTRL = (BOSON_CTRL & ~BOSON_CTRL_DOUBLE_RATE_MASK) | BOSON_CTRL_DOUBLE_RATE(dbl);
-    long_ffc_rate(app_display_mhz() | (uint32_t)settings.averager << 31);
+    long_ffc_rate(app_display_mhz() | (uint32_t)model()->averager << 31);
 }
 
-static int same(const struct settings *a, const struct settings *b)
+void app_apply(uint32_t item)
 {
-    const uint8_t *p = (const uint8_t *)a, *q = (const uint8_t *)b;
-    for (uint32_t i = 0; i < sizeof *a; i++)
-        if (p[i] != q[i])
-            return 0;
-    return 1;
+    switch (item) {
+    case M_PALETTE:   apply_palette();  break;
+    case M_CONTRAST:  apply_agc();      break;
+    case M_SCALING:
+    case M_SMOOTHING: apply_scaling();  break;
+    case M_AVERAGER:  apply_averager(); break;
+    case M_OUTPUT:    apply_output();   break;
+    case M_FFC:       apply_ffc();      break;
+    }                                   /* (M_STATUS: the view's) */
 }
 
-void app_settings_done(void)
+int app_run_ffc(void)
 {
-    if (same(&settings, &saved))
-        return;
-    if (settings_save(&settings) == 0)
-        saved = settings;
+    int ok = have_camera && boson_run(BOSON_RUNFFC) == 0;
+    if (ok)
+        view_toast("Flat field correction", NO_NUM, 1500);
     else
-        ui_toast("Settings not saved", NO_NUM, 2000);
-}
-
-void app_run_ffc(void)
-{
-    if (!have_camera)
-        ui_toast("No camera", NO_NUM, 2000);
-    else if (boson_run(BOSON_RUNFFC) == 0)
-        ui_toast("Flat field correction", NO_NUM, 1500);
-    else
-        ui_toast("Camera did not answer", NO_NUM, 2000);
+        view_toast(have_camera ? "Camera did not answer" : "No camera", NO_NUM, 2000);
+    return ok ? 0 : -1;
 }
 
 int main(void)
@@ -441,39 +425,31 @@ int main(void)
     __asm__ volatile ("csrs mstatus, %0" :: "r"(1u << 3)); /* MIE */
 
     /* The settings: saved ones, unless B is held at start (as the LiteX firmware did). */
-    settings = DEFAULTS;
     int reset = buttons_b_get();
-    if (reset || settings_load(&settings) != 0) {
-        settings = DEFAULTS;
-        if (reset)
-            settings_save(&settings);
-    }
-    saved = settings;
-    if (settings.status >= N_STATUS)
-        settings.status = STATUS_OFF;
+    model_load(reset);
 
     if (display_start(now_ms()))
         auto_choose();
     raster_setup();
     gfx_init();
     gfx_resize(raster_h0_active_get(), raster_v0_active_get());
-    app_apply_palette();
-    app_apply_agc();
-    ui_init();
-    ui_toast(reset ? "Settings reset. Looking for the camera" : "DiVA: looking for the camera",
+    apply_palette();
+    apply_agc();
+    view_invalidate();
+    view_toast(reset ? "Settings reset. Looking for the camera" : "DiVA: looking for the camera",
              NO_NUM, 30000);
-    ui_redraw();
+    view_redraw();
 
     have_camera = boson_init(&camera, 10000) == 0;
     if (have_camera) {
-        app_apply_averager();
-        app_apply_ffc();
-        ui_toast("Boson found, serial", camera.serial, 3000);
+        apply_averager();
+        apply_ffc();
+        view_toast("Boson found, serial", camera.serial, 3000);
     } else {
-        ui_toast("No camera: showing a test pattern", NO_NUM, 5000);
+        view_toast("No camera: showing a test pattern", NO_NUM, 5000);
     }
     video_setup();
-    ui_reset_counts();
+    view_reset_counts();
     raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
 
     int was_host = 0;
@@ -494,26 +470,28 @@ int main(void)
         }
         if (was_host && !host) {         /* back from the host (a press, or it let go) */
             video_setup();
-            ui_reset_counts();
-            app_apply_palette();
-            app_apply_agc();
-            ui_toast("Local control", NO_NUM, 1500);
+            view_reset_counts();
+            apply_palette();
+            apply_agc();
+            view_toast("Local control", NO_NUM, 1500);
         }
         was_host = host;
         if (ev)
-            ui_event(ev);
+            menu_event(ev);
         if (!host && have_camera) {
             agc_frame();
             ffc_poll();
         }
         if (!host && display_poll(now_ms())) {
             if (auto_choose()) {
-                app_apply_output();
-                ui_toast(OUTPUT_NAMES[0], NO_NUM, 3000);
+                apply_output();
+                view_toast(app_output_name(0), NO_NUM, 3000);
             }
-            ui_init();                   /* the menu shows what the display lists */
+            model_touch();               /* the menu shows what the display lists */
         }
+        command_poll();
+        menu_poll(now_ms());
         measure_poll();
-        ui_poll();
+        view_poll();
     }
 }

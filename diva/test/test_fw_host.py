@@ -23,6 +23,13 @@ class FirmwareHostTestCase(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn(": ok", r.stdout)
 
+    def test_model(self):
+        with tempfile.TemporaryDirectory() as build:
+            r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "model-test"],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("model: ok", r.stdout)
+
     def test_edid(self):
         with tempfile.TemporaryDirectory() as build:
             r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "edid-test"],
