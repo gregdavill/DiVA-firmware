@@ -30,6 +30,13 @@ class FirmwareHostTestCase(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn("model: ok", r.stdout)
 
+    def test_board_uuid_and_splash_text(self):
+        with tempfile.TemporaryDirectory() as build:
+            r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "text-test"],
+                               capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("text: ok", r.stdout)
+
     def test_edid(self):
         with tempfile.TemporaryDirectory() as build:
             r = subprocess.run(["make", "-s", "-C", str(FW), f"BUILD={build}", "edid-test"],

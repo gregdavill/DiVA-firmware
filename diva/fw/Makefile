@@ -47,7 +47,13 @@ model-test: $(MODEL_SRC) $(HDR) $(wildcard app/*.h)
 	$(HOSTCC) -O1 -g -Wall -Wextra -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
 	    -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) $(MODEL_SRC) -o $(BUILD)/model_test
 	$(BUILD)/model_test
-.PHONY: agc-test edid-test model-test
+
+# The board's UUID record and the boot screen's formatter.
+text-test: test/text_test.c app/board_uuid.c app/splash_format.c app/board.h app/splash.h
+	$(HOSTCC) $(EDID_CFLAGS) test/text_test.c app/board_uuid.c app/splash_format.c -o $(BUILD)/text_test
+	$(BUILD)/text_test
+
+.PHONY: agc-test edid-test model-test text-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py

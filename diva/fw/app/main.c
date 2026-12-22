@@ -20,6 +20,7 @@
 #include "menu.h"
 #include "model.h"
 #include "palettes.h"
+#include "splash.h"
 #include "timing.h"
 #include "view.h"
 
@@ -61,6 +62,7 @@ int app_output_listed(uint32_t v)
     return !v || !display.present || !display.edid.valid || (display.edid.listed >> (v - 1) & 1);
 }
 struct boson_info camera;
+int app_ready;
 int have_camera;
 
 __attribute__((interrupt("machine"), section(".fast")))
@@ -425,7 +427,14 @@ int main(void)
     __asm__ volatile ("csrs mie, %0" :: "r"(1u << 11));    /* MEIE */
     __asm__ volatile ("csrs mstatus, %0" :: "r"(1u << 3)); /* MIE */
 
+    splash_print("DiVA gateware %08x, 60 MHz VexRiscv", GIT_REV);
     board_read();
+    splash_print("board: %s", board_id);
+    LOG("board: %x %x, UUID %u\n", (uint32_t)board_id[0], (uint32_t)board_short()[0], board_has_uuid);
+    if (HR_TEST_ERRORS)                 /* (the boot program's test) */
+        splash_warn("hyperram: %u errors in %u words", HR_TEST_ERRORS, HR_TEST_LENGTH);
+    else
+        splash_print("hyperram: %u MiB, %u words tested, 0 errors", HYPERRAM_SIZE >> 20, HR_TEST_LENGTH);
 
     /* The settings: saved ones, unless B is held at start (as the LiteX firmware did). */
     int reset = buttons_b_get();
@@ -438,20 +447,28 @@ int main(void)
     gfx_resize(raster_h0_active_get(), raster_v0_active_get());
     apply_palette();
     apply_agc();
-    view_invalidate();
-    view_toast(reset ? "Settings reset. Looking for the camera" : "DiVA: looking for the camera",
-             NO_NUM, 30000);
-    view_redraw();
+    if (reset)
+        splash_print("settings: reset (button B held)");
+    if (display.present)
+        splash_print("display: %s, %s", display.edid.name[0] ? display.edid.name : "unnamed",
+                     display.edid.valid ? "EDID read" : "bad EDID");
+    else
+        splash_print("display: no EDID");
+    splash_print("output: %s", app_output_name(model()->output));
+    splash_print("boson: looking for the camera");
+    splash_start();
 
     have_camera = boson_init(&camera, 10000) == 0;
     if (have_camera) {
         apply_averager();
         apply_ffc();
-        view_toast("Boson found, serial", camera.serial, 3000);
+        splash_print("video: starting");
     } else {
-        view_toast("No camera: showing a test pattern", NO_NUM, 5000);
+        splash_warn("no camera: showing a test pattern");
     }
     video_setup();
+    app_ready = 1;
+    splash_end(have_camera ? 700 : 4000);       /* the first frames in; or time to read it */
     view_reset_counts();
     raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
 

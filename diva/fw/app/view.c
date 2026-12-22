@@ -1,12 +1,14 @@
 #include "view.h"
 #include "agc.h"
 #include "app.h"
+#include "board.h"
 #include "display.h"
 #include "diva.h"
 #include "font.h"
 #include "gfx.h"
 #include "menu.h"
 #include "model.h"
+#include "splash.h"
 #include "timing.h"
 
 static int dirty = 1;
@@ -251,6 +253,10 @@ static int readouts(struct readout *r, char bufs[][28], int bar)
             ADD("Last FFC", bufs[1], 0, R_TEXT);
         }
     }
+    if (!bar && have_camera) {
+        ADD("Camera serial", 0, camera.serial, R_TEXT);
+        ADD("Sensor serial", 0, camera.sensor_serial, R_TEXT);
+    }
     if (!bar)
         ADD("Camera frames", 0, boson_status_frames_get(), R_TEXT);
     ADD("Shown", 0, video_show_shown_get(), R_TEXT);
@@ -340,6 +346,12 @@ static void draw_status(void)
     int x = 16, y = 16, w = 264, h = 34 + n * LINE_H + 8;
     gfx_panel(x, y, w, h, 8);
     gfx_text(x + 12, y + 8, debug ? "Output" : "Status", R_TEXT);
+    if (debug) {                    /* the board, by the end of its ID (a row more would not fit) */
+        const char *id = board_short();
+        int ix = x + w - 12 - gfx_mono_width(id);
+        gfx_mono(ix, y + 8, id, R_ACCENT);
+        gfx_text(ix - 8 - gfx_text_width("Board"), y + 8, "Board", R_DIM);
+    }
     gfx_fill(x + 8, y + 31, w - 16, 1, C_RULE);
     int ly = y + 37, lx = x + 12, lw = w - 24;
     for (int i = 0; i < n; i++)
@@ -392,6 +404,12 @@ static void draw_toast(void)
 void view_redraw(void)
 {
     gfx_begin();
+    if (splash_showing()) {
+        splash_draw();
+        gfx_end();
+        dirty = 0;
+        return;
+    }
     if (model()->status == STATUS_PANEL || model()->status == STATUS_DEBUG)
         draw_status();
     else if (model()->status == STATUS_TOP || model()->status == STATUS_BOTTOM)
@@ -409,6 +427,14 @@ void view_poll(void)
     if (model_revision() != seen_revision) {
         seen_revision = model_revision();
         dirty = 1;
+    }
+    if (menu()->state != MENU_HIDDEN)
+        splash_end(0);
+    dirty |= splash_poll();
+    if (splash_showing()) {
+        if (dirty)
+            view_redraw();
+        return;
     }
     if (toast_on && time_after(toast_until)) {
         toast_on = 0;

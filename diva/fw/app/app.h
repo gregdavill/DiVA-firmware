@@ -12,6 +12,8 @@ const char *app_output_name(uint32_t v);
 /* Whether the display lists output `v` (or has not said what it takes). */
 int app_output_listed(uint32_t v);
 
+extern volatile uint32_t ticks;          /* 10 ms each, since the application started */
+extern int app_ready;                    /* the start-up is over */
 extern struct boson_info camera;
 extern int have_camera;
 

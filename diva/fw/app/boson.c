@@ -4,6 +4,7 @@
 #include "boson.h"
 #include "console.h"
 #include "diva.h"
+#include "splash.h"
 #include "timing.h"
 
 #define START 0x8Eu
@@ -152,7 +153,7 @@ static uint32_t frames(void)
 static int video_running(void)
 {
     uint32_t f0 = frames();
-    delay_ms(100);              /* 3 frames at 30 Hz */
+    splash_wait(100);              /* 3 frames at 30 Hz */
     return frames() != f0;
 }
 
@@ -167,11 +168,11 @@ static int wait_video(void)
 
 static void reset_camera(void)
 {
-    LOG("boson: reset\n");
+    EVENT("boson: reset");
     BOSON_CTRL = BOSON_CTRL_RESET(1);  /* (and external sync off: master mode after) */
-    delay_ms(50);
+    splash_wait(50);
     BOSON_CTRL = BOSON_CTRL_RESET(0);
-    delay_ms(1000);             /* its video stops while it boots */
+    splash_wait(1000);             /* its video stops while it boots */
 }
 
 static int get_serial(uint8_t *buf, uint32_t n, uint32_t timeout_ms)
@@ -181,7 +182,7 @@ static int get_serial(uint8_t *buf, uint32_t n, uint32_t timeout_ms)
     while ((r = boson_command(BOSON_GETCAMERASN, 0, 0, buf, n, 0)) < 4) {
         if (time_after(deadline))
             return r;
-        delay_ms(1000);
+        splash_wait(1000);
     }
     return r;
 }
@@ -210,11 +211,11 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
         if (r < 4) {
             reset_camera();
             if (wait_video() != 0) {
-                LOG("boson: no video after reset\n");
+                EVENT_WARN("boson: no video after reset");
                 return -1;
             }
-            LOG("boson: video; waiting %u ms before commands\n", BOOT_SETTLE_MS);
-            delay_ms(BOOT_SETTLE_MS);
+            EVENT("boson: video; waiting %u ms before commands", BOOT_SETTLE_MS);
+            splash_wait(BOOT_SETTLE_MS);
         }
     } else {
         /* Booting (or absent): no bytes until its video has run a while. A camera left in
@@ -223,15 +224,15 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
         if (wait_video() != 0) {
             reset_camera();
             if (wait_video() != 0) {
-                LOG("boson: no video\n");
+                EVENT_WARN("boson: no video");
                 return -1;
             }
         }
-        LOG("boson: video; waiting %u ms before commands\n", BOOT_SETTLE_MS);
-        delay_ms(BOOT_SETTLE_MS);
+        EVENT("boson: video; waiting %u ms before commands", BOOT_SETTLE_MS);
+        splash_wait(BOOT_SETTLE_MS);
     }
     if (r < 4 && (r = get_serial(buf, sizeof buf, timeout_ms)) < 4) {
-        LOG("boson: no reply (%d)\n", r);
+        EVENT_WARN("boson: no reply (%d)", r);
         return -1;
     }
     info->serial = get32(buf);
@@ -243,7 +244,10 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
     int big = i >= 5 && info->part[2] == '6' && info->part[3] == '4' && info->part[4] == '0';
     info->width = big ? 640 : 320;
     info->height = big ? 512 : 256;
-    LOG("boson: serial %u, %ux%u\n", info->serial, info->width, info->height);
+    EVENT("boson: serial %u, %ux%u", info->serial, info->width, info->height);
+    splash_print("boson: part number %s", info->part[0] ? info->part : "not given");
+    EVENT("boson: sensor serial %u", info->sensor_serial);
+    splash_print("boson: sensor part number %s", info->sensor_part[0] ? info->sensor_part : "not given");
 
     /* Nothing of the camera's is taken as telemetry, nor repeats dropped (by the frame
      * number in it), until the camera says its telemetry is on and at the top. */
@@ -257,16 +261,16 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
     bad |= boson_set(DVO_SETTYPE, DVO_MONO16);
     bad |= boson_run(DVO_APPLYCUSTOMSETTINGS);
     if (bad)
-        LOG("boson: setting up 16-bit output failed\n");
+        EVENT_WARN("boson: setting up 16-bit output failed");
     int telem_on = boson_command(TELEMETRY_GETSTATE, 0, 0, buf, sizeof buf, 0) >= 4
                    && get32(buf) == 1
                    && boson_command(TELEMETRY_GETLOCATION, 0, 0, buf, sizeof buf, 0) >= 4
                    && get32(buf) == 0;
     if (telem_on) {
-        delay_ms(50);           /* a few frames in the new layout first */
+        splash_wait(50);           /* a few frames in the new layout first */
         TELEM_CTRL = TELEM_CTRL_ROWS(1);
     } else {
-        LOG("boson: no telemetry row\n");
+        EVENT_WARN("boson: no telemetry row");
     }
     info->telemetry = telem_on;
 
@@ -280,20 +284,20 @@ int boson_init(struct boson_info *info, uint32_t timeout_ms)
     uint32_t was = r >= 4 ? get32(buf) : 0xFFFFFFFFu;
     BOSON_CTRL = BOSON_CTRL_DROP_REPEATS(telem_on);
     if (was == 1 && boson_set(BOSON_SETEXTSYNCMODE, 0) != 0) {
-        LOG("boson: can't leave master sync mode\n");
+        EVENT_WARN("boson: can't leave master sync mode");
     } else {
         BOSON_CTRL = BOSON_CTRL_EXT_SYNC(1) | BOSON_CTRL_DROP_REPEATS(telem_on);
-        delay_ms(100);
+        splash_wait(100);
         if (boson_set(BOSON_SETEXTSYNCMODE, 2) == 0) {
             /* One-shot output: a frame from the port at each pulse, rather than a steady
              * 60 Hz that repeats or drops frames to fill (FLIR's external sync app note). */
             if (boson_set(DVO_SETDISPLAYMODE, 1) != 0 || boson_run(DVO_APPLYCUSTOMSETTINGS) != 0)
-                LOG("boson: one-shot output refused\n");
+                EVENT_WARN("boson: one-shot output refused");
             info->ext_sync = 1;
-            LOG("boson: external sync (was mode %d)\n", (int)was);
+            EVENT("boson: external sync (was mode %d)", (int)was);
         } else {
             BOSON_CTRL = BOSON_CTRL_DROP_REPEATS(telem_on);
-            LOG("boson: no external sync (mode %d)\n", (int)was);
+            EVENT_WARN("boson: no external sync (mode %d)", (int)was);
         }
     }
     return bad ? -2 : 0;

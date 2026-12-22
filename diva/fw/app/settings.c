@@ -1,6 +1,7 @@
 #include "settings.h"
 #include "console.h"
 #include "i2c.h"
+#include "splash.h"
 #include "timing.h"
 
 #define EEPROM        0x50
@@ -39,12 +40,12 @@ int settings_load(struct settings *s)
 {
     uint8_t b[LEN];
     if (i2c_read_a(I2C_BOARD, EEPROM, EEPROM_OFFSET, ALEN, b, LEN)) {
-        LOG("settings: no EEPROM\n");
+        EVENT_WARN("settings: no EEPROM, using the defaults");
         return -1;
     }
     if (b[0] != MAGIC0 || b[1] != MAGIC1 || (b[2] != VERSION && b[2] != 2) ||
         crc16(b, LEN) != 0) {
-        LOG("settings: none saved\n");
+        EVENT("settings: none saved, using the defaults");
         return -1;
     }
     uint8_t *p = (uint8_t *)s;
@@ -52,7 +53,7 @@ int settings_load(struct settings *s)
         p[i] = b[3 + i];
     if (b[2] == 2)
         s->output++;            /* the fixed modes were numbered from 0 */
-    LOG("settings: loaded\n");
+    EVENT("settings: loaded");
     return 0;
 }
 
