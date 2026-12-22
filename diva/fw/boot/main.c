@@ -168,8 +168,15 @@ int main(void)
         LEDS = LED_MANUAL | LED_R;
         for (;;) {}
     }
-    uint32_t errors = hw_memtest(0, 65536, 0x2545F491u);
-    LOG("hyperram: 65536-word test, %u errors\n", errors);
+    /* All of the memory (nothing is in it yet), twice, with different data. The registers
+     * keep the last test's result, for
+     * the application's boot screen: stop at one that fails. */
+    static const uint32_t SEEDS[] = { 0x2545F491u, 0x9E3779B9u };
+    uint32_t t = UPTIME, errors = 0;
+    for (int i = 0; i < 2 && !errors; i++)
+        errors = hw_memtest(0, HYPERRAM_SIZE / 4, SEEDS[i]);
+    LOG("hyperram: %u MiB tested in %u ms, %u errors, the first at %x\n", HYPERRAM_SIZE >> 20,
+        (UPTIME - t) / 60000u, errors, errors ? HR_TEST_FIRST * 4 : 0);
 
     const struct app_header *app = (const struct app_header *)APP_BASE;
     if (app->magic == APP_MAGIC) {

@@ -432,9 +432,10 @@ int main(void)
     splash_print("board: %s", board_id);
     LOG("board: %x %x, UUID %u\n", (uint32_t)board_id[0], (uint32_t)board_short()[0], board_has_uuid);
     if (HR_TEST_ERRORS)                 /* (the boot program's test) */
-        splash_warn("hyperram: %u errors in %u words", HR_TEST_ERRORS, HR_TEST_LENGTH);
+        splash_warn("hyperram: %u bad words of %u, first at %08x", HR_TEST_ERRORS, HR_TEST_LENGTH,
+                    HYPERRAM_BASE + HR_TEST_FIRST * 4);
     else
-        splash_print("hyperram: %u MiB, %u words tested, 0 errors", HYPERRAM_SIZE >> 20, HR_TEST_LENGTH);
+        splash_print("hyperram: %u KiB tested, 0 errors", HR_TEST_LENGTH / 256);
 
     /* The settings: saved ones, unless B is held at start (as the LiteX firmware did). */
     int reset = buttons_b_get();

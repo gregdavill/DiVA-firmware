@@ -32,12 +32,12 @@ def test_decode_firmware(tmp_path):
     # The image itself holds none of it.
     assert b"boot: DiVA" not in (tmp_path / "boot.bin").read_bytes()
     off = strings.index(b"boot: DiVA %08x\n")
-    off2 = strings.index(b"hyperram: 65536-word test, %u errors\n")
+    off2 = strings.index(b"boot: app at %08x\n")
     records = [0xA1000000 | off, 0x12345678, 0xA1000000 | off2, 0]
     dec = Decoder({0: boot})
     ring = (records + [0] * WORDS)[:WORDS]
     text, since = dec.decode(ring, 4, 0)
-    assert text == "boot: DiVA 12345678\nhyperram: 65536-word test, 0 errors\n"
+    assert text == "boot: DiVA 12345678\nboot: app at 00000000\n"
     assert since == 4
     # A record whose arguments are not all written yet waits.
     text, since = dec.decode(ring, 3, 0)
