@@ -6,7 +6,7 @@
 
 #define MAX_PANELS 8
 #define MAX_R 12
-#define MAX_DESC 1536        /* the debug panel with the menu is ~550, a full boot screen ~1300 */
+#define MAX_DESC 3072        /* the debug panel with the menu is ~550, a full log ~2600 at most */
 
 /* The blitter's descriptor (blocks/video/blitter.py): byte offsets in the HyperRAM. */
 struct blit { uint32_t next, ctrl, dst, src, size, strides, value, unused; };

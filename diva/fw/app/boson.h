@@ -52,5 +52,16 @@ struct boson_info {
     uint8_t telemetry;          /* a telemetry row at the top of each frame (TelemCtrl set) */
 };
 
-/* Find the camera (retrying for up to `timeout_ms`) and set it up for 16-bit output. */
-int boson_init(struct boson_info *info, uint32_t timeout_ms);
+/* The start-up's steps (camera.c). */
+void boson_reset(int on);               /* its reset line low, or let go */
+uint32_t boson_frames(void);            /* complete frames from its video port (16 bits) */
+int boson_answers(void);                /* whether it replies to a command (50 ms at most) */
+int boson_setup(struct boson_info *info);  /* who it is, 16-bit output, telemetry; 0 if done */
+int boson_sync(struct boson_info *info);   /* its frames from the display's pulses; 0 if so */
+
+/* Its text on the UART: listened for (not at other times: the host tools use the UART too) by
+ * the 100 Hz tick, and put in the log a line at a time. */
+void boson_listen(int on);
+void boson_tick(void);
+void boson_text_poll(void);
+int boson_ready(void);                  /* its text has reached the end of its boot */

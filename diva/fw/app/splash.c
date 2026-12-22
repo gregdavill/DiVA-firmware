@@ -1,6 +1,5 @@
 #include "splash.h"
 #include "app.h"
-#include "command.h"
 #include "diva.h"
 #include "gfx.h"
 #include "timing.h"
@@ -22,11 +21,13 @@ static const char *const BANNER[] = {
 #define ART_H   16
 #define LINE_H  19
 #define TIME_W  80
-#define MAX_LINES 20            /* what fits at 800x600; then the first ones scroll off */
+#define MAX_LINES 256           /* kept; the last of them are shown, as many as fit */
 
+enum { LINE_US, LINE_WARN, LINE_CAMERA };
+static const uint8_t RAMP[] = { R_TEXT, R_WARN, R_DIM };
 struct line {
     uint32_t at;                /* 10 ms ticks */
-    int warn;
+    int kind;                   /* LINE_ */
     char text[68];              /* what fits in the log's panel */
 };
 static struct line lines[MAX_LINES];
@@ -34,16 +35,13 @@ static uint32_t n_lines;        /* ever */
 static int showing, ending, cursor;
 static uint32_t end_at, blink_at;
 
-static void add(int warn, const char *fmt, va_list ap)
+static void add(int kind, const char *fmt, va_list ap)
 {
     struct line *l = &lines[n_lines++ % MAX_LINES];
     l->at = ticks;
-    l->warn = warn;
+    l->kind = kind;
     splash_format(l->text, sizeof l->text, fmt, ap);
-    if (showing)
-        view_redraw();          /* now: the start-up does not come back to the main loop */
-    else
-        view_invalidate();
+    view_invalidate();
 }
 
 void splash_print(const char *fmt, ...)
@@ -61,6 +59,16 @@ void splash_warn(const char *fmt, ...)
     add(1, fmt, ap);
     va_end(ap);
 }
+
+static void print(int kind, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    add(kind, fmt, ap);
+    va_end(ap);
+}
+
+void splash_text(const char *s) { print(LINE_CAMERA, "| %s", s); }
 
 void splash_start(void)
 {
@@ -92,20 +100,17 @@ int splash_poll(void)
     return 1;
 }
 
-void splash_wait(uint32_t ms)
+/* How many lines fit below y, `below` left under them. */
+static uint32_t rows_from(int y, int below)
 {
-    uint32_t t = deadline_ms(ms);
-    while (!time_after(t)) {
-        command_poll();         /* (the host can ask, but not change anything yet) */
-        if (splash_poll())
-            view_redraw();
-    }
+    int n = (gfx_h - y - below) / LINE_H;
+    return n < 1 ? 1 : n > MAX_LINES ? MAX_LINES : (uint32_t)n;
 }
 
-/* The lines at x, y; returns where the next would be. */
-static int draw_lines(int x, int y)
+/* The last `rows` lines at x, y; returns where the next would be. */
+static int draw_lines(int x, int y, uint32_t rows)
 {
-    for (uint32_t i = n_lines > MAX_LINES ? n_lines - MAX_LINES : 0; i < n_lines; i++) {
+    for (uint32_t i = n_lines > rows ? n_lines - rows : 0; i < n_lines; i++) {
         const struct line *l = &lines[i % MAX_LINES];
         /* The time as Linux's log has it: seconds since the application started. */
         char t[16] = "[", *p = t + 1, num[12];
@@ -118,7 +123,7 @@ static int draw_lines(int x, int y)
         *p++ = ']';
         *p = 0;
         gfx_mono(x + TIME_W - gfx_mono_width(t), y, t, R_DIM);
-        gfx_mono(x + TIME_W + 12, y, l->text, l->warn ? R_WARN : R_TEXT);
+        gfx_mono(x + TIME_W + 12, y, l->text, RAMP[l->kind]);
         y += LINE_H;
     }
     return y;
@@ -126,9 +131,10 @@ static int draw_lines(int x, int y)
 
 void splash_draw_log(void)
 {
-    int n = n_lines < MAX_LINES ? (int)n_lines : MAX_LINES;
+    uint32_t rows = rows_from(16 + 10, 16 + 10);
+    int n = (int)(n_lines < rows ? n_lines : rows);
     gfx_panel(16, 16, LOG_W, n * LINE_H + 20, 8);
-    draw_lines(16 + 8, 16 + 10);
+    draw_lines(16 + 8, 16 + 10, rows);
 }
 
 void splash_draw(void)
@@ -139,7 +145,7 @@ void splash_draw(void)
     int y = Y + N_BANNER * ART_H + 8;
     gfx_mono(X, y, "Digital Video Interface for Boson", R_DIM);
     y += LINE_H + 8;
-    y = draw_lines(X, y);
+    y = draw_lines(X, y, rows_from(y, LINE_H + 8));     /* (the cursor under them) */
     if (cursor)
         gfx_mono(X + TIME_W + 12, y, "_", R_TEXT);
 }

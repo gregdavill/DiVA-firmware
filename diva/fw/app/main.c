@@ -1,6 +1,7 @@
 /* The application: the camera, the picture's contrast, and the on-screen display.
  *
- * At start it finds the Boson, sets it to 16-bit output and shows it, scaled to fit; each frame
+ * At start the main loop runs at once, and in it the camera's start-up (camera.c), which opens
+ * the video when the Boson is set up; then each frame
  * it sets the contrast from the frame's histogram (agc.c); the buttons drive the on-screen
  * menu (menu.c), drawn by view.c, and the host can change the same settings (command.c): both
  * through the model (model.c), which calls app_apply here. While the host tools have
@@ -11,6 +12,7 @@
 #include "board.h"
 #include "boson.h"
 #include "buttons.h"
+#include "camera.h"
 #include "command.h"
 #include "console.h"
 #include "display.h"
@@ -62,7 +64,7 @@ int app_output_listed(uint32_t v)
     return !v || !display.present || !display.edid.valid || (display.edid.listed >> (v - 1) & 1);
 }
 struct boson_info camera;
-int app_ready;
+static int video_open;                  /* the camera is set up, or given up on */
 int have_camera;
 
 __attribute__((interrupt("machine"), section(".fast")))
@@ -74,6 +76,7 @@ void trap(void)
         TIMER_CMP = TIMER_CMP + TICK;
         uint32_t t = ++ticks;
         buttons_tick();
+        boson_tick();
         LEDS = LEDS_MANUAL(1) | LEDS_RGB((t / 50) & 1 ? 2 : 0);
         if ((int32_t)(UPTIME - TIMER_CMP) > (int32_t)TICK)
             TIMER_CMP = UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
@@ -114,6 +117,8 @@ static uint32_t step_for(uint32_t size, uint32_t out) { return (size * 65536u + 
  * smallest that covers the raster (the outside edge, the rest cropped); or the raster's size. */
 static void video_setup(void)
 {
+    if (!video_open)
+        return;
     uint32_t w = have_camera ? camera.width : 640, h = have_camera ? camera.height : 512;
     uint32_t rw = raster_h0_active_get(), rh = raster_v0_active_get();
     uint32_t ow = w, oh = h;                 /* the picture's whole size on the output */
@@ -231,9 +236,10 @@ int32_t app_ffc_age_s(void)
  * waits for the rate to settle, and for the menu to stop being stepped through. */
 #define LONG_FFC_FRAMES 16u
 #define LONG_FFC_SETTLE_MS 1500u
+#define START_SETTLE_MS 300u            /* at the start-up nobody is stepping through a menu */
 enum { LONG_IDLE, LONG_WAIT, LONG_RUNNING };
 static int long_state;
-static uint32_t long_ms, long_rate, long_frames_was;
+static uint32_t long_ms, long_rate, long_frames_was, long_ffc_was;
 
 static void long_ffc_rate(uint32_t rate)
 {
@@ -249,7 +255,8 @@ static void long_ffc_rate(uint32_t rate)
 static int long_ffc_poll(uint32_t now, const struct boson_telem *t)
 {
     static uint32_t ran_rate;
-    if (long_state == LONG_WAIT && now - long_ms >= LONG_FFC_SETTLE_MS && t->ffc_state != 2) {
+    if (long_state == LONG_WAIT && now - long_ms >= (camera_state() == CAM_FFC ? START_SETTLE_MS : LONG_FFC_SETTLE_MS)
+        && t->ffc_state != 2) {
         uint8_t b[4];
         long_frames_was = 8;             /* the camera's default, if it does not say */
         if (boson_command(GAO_GETNUMFFCFRAMES, 0, 0, b, sizeof b, 0) >= 2) {
@@ -262,11 +269,17 @@ static int long_ffc_poll(uint32_t now, const struct boson_telem *t)
         int bad = boson_command(GAO_SETNUMFFCFRAMES, n16, 2, 0, 0, 0) < 0;
         bad |= boson_run(BOSON_RUNFFC) != 0;
         EVENT("ffc: long, for sync at %u mHz%s", ran_rate & 0x7FFFFFFFu, bad ? " refused" : "");
-        view_toast(bad ? "Long FFC refused" : "Long flat field correction", NO_NUM, 2000);
+        if (camera_state() == CAM_RUN)
+            view_toast(bad ? "Long FFC refused" : "Long flat field correction", NO_NUM, 2000);
+        long_ffc_was = t->ffc_frame;
         long_state = LONG_RUNNING;
         long_ms = ffc_asked_ms = now_ms();
-    } else if (long_state == LONG_RUNNING && now - long_ms >= (camera.telemetry ? 1000u : 5000u)
-               && t->ffc_state != 2) {
+    } else if (long_state == LONG_RUNNING && t->ffc_state != 2
+               && (now - long_ms >= 5000u || (camera.telemetry && t->ffc_frame != long_ffc_was))) {
+        if (camera.telemetry && t->ffc_frame == long_ffc_was)
+            EVENT_WARN("ffc: the camera shows none done");
+        else
+            EVENT("ffc: done in %u ms", now - long_ms);
         uint8_t was[2] = { 0, (uint8_t)long_frames_was };
         boson_command(GAO_SETNUMFFCFRAMES, was, 2, 0, 0, 0);
         long_state = long_rate != ran_rate ? LONG_WAIT : LONG_IDLE;   /* changed meanwhile */
@@ -279,7 +292,7 @@ static int long_ffc_poll(uint32_t now, const struct boson_telem *t)
 static void ffc_poll(void)
 {
     uint32_t now = now_ms();
-    if (!have_camera || now - ffc_poll_ms < 250)
+    if (!have_camera || now - ffc_poll_ms < (camera_state() == CAM_FFC ? 50u : 250u))
         return;
     ffc_poll_ms = now;
     struct boson_telem t = { 0 };
@@ -300,7 +313,7 @@ static void ffc_poll(void)
             ffc_seen_ms = now;
         }
     }
-    if (long_ffc_poll(now, &t))
+    if (long_ffc_poll(now, &t) || camera_state() != CAM_RUN)
         return;
     if (model()->ffc <= FFC_OFF || t.ffc_state == 2 || now - ffc_asked_ms < 10000)
         return;
@@ -417,6 +430,29 @@ int app_run_ffc(void)
     return ok ? 0 : -1;
 }
 
+void app_camera_setup(void)
+{
+    apply_ffc();
+    apply_averager();                   /* and the sync's rate, which asks for the long FFC */
+    if (long_state == LONG_IDLE)        /* (no external sync, or a camera reset at this rate) */
+        long_state = LONG_WAIT;
+    long_ms = now_ms();
+}
+
+int app_camera_ffc(void)
+{
+    ffc_poll();
+    return long_state == LONG_IDLE;
+}
+
+void app_video_open(void)
+{
+    video_open = 1;
+    video_setup();
+    view_reset_counts();
+    splash_end(have_camera ? 200 : 4000);       /* the first frames in; or time to read it */
+}
+
 static void splash_display(void)
 {
     if (display.present)
@@ -462,21 +498,8 @@ int main(void)
         splash_print("settings: reset (button B held)");
     splash_display();
     splash_print("output: %s", app_output_name(model()->output));
-    splash_print("boson: looking for the camera");
     splash_start();
-
-    have_camera = boson_init(&camera, 10000) == 0;
-    if (have_camera) {
-        apply_averager();
-        apply_ffc();
-        splash_print("video: starting");
-    } else {
-        splash_warn("no camera: showing a test pattern");
-    }
-    video_setup();
-    app_ready = 1;
-    splash_end(have_camera ? 700 : 4000);       /* the first frames in; or time to read it */
-    view_reset_counts();
+    camera_start(now_ms());
     raster_seen = RASTER_V1 ^ RASTER_H0 ^ RASTER_H1;
 
     int was_host = 0;
@@ -505,9 +528,12 @@ int main(void)
         was_host = host;
         if (ev)
             menu_event(ev);
-        if (!host && have_camera) {
-            agc_frame();
-            ffc_poll();
+        if (!host) {
+            camera_poll(now_ms());
+            if (have_camera) {
+                agc_frame();
+                ffc_poll();
+            }
         }
         int had_display = display.present;
         int new_edid = !host && display_poll(now_ms());

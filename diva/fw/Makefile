@@ -58,7 +58,11 @@ i2c-test: test/i2c_test.c app/i2c.c app/i2c.h $(HDR)
 	$(HOSTCC) -O1 -g -Wall -Wextra -std=c11 -fsanitize=undefined -fno-sanitize-recover=all \
 	    -include test/sim_regs.h -Icommon -Iapp -I$(BUILD) test/i2c_test.c app/i2c.c -o $(BUILD)/i2c_test
 	$(BUILD)/i2c_test
-.PHONY: agc-test edid-test model-test text-test i2c-test
+# The camera's start-up against simulated cameras.
+camera-test: test/camera_test.c app/camera.c app/camera.h app/boson.h $(HDR)
+	$(HOSTCC) $(EDID_CFLAGS) -I$(BUILD) -Icommon test/camera_test.c app/camera.c -o $(BUILD)/camera_test
+	$(BUILD)/camera_test
+.PHONY: camera-test agc-test edid-test model-test text-test i2c-test
 
 $(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py

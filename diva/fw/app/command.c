@@ -14,9 +14,8 @@ void command_poll(void)
     uint32_t value = (cmd & FW_CMD_VALUE_MASK) >> FW_CMD_VALUE_SHIFT;
     int known = item < N_MODEL, bad = 0;
     uint32_t reply = 0;
-    /* While the host tools drive the video and the camera themselves, or the camera is being
-     * set up, leave both alone. */
-    if ((fw_ctrl_host_get() || !app_ready)
+    /* While the host tools drive the video and the camera themselves, leave both alone. */
+    if (fw_ctrl_host_get()
         && (op == FW_CMD_OP_SET || op == FW_CMD_OP_DEFAULTS || op == FW_CMD_OP_FFC))
         op = 0;
     switch (op) {
