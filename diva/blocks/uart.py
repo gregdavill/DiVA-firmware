@@ -2,7 +2,8 @@
 
 `divider` is clock cycles per bit. RX samples each bit in its middle, timed from the start
 bit's falling edge, and checks the stop bit (a byte with a bad stop bit is dropped, counted in
-`framing`). Bytes arriving while the RX FIFO is full are counted in `overruns`.
+`framing`). Bytes arriving while the RX FIFO is full are counted in `overruns`; its 2048 (a block
+RAM) hold 22 ms at 921600 baud, for the firmware to empty at its 10 ms tick.
 """
 
 from amaranth import *
