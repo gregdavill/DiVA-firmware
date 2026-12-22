@@ -37,7 +37,7 @@ int gfx_w = GFX_MAX_W, gfx_h = GFX_MAX_H;
 static int raster_w = GFX_MAX_W, raster_h = GFX_MAX_H;
 static int pos_x, pos_y;                   /* gfx_place's */
 static uint8_t font_ram[8192];
-static uint8_t mono_ram[4096];
+static uint8_t mono_ram[8192];
 static uint8_t corner_ram[4][1024];        /* [orientation]: TL, TR, BL, BR */
 static uint16_t corner_off[MAX_R + 1];
 
@@ -438,6 +438,7 @@ void gfx_begin(void)
     /* The plane to draw is free once the last chain has run, its flip written, and the
      * display has taken the plane flipped to (if shown; if not, a frame start since). */
     uint32_t end = deadline_ms(60);
+    gfx_poll();
     while (!time_after(end)) {
         if (blit_running || flip_pending)
             continue;

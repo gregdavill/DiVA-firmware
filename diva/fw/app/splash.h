@@ -18,7 +18,7 @@ void splash_end(uint32_t s);                    /* take it away after `s` second
                                                  * most; from view_poll) */
 int splash_showing(void);
 void splash_draw(void);                         /* the scene's one panel (view.c) */
-#define LOG_W 656
+#define LOG_W 768                               /* (800x600 has room for no more) */
 void splash_draw_log(void);                     /* the lines, as a panel over the picture */
 int splash_poll(void);                          /* 1: it needs drawing again (the cursor, its end) */
 /* The formatter, for its test: at most `size` - 1 characters. */

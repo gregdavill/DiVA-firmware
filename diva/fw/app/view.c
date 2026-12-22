@@ -37,13 +37,14 @@ void view_toast(const char *msg, uint32_t num, uint32_t ms)
 #define MENU_W   (GROUPS_W + ITEMS_W)
 #define MENU_GAP 8
 #define MENU_ALL (MENU_W + MENU_GAP + VALUES_W)
-#define STATUS_RIGHT (16 + 264)  /* the status panel's right edge */
+#define STATUS_W 304
+#define STATUS_RIGHT (16 + STATUS_W)     /* the status panel's right edge */
 #define TITLE_H  40
 #define ROW_H    30
 #define FOOT_H   34
 #define MENU_H   (TITLE_H + MAX_ROWS * ROW_H + 6 + FOOT_H)
 #define PAD      16             /* text from a panel's edge */
-#define TEXT_DY  6              /* text's top in a row */
+#define TEXT_DY  5              /* text's top in a row */
 
 /* The menu stays where it is on the display, whatever status readout is picked in it. Its left
  * edge: in the middle, or to the right of what the status readout has at the
@@ -56,6 +57,8 @@ static int menu_x(int *beside)
     int l, t, r, b;
     gfx_shared(&l, &t, &r, &b);
     int x = (l + r - MENU_ALL) / 2;
+    if (gfx_w >= STATUS_RIGHT + 16 + MENU_ALL + 16 && x < l + STATUS_RIGHT + 16)
+        x = l + STATUS_RIGHT + 16;      /* beside the panel, whether there is one or not */
     *beside = left + MENU_ALL + 16 <= gfx_w;
     return *beside && x < left ? left : x;
 }
@@ -148,12 +151,12 @@ static void draw_menu(void)
                                                             : "A / B  change     hold B  done")
         : menu_row() == ROW_RUN_FFC ? "A / B  move     hold A  run     hold B  back"
         : "A / B  move     hold A  change     hold B  back";
-    gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 9, help, R_DIM);
+    gfx_text(x + (MENU_W - gfx_text_width(help)) / 2, fy + 8, help, R_DIM);
     if (m->level == MENU_VALUES)
         draw_values(x + MENU_W + MENU_GAP, row_y, menu_row());
 }
 
-#define LINE_H 21
+#define LINE_H 22
 
 /* A label and a value (text, or a number) on a status line, the value right-aligned in the
  * monospaced font so that it keeps its place as it changes. */
@@ -303,7 +306,7 @@ static int readouts(struct readout *r, char bufs[][28], int bar)
     if (!bar || !have_camera)
         ADD("Camera", camera_name(), 0, camera_ramp());
     if (have_camera)
-        ADD("Synced to", fmt_sync(bufs[6]), 0, R_TEXT);
+        ADD(bar ? "Sync" : "Synced to", fmt_sync(bufs[6]), 0, R_TEXT);
     ADD(bar ? "Display" : "Display frame", 0, gfx_frames(), R_TEXT);
     if (telem) {
         struct boson_telem t;
@@ -333,11 +336,11 @@ static int readouts(struct readout *r, char bufs[][28], int bar)
     uint32_t late = count_since(C_LATE), dropped = count_since(C_DROPPED);
     bufs[2][0] = 0;
     put(put(gfx_fmt_num(bufs[2], late), " / "), gfx_fmt_num(bufs[3], dropped));
-    ADD("Late / dropped", bufs[2], 0, late | dropped ? R_WARN : R_TEXT);
+    ADD(bar ? "Late/drop" : "Late / dropped", bufs[2], 0, late | dropped ? R_WARN : R_TEXT);
     uint32_t skipped = count_since(C_SKIPPED), repeated = count_since(C_REPEATED);
     bufs[4][0] = 0;
     put(put(gfx_fmt_num(bufs[4], skipped), " / "), gfx_fmt_num(bufs[5], repeated));
-    ADD(bar ? "Skipped / rep." : "Skipped / repeated", bufs[4], 0,
+    ADD(bar ? "Skip/rep" : "Skipped / repeated", bufs[4], 0,
         skipped | repeated ? R_WARN : R_TEXT);
     if (!bar) {
         const struct agc_stats *a = agc_stats();
@@ -413,7 +416,7 @@ static void draw_status(void)
     char bufs[N_BUFS][28];
     int debug = model()->status == STATUS_DEBUG;
     int n = debug ? debug_readouts(r, bufs) : readouts(r, bufs, 0);
-    int x = 16, y = 16, w = 264, h = 34 + n * LINE_H + 8;
+    int x = 16, y = 16, w = STATUS_W, h = 34 + n * LINE_H + 8;
     gfx_panel(x, y, w, h, 8);
     gfx_text(x + 12, y + 8, debug ? "Output" : "Status", R_TEXT);
     if (debug) {                    /* the board, by the end of its ID (a row more would not fit) */
@@ -430,7 +433,7 @@ static void draw_status(void)
 
 /* The frame counters along the top or the bottom of the screen: as many rows as they need,
  * each readout "label value", the value in the monospaced font. */
-#define BAR_GAP   28
+#define BAR_GAP   20
 #define BAR_EDGE  12
 static void draw_bar(int bottom)
 {
@@ -471,9 +474,9 @@ static void draw_toast(void)
         y = y > under ? y : under;
     }
     gfx_panel(x, y, w, h, 8);
-    int tx = x + PAD + gfx_text(x + PAD, y + 8, toast_msg, R_TEXT);
+    int tx = x + PAD + gfx_text(x + PAD, y + 7, toast_msg, R_TEXT);
     if (*n)
-        gfx_mono(tx + 6, y + 8, n, R_ACCENT);
+        gfx_mono(tx + 6, y + 7, n, R_ACCENT);
 }
 
 void view_redraw(void)
@@ -510,6 +513,7 @@ void view_redraw(void)
 
 void view_poll(void)
 {
+    gfx_poll();
     if (model_revision() != seen_revision) {
         seen_revision = model_revision();
         dirty = 1;

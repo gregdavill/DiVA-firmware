@@ -25,5 +25,5 @@ struct font {
     uint8_t data[];
 };
 
-extern const struct font FONT;    /* Inter: text */
-extern const struct font MONO;    /* JetBrains Mono: numbers that change in place */
+extern const struct font FONT;    /* Noto Sans: text */
+extern const struct font MONO;    /* Noto Sans Mono: numbers, identifiers, the log */

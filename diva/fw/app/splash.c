@@ -19,8 +19,9 @@ static const char *const BANNER[] = {
 #define X       32
 #define Y       20
 #define ART_H   16
-#define LINE_H  19
-#define TIME_W  80
+#define LINE_H  20
+#define TIME_W  90
+#define LOG_CHARS 65            /* of a line, in the log's panel */
 #define MAX_LINES 256           /* kept; the last of them are shown, as many as fit */
 
 enum { LINE_US, LINE_WARN, LINE_CAMERA };
@@ -28,7 +29,7 @@ static const uint8_t RAMP[] = { R_TEXT, R_WARN, R_DIM };
 struct line {
     uint32_t at;                /* 10 ms ticks */
     int kind;                   /* LINE_ */
-    char text[68];              /* what fits in the log's panel */
+    char text[68];              /* LOG_CHARS of it used */
 };
 static struct line lines[MAX_LINES];
 static uint32_t n_lines;        /* ever */
@@ -40,7 +41,7 @@ static void add(int kind, const char *fmt, va_list ap)
     struct line *l = &lines[n_lines++ % MAX_LINES];
     l->at = ticks;
     l->kind = kind;
-    splash_format(l->text, sizeof l->text, fmt, ap);
+    splash_format(l->text, LOG_CHARS + 1, fmt, ap);
     view_invalidate();
 }
 
