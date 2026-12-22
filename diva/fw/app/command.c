@@ -1,5 +1,6 @@
 #include "command.h"
 #include "app.h"
+#include "board.h"
 #include "diva.h"
 #include "model.h"
 
@@ -26,6 +27,7 @@ void command_poll(void)
         bad = value >= model_count(item);
         reply = (uint32_t)(uintptr_t)model_name(item, value);
         break;
+    case FW_CMD_OP_BOARD:    reply = (uint32_t)(uintptr_t)board_id; break;
     case FW_CMD_OP_SAVE:     bad = model_save() != 0;     break;
     case FW_CMD_OP_DEFAULTS: bad = model_defaults() != 0; break;
     case FW_CMD_OP_FFC:      bad = app_run_ffc() != 0;    break;

@@ -55,6 +55,8 @@ class Settings:
         return v
 
     def _string(self, addr):
+        if not addr:
+            raise CommandFailed("no answer: the firmware is from before these commands")
         out = b""
         for a in range(addr & ~3, (addr & ~3) + 64, 4):
             out += struct.pack("<I", self.wb.read(a))
@@ -99,6 +101,9 @@ class Settings:
     def defaults(self):
         self.command("DEFAULTS")
 
+    def board(self):
+        return self._string(self.command("BOARD", timeout=1))
+
     def ffc(self):
         self.command("FFC")
 
@@ -116,6 +121,8 @@ def main():
             ap.error(f"{a}: no such setting (there are {', '.join(ITEMS)})")
     s = Settings()
     try:
+        if not s.command("COUNT", 0):
+            raise CommandFailed("the firmware is from before these commands")
         if args.defaults:
             s.defaults()
         for a in args.items:

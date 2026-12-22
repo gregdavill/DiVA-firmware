@@ -8,6 +8,7 @@
  * back. */
 #include "agc.h"
 #include "app.h"
+#include "board.h"
 #include "boson.h"
 #include "buttons.h"
 #include "command.h"
@@ -423,6 +424,8 @@ int main(void)
     __asm__ volatile ("csrw 0xBC0, %0" :: "r"(1u));         /* VexRiscv's external mask: 0 */
     __asm__ volatile ("csrs mie, %0" :: "r"(1u << 11));    /* MEIE */
     __asm__ volatile ("csrs mstatus, %0" :: "r"(1u << 3)); /* MIE */
+
+    board_read();
 
     /* The settings: saved ones, unless B is held at start (as the LiteX firmware did). */
     int reset = buttons_b_get();

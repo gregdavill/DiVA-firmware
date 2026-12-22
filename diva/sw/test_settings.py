@@ -66,6 +66,15 @@ def test_settings():
     assert s.get("output") == 1
 
 
+def test_older_firmware():
+    class Old(Board):                       # no such registers: they read 0
+        def write(self, addr, v):
+            pass
+
+    with pytest.raises(CommandFailed):
+        Settings(Old()).board()
+
+
 def test_not_running():
     class Dead(Board):
         def run(self):

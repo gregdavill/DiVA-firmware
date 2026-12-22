@@ -370,6 +370,7 @@ addrmap registers {
         SAVE = 6;       // keep the settings over a restart
         DEFAULTS = 7;   // set them all to the defaults; not saved
         FFC = 8;        // run a flat field correction
+        BOARD = 9;      // the address of the board's ID (fw/app/board.h)
     };
     reg {
         default sw = rw;

@@ -3,6 +3,7 @@
 #include <string.h>
 #include "agc.h"
 #include "app.h"
+#include "board.h"
 #include "buttons.h"
 #include "command.h"
 #include "diva.h"
@@ -20,6 +21,7 @@ volatile uint32_t *sim_reg(uint32_t a)
 
 const char *const AGC_NAMES[N_AGC] = { "Linear", "Equalise" };
 const char *const PALETTE_NAMES[N_PALETTES] = { "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9" };
+char board_id[BOARD_ID_MAX + 1] = "id";
 static uint32_t outputs = 7, applied[N_MODEL], ffcs, toasts, saves;
 static int camera_ok = 1, eeprom_ok = 1, stored;
 static struct settings rom;
@@ -121,6 +123,7 @@ int main(void)
     CHECK(run(FW_CMD_OP_FFC, 0, 0) == 0 && ffcs == 2);
     camera_ok = 0;
     CHECK(run(FW_CMD_OP_FFC, 0, 0) == -1 && ffcs == 3);
+    CHECK(run(FW_CMD_OP_BOARD, 0, 0) == 0 && model()->palette == 3);
     ctrl = 1;
     CHECK(run(FW_CMD_OP_SET, M_PALETTE, 1) == -1 && model()->palette == 3);
     CHECK(run(FW_CMD_OP_FFC, 0, 0) == -1 && ffcs == 3);
