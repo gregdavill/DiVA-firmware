@@ -68,17 +68,17 @@ def read_configuration(filename, args):
                     if target.id == "LX_DEPENDENCIES" or target.id == "LX_DEPENDENCY":
                         if isinstance(value, (ast.List, ast.Tuple)):
                             for elt in value.elts:
-                                if isinstance(elt, ast.Str):
-                                    dependencies[elt.s] = 1
-                        elif isinstance(value, ast.Str):
-                            dependencies[value.s] = 1
+                                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                    dependencies[elt.value] = 1
+                        elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                            dependencies[value.value] = 1
                     elif target.id == "LX_CONFIGURATION" or target.id == "LX_CONFIG":
                         if isinstance(value, (ast.List, ast.Tuple)):
                             for elt in value.elts:
-                                if isinstance(elt, ast.Str):
-                                    configuration[elt.s] = True
-                        elif isinstance(value, ast.Str):
-                            configuration[value.s] = True
+                                if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                                    configuration[elt.value] = True
+                        elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                            configuration[value.value] = True
 
     # Set up sub-dependencies
     if 'riscv' in dependencies:
