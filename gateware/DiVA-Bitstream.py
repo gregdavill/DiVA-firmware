@@ -565,7 +565,7 @@ def main():
     os.system(f"ecppack --freq 38.8 --compress --input {output_config} --bit {output_bit}")
 
     # Add DFU suffix
-    os.system(f"dfu-suffix -p 16d0 -d 0fad -a {output_bit}")
+    os.system(f"dfu-suffix -v 16d0 -p 0fad -a {output_bit}")
 
     print(
     f"""DiVA build complete!  Output files:
