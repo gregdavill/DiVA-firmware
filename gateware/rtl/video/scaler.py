@@ -508,17 +508,8 @@ def simulate(scaler, pixels, coeff_loads, backpressure=0, cycles=4000):
                 out.append((yield source.data))
             yield
 
-    # migen's simulator cannot lower write-only memory ports (SyncFIFO uses
-    # read_capable=False since migen 7bf0214): give them an unused dat_r.
-    fragment = dut.get_fragment()
-    for special in fragment.specials:
-        if isinstance(special, Memory):
-            for port in special.ports:
-                if port.dat_r is None:
-                    port.dat_r = Signal(special.width)
-
     random.seed(0)
-    run_simulation(fragment,
+    run_simulation(dut,
         {"sys": [generator(), monitor(), dut.streamer.generator(), dut.randomizer.generator()]},
         {"sys": 10, "cpu": 10})
     return out

@@ -6,7 +6,7 @@
 	url = https://github.com/enjoy-digital/litex
 [submodule "gateware/deps/migen"]
 	path = gateware/deps/migen
-	url = https://github.com/m-labs/migen
+	url = https://git.m-labs.hk/M-Labs/migen
 [submodule "gateware/deps/pythondata-software-compiler_rt"]
 	path = gateware/deps/pythondata-software-compiler_rt
 	url = https://github.com/litex-hub/pythondata-software-compiler_rt.git
