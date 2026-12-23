@@ -511,12 +511,34 @@ def grey(v):
     return v | (v << 8) | (v << 16)
 
 
-def simulate(scaler, pixels, coeff_loads, backpressure=0, cycles=4000):
+class BurstGaps(Randomizer):
+    """Pass `burst` cycles, then stop for 0 to `max_gap` cycles, like the DMA feeding
+    the scaler. Gaps long enough to empty the pipeline are what desynchronised it."""
+    def __init__(self, description, burst, max_gap):
+        Randomizer.__init__(self, description)
+        self.burst, self.max_gap = burst, max_gap
+
+    @passive
+    def generator(self):
+        while True:
+            yield self.ce.eq(1)
+            for _ in range(self.burst):
+                yield
+            yield self.ce.eq(0)
+            for _ in range(random.randint(0, self.max_gap)):
+                yield
+
+
+def simulate(scaler, pixels, coeff_loads, backpressure=0, cycles=4000, gaps=0, bursts=None,
+             out_bursts=None):
     """Load coefficients the way the firmware does, stream `pixels` through `scaler`
     and return every pixel it outputs within `cycles` clocks.
 
     `coeff_loads(scaler)` returns (filter, coefficient words, phases) tuples.
     `backpressure` is the percentage of cycles the sink is not ready.
+    `gaps` is the percentage of cycles the source has no pixel for the scaler.
+    `bursts` = (burst, max_gap) feeds the input in bursts instead (see BurstGaps).
+    `out_bursts` = (burst, max_gap) takes the output in bursts, like the framer.
 
     The scaler keeps the tail of a packet in its pipeline until more input arrives
     and never emits `last` for it, so output is collected for a fixed number of
@@ -526,8 +548,15 @@ def simulate(scaler, pixels, coeff_loads, backpressure=0, cycles=4000):
         def __init__(self):
             self.submodules.scaler = scaler
             self.submodules.streamer = PacketStreamer([("data", 32)])
-            self.submodules.randomizer = Randomizer([("data", 32)], level=backpressure)
-            self.submodules.pipeline = Pipeline(self.streamer, self.scaler, self.randomizer)
+            if bursts:
+                self.submodules.gaps = BurstGaps([("data", 32)], *bursts)
+            else:
+                self.submodules.gaps = Randomizer([("data", 32)], level=gaps)
+            if out_bursts:
+                self.submodules.randomizer = BurstGaps([("data", 32)], *out_bursts)
+            else:
+                self.submodules.randomizer = Randomizer([("data", 32)], level=backpressure)
+            self.submodules.pipeline = Pipeline(self.streamer, self.gaps, self.scaler, self.randomizer)
 
     dut = DUT()
     out = []
@@ -595,6 +624,15 @@ class TestScaler(unittest.TestCase):
             simulate(ScalerWidth(), ramp, load_4upto5, backpressure=50),
             simulate(ScalerWidth(), ramp, load_4upto5))
 
+    def testWidthInputGaps(self):
+        # Gaps in the input stream must not advance the filter phase.
+        ramp = [grey(8 * i) for i in range(self.n)]
+        out = simulate(ScalerWidth(), ramp, load_4upto5)
+        out_gaps = simulate(ScalerWidth(), ramp, load_4upto5, bursts=(7, 20), cycles=8000)
+        self.assertGreaterEqual(len(out_gaps), len(out) - 8)
+        n = min(len(out), len(out_gaps))
+        self.assertEqual(out_gaps[:n], out[:n])
+
 
 class TestLineBuffer(unittest.TestCase):
     """ScaleHeight: upscale 12 lines of 16 pixels 4 -> 5 vertically."""
@@ -646,6 +684,16 @@ class TestLineBuffer(unittest.TestCase):
         self.assertGreaterEqual(len(out_bp), len(out))
         self.assertEqual(out_bp[:len(out)], out)
 
+    def testHeightInputGaps(self):
+        # Gaps in the input stream must not be counted as pixels of a line.
+        ramp = self.vertical_ramp()
+        out = simulate(ScaleHeight(line_length=self.line_length), ramp, load_4upto5)
+        out_gaps = simulate(ScaleHeight(line_length=self.line_length), ramp, load_4upto5,
+                            bursts=(7, 20), cycles=8000)
+        self.assertGreaterEqual(len(out_gaps), len(out) - 8)
+        n = min(len(out), len(out_gaps))
+        self.assertEqual(out_gaps[:n], out[:n])
+
 
 class TestCombine(unittest.TestCase):
     """Scaler: height then width, 12 lines of a 16 pixel horizontal ramp, 4 -> 5 both ways."""
@@ -655,11 +703,11 @@ class TestCombine(unittest.TestCase):
     # Output rows 0-1 are line-buffer fill; rows past 11 are still in the pipeline.
     rows = range(2, 12)
 
-    def run_scaler(self, backpressure=0):
+    def run_scaler(self, backpressure=0, gaps=0, bursts=None):
         ramp = [grey(8 * x) for y in range(self.lines) for x in range(self.line_length)]
         return simulate(Scaler(line_length=self.line_length), ramp,
                         lambda s: load_4upto5(s.height) + load_4upto5(s.width),
-                        backpressure=backpressure, cycles=8000)
+                        backpressure=backpressure, gaps=gaps, bursts=bursts, cycles=12000)
 
     def row(self, out, r):
         return out[r * self.out_length:(r + 1) * self.out_length]
@@ -682,6 +730,13 @@ class TestCombine(unittest.TestCase):
         n = min(len(out), len(out_bp))
         self.assertGreaterEqual(n, self.rows[-1] * self.out_length)
         self.assertEqual(out_bp[:n], out[:n])
+
+    def testCombineInputGaps(self):
+        out = self.run_scaler()
+        out_gaps = self.run_scaler(bursts=(7, 20), backpressure=30)
+        n = min(len(out), len(out_gaps))
+        self.assertGreaterEqual(n, self.rows[-1] * self.out_length)
+        self.assertEqual(out_gaps[:n], out[:n])
 
 
 class TestFirst(unittest.TestCase):
