@@ -386,14 +386,13 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
         
 
         # Increment input address, along with an address per line
+        # Step the filter phase on a pipeline advance, the same one the registered
+        # pulse it replaces landed on without backpressure: a pulse that fell on a
+        # stalled cycle moved the phase (and the line repeat stall) a pixel early.
+        self.comb += self.phase_ce.eq(self.pipe_ce & self.busy & (input_idx == (line_length - 2)))
         self.sync += [
-
-            self.phase_ce.eq(0),
             If(self.pipe_ce & self.busy,
                 input_idx.eq(input_idx + 1),
-                If(input_idx == (line_length - 3),
-                    self.phase_ce.eq(1),
-                ),
                 If(input_idx >= (line_length - 1),
                     input_idx.eq(0),
                     line_count.eq(line_count + 1)
@@ -564,12 +563,12 @@ class TestLineBuffer(unittest.TestCase):
         return [grey(16 * y) for y in range(self.lines) for x in range(self.line_length)]
 
     def row_interior(self, out, row):
-        # Rows lead the line by 2 pixels and the phase changes 4 pixels before the end
-        # of each line (ScaleHeight pulses phase_ce at input_idx == line_length - 3).
-        # Under backpressure that change moves by a pixel (see testHeightRandomBitExact),
-        # so leave one more pixel of margin.
+        # Output is the input delayed by whole lines plus 2 pixels, so rows start 2
+        # pixels in. The filter phase reaches the output 4 pixels before the line taps
+        # move to the next line, so the last 2 and first 2 pixels around each row
+        # boundary mix new coefficients with the previous line's taps: skip them.
         start = row * self.line_length + 2
-        return out[start:start + self.line_length - 5]
+        return out[start:start + self.line_length - 4]
 
     def testHeight(self):
         out = simulate(ScaleHeight(line_length=self.line_length), self.vertical_ramp(), load_4upto5)
@@ -586,17 +585,7 @@ class TestLineBuffer(unittest.TestCase):
         out = simulate(ScaleHeight(line_length=self.line_length), ramp, load_4upto5)
         out_bp = simulate(ScaleHeight(line_length=self.line_length), ramp, load_4upto5,
                           backpressure=50, cycles=8000)
-        for row in self.rows:
-            self.assertEqual(self.row_interior(out_bp, row), self.row_interior(out, row))
-
-    @unittest.expectedFailure
-    def testHeightRandomBitExact(self):
-        # Known issue: phase_ce is a one-cycle pulse that is not qualified by pipe_ce,
-        # so under backpressure the coefficient change lands a pixel earlier or later.
-        ramp = self.vertical_ramp()
-        out = simulate(ScaleHeight(line_length=self.line_length), ramp, load_4upto5)
-        out_bp = simulate(ScaleHeight(line_length=self.line_length), ramp, load_4upto5,
-                          backpressure=50, cycles=8000)
+        self.assertGreaterEqual(len(out_bp), len(out))
         self.assertEqual(out_bp[:len(out)], out)
 
 
@@ -628,13 +617,9 @@ class TestCombine(unittest.TestCase):
         # last 2 across the next line's start.
         assert_ramp(self, [p & 0xff for p in row(self.rows[0])[2:-2]], 8 * 4 / 5)
 
-    @unittest.expectedFailure
     def testCombineRandom(self):
-        # Known issue: with some backpressure on the output, one pixel is lost near the
-        # end of output row 4 and every later row is shifted by a pixel. ScalerWidth
-        # and ScaleHeight alone keep their alignment under the same backpressure. It
-        # comes from the height -> FIFO -> width interaction.
         out = self.run_scaler()
         out_bp = self.run_scaler(backpressure=50)
-        for r in self.rows:
-            self.assertEqual(self.row(out_bp, r), self.row(out, r), f"row {r} differs")
+        n = min(len(out), len(out_bp))
+        self.assertGreaterEqual(n, self.rows[-1] * self.out_length)
+        self.assertEqual(out_bp[:n], out[:n])
