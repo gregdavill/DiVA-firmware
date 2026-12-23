@@ -93,7 +93,7 @@ class StreamAppend(Module, AutoCSR):
 ## Unit tests 
 import unittest
 
-from litex.soc.interconnect.stream_sim import PacketStreamer, PacketLogger, Packet, Randomizer
+from .stream_sim import PacketStreamer, PacketLogger, Packet, Randomizer
 from litex.soc.interconnect.stream import Pipeline
 
 class TestStream(unittest.TestCase):

@@ -174,7 +174,7 @@ class MultiTapFilter(Module, AutoCSR):
         coeff_memory = Memory(10*n_taps + 1, n_phase * 2)
         self.specials += coeff_memory
 
-        coeff_memory_we_port = coeff_memory.get_port(write_capable=True)
+        coeff_memory_we_port = coeff_memory.get_port(write_capable=True, mode=READ_FIRST)
 
         # Give CSR storage time to load, and then coeff_memory a cycle to have dat_r prepared
         self.comb += [
@@ -450,7 +450,7 @@ class Scaler(Module, AutoCSR):
 import unittest
 
 
-from litex.soc.interconnect.stream_sim import PacketStreamer, PacketLogger, Packet, Randomizer
+from .stream_sim import PacketStreamer, PacketLogger, Packet, Randomizer
 from litex.soc.interconnect.stream import Pipeline
 
 from .stream_utils import StreamAppend, StreamPrepend

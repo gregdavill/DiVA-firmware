@@ -7,7 +7,6 @@ from migen import *
 
 from litex.soc.interconnect import wishbone
 from litex.soc.interconnect.stream import SyncFIFO,EndpointDescription, Endpoint, AsyncFIFO
-from litex.soc.interconnect import stream_sim
 
 from litex.soc.interconnect.csr import *
 
