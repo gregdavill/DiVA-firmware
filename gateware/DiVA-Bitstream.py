@@ -61,6 +61,7 @@ from rtl.video.video_debug import VideoDebug
 from rtl.video.video_stream import VideoStream
 from rtl.video.framer import Framer, framer_params
 from rtl.video.scaler import Scaler
+from rtl.video.test_pattern import TestPattern
 from rtl.level_fifo import SyncAsyncWatermarkedFIFO, AsyncSyncWatermarkedFIFO
 
 class _CRG(Module, AutoCSR):
@@ -278,6 +279,14 @@ class DiVA_SoC(SoCCore):
 
         self.submodules += fifo
 
+        # Test pattern, in place of the camera pixels at the start of the pipeline.
+        self.submodules.test_pattern = test_pattern = ClockDomainsRenamer({"pattern":"boson_rx"})(TestPattern())
+        self.comb += [
+            test_pattern.valid.eq(ycrcb.source.valid),
+            test_pattern.first.eq(ycrcb.source.first),
+            test_pattern.data.eq(Cat(ycrcb.source.r, ycrcb.source.g, ycrcb.source.b)),
+        ]
+
         self.comb += [
             video_debug.vsync.eq(boson.vsync),
             video_debug.hsync.eq(boson.hsync),
@@ -289,9 +298,7 @@ class DiVA_SoC(SoCCore):
             ycrcb422_444.sink.y.eq(boson.source.data[0:8]),
             ycrcb422_444.sink.cb_cr.eq(boson.source.data[8:16]),
 
-            fifo.sink.data[0:8].eq(ycrcb.source.r),
-            fifo.sink.data[8:16].eq(ycrcb.source.g),
-            fifo.sink.data[16:24].eq(ycrcb.source.b),
+            fifo.sink.data[0:24].eq(test_pattern.source_data),
 
             fifo.source.connect(reader.sink),
         ]
