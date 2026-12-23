@@ -437,11 +437,34 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
             source.data[24:32].eq(0),
         ]
 
+class WaitFirst(Module):
+    """Drop input until a frame's first pixel, then pass the stream through.
+
+    The scaler is reset each vsync, but pixels from before the frame start can still
+    reach it (the input FIFO's read and write sides are reset in different clock
+    domains). ScaleHeight counts pixels into lines from its reset, so each such pixel
+    rotated every output line by a pixel. The framer drops them in 1:1 mode the same way.
+    """
+    def __init__(self):
+        self.sink = sink = Endpoint([("data", 32)])
+        self.source = source = Endpoint([("data", 32)])
+
+        started = Signal()
+        self.sync += If(sink.valid & sink.ready & sink.first, started.eq(1))
+
+        self.comb += [
+            sink.connect(source, omit={"valid", "ready"}),
+            source.valid.eq(sink.valid & (started | sink.first)),
+            sink.ready.eq(source.ready | ~(started | sink.first)),
+        ]
+
+
 class Scaler(Module, AutoCSR):
     def __init__(self,line_length=640):
         self.sink = sink = Endpoint([("data", 32)])
         self.source = source = Endpoint([("data", 32)])
 
+        self.submodules.wait_first = WaitFirst()
         self.submodules.height = ScaleHeight(line_length)
         self.submodules.width = ScalerWidth()
         self.submodules.fifo = SyncFIFO([("data", 32)], 8, True)
@@ -456,6 +479,7 @@ class Scaler(Module, AutoCSR):
 
         self.submodules.pipeline = Pipeline(
             sink,
+            self.wait_first,
             self.height,
             self.fifo,
             self.width,
@@ -642,6 +666,7 @@ class TestCombine(unittest.TestCase):
 
     def testCombine(self):
         out = self.run_scaler()
+        self.assertGreaterEqual(len(out), (self.rows[-1] + 1) * self.out_length)
         channels_equal(self, out)
         row = lambda r: self.row(out, r)
         # Identical input lines give identical output lines, 20 pixels apart.
@@ -665,9 +690,11 @@ class TestFirst(unittest.TestCase):
     line_length = 16
     lines = 12
 
-    def output_flags(self, mod, coeff_loads):
+    def output_flags(self, mod, coeff_loads, stale=0, rows=False):
         pixels = [grey(8 * x) for y in range(self.lines) for x in range(self.line_length)]
+        pixels = [grey(200)] * stale + pixels
         out = []
+        data = []
 
         def generator():
             for f, words, phases in coeff_loads(mod):
@@ -680,7 +707,7 @@ class TestFirst(unittest.TestCase):
             for i, p in enumerate(pixels):
                 yield mod.sink.valid.eq(1)
                 yield mod.sink.data.eq(p)
-                yield mod.sink.first.eq(i == 0)
+                yield mod.sink.first.eq(i == stale)
                 yield
                 while not (yield mod.sink.ready):
                     yield
@@ -691,10 +718,11 @@ class TestFirst(unittest.TestCase):
                 yield mod.source.ready.eq(1)
                 if (yield mod.source.valid):
                     out.append((yield mod.source.first))
+                    data.append((yield mod.source.data))
                 yield
 
         run_simulation(mod, {"sys": [generator(), monitor()]}, {"sys": 10, "cpu": 10})
-        return out
+        return (out, data) if rows else out
 
     def check(self, mod, coeff_loads):
         flags = self.output_flags(mod, coeff_loads)
@@ -710,3 +738,15 @@ class TestFirst(unittest.TestCase):
     def testScaler(self):
         self.check(Scaler(line_length=self.line_length),
                    lambda s: load_4upto5(s.height) + load_4upto5(s.width))
+
+    def testScalerDropsPixelsBeforeFirst(self):
+        # Pixels ahead of the frame's first must not shift the output lines.
+        flags, rows = self.output_flags(
+            Scaler(line_length=self.line_length),
+            lambda s: load_4upto5(s.height) + load_4upto5(s.width),
+            stale=5, rows=True)
+        self.assertEqual([i for i, f in enumerate(flags) if f], [0])
+        clean, clean_rows = self.output_flags(
+            Scaler(line_length=self.line_length),
+            lambda s: load_4upto5(s.height) + load_4upto5(s.width), rows=True)
+        self.assertEqual(rows, clean_rows)

@@ -134,9 +134,11 @@ class PacketStreamer(Module):
                 self.packet = self.packets.pop(0)
             if not self.packet.ongoing and not self.packet.done:
                 yield self.source.valid.eq(1)
+                yield self.source.first.eq(1)
                 yield self.source.data.eq(self.packet.pop(0))
                 self.packet.ongoing = True
             elif (yield self.source.valid) and (yield self.source.ready):
+                yield self.source.first.eq(0)
                 yield self.source.last.eq(len(self.packet) == 1)
                 if self.last_be is not None:
                     yield self.source.last_be.eq(self.last_be & (len(self.packet) == 1))
