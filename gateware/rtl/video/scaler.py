@@ -34,42 +34,74 @@ class StallablePipelineActor(BinaryActor):
         BinaryActor.__init__(self, latency)
 
     def build_binary_control(self, sink, source, latency):
-        busy  = 0
-        valid = sink.valid
+        # The pipeline should not advance a bubble through it.
+        slot = Signal()
+        self.comb += slot.eq(sink.valid | self.stall)
+
         stall_n = Signal()
+        valid = slot
         for i in range(latency):
             valid_n = Signal()
             self.sync += If(self.pipe_ce & ~(~stall_n & self.stall), valid_n.eq(valid))
             valid = valid_n
-            busy = busy | valid
+
+        # With no slot to take in, the pipeline holds. Its output can still be taken:
+        # mark it consumed until the pipeline next advances.
+        consumed = Signal()
+        out_valid = Signal()
+        self.comb += out_valid.eq(valid & ~consumed)
+        self.sync += [
+            If(self.pipe_ce,
+                consumed.eq(0)
+            ).Elif(out_valid & source.ready,
+                consumed.eq(1)
+            )
+        ]
 
         self.comb += [
-            self.pipe_ce.eq((source.ready | ~valid)),
+            self.pipe_ce.eq((source.ready | ~out_valid) & slot),
             sink.ready.eq(self.pipe_ce & ~self.stall),
-            source.valid.eq(valid & ~self.output_hold),
-            self.busy.eq(busy)
+            source.valid.eq(out_valid & ~self.output_hold),
+            self.busy.eq(slot)
         ]
         self.sync += [
             If(self.pipe_ce,
                 stall_n.eq(self.stall)
             )
         ]
-        first = sink.valid & sink.first
-        last  = sink.valid & sink.last
+        # first/last move with the slot they arrived in, as valid does. A stall slot
+        # takes no input, so carries neither.
+        first = sink.valid & sink.first & ~self.stall
+        last  = sink.valid & sink.last & ~self.stall
         for i in range(latency):
             first_n = Signal(reset_less=True)
             last_n  = Signal(reset_less=True)
             self.sync += \
-                If(self.pipe_ce & ~self.stall,
+                If(self.pipe_ce & ~(~stall_n & self.stall),
                     first_n.eq(first),
                     last_n.eq(last)
                 )
             first = first_n
             last  = last_n
         if self.pass_first_last:
+            # The chain holds for the first cycle of a stall while the output can still
+            # be taken: give each flag to one output only.
+            chain_ce = Signal()
+            first_taken = Signal()
+            last_taken = Signal()
+            self.comb += chain_ce.eq(self.pipe_ce & ~(~stall_n & self.stall))
+            self.sync += [
+                If(chain_ce,
+                    first_taken.eq(0),
+                    last_taken.eq(0),
+                ).Elif(source.valid & source.ready,
+                    If(source.first, first_taken.eq(1)),
+                    If(source.last, last_taken.eq(1)),
+                )
+            ]
             self.comb += [
-                source.first.eq(first),
-                source.last.eq(last)
+                source.first.eq(first & ~first_taken),
+                source.last.eq(last & ~last_taken)
             ]
 
 # Simple datapath that create n-taps of a delayed signal.
@@ -382,8 +414,8 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
         self.comb += [
             ports[0].dat_w.eq(sink.data),
             # Hold output until the line buffers have filled: through the first line, and
-            # the pipeline's first 6 pixels of the second, so the output starts on a line.
-            self.output_hold.eq(first_line | ((line_count == 1) & (input_idx < 6)))
+            # the pipeline's first 7 pixels of the second, so the output starts on a line.
+            self.output_hold.eq(first_line | ((line_count == 1) & (input_idx < 7)))
         ]
 
         
@@ -396,10 +428,10 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
         
 
         # Increment input address, along with an address per line
-        # Step the filter phase on a pipeline advance, the same one the registered
-        # pulse it replaces landed on without backpressure: a pulse that fell on a
-        # stalled cycle moved the phase (and the line repeat stall) a pixel early.
-        self.comb += self.phase_ce.eq(self.pipe_ce & self.busy & (input_idx == (line_length - 2)))
+        # Step the filter phase on the pipeline advance that takes a line's last pixel.
+        # Only on an advance: a step on a stalled cycle moved the phase (and the line
+        # repeat stall) a pixel early.
+        self.comb += self.phase_ce.eq(self.pipe_ce & self.busy & (input_idx == (line_length - 1)))
         self.sync += [
             If(self.pipe_ce & self.busy,
                 input_idx.eq(input_idx + 1),
@@ -582,7 +614,8 @@ def simulate(scaler, pixels, coeff_loads, backpressure=0, cycles=4000, gaps=0, b
 
     random.seed(0)
     run_simulation(dut,
-        {"sys": [generator(), monitor(), dut.streamer.generator(), dut.randomizer.generator()]},
+        {"sys": [generator(), monitor(), dut.streamer.generator(), dut.gaps.generator(),
+                 dut.randomizer.generator()]},
         {"sys": 10, "cpu": 10})
     return out
 
@@ -606,17 +639,21 @@ class TestScaler(unittest.TestCase):
     """ScalerWidth: upscale a single packet 4 -> 5 horizontally."""
     n = 24
 
+    # The pipeline only moves with input, so its last few outputs wait for more:
+    # stream `pad` pixels past the n under test.
+    pad = 8
+
     def testWidthConstant(self):
-        out = simulate(ScalerWidth(), [grey(100)] * self.n, load_4upto5)
-        self.assertEqual(len(out), self.n * 5 // 4)
+        out = simulate(ScalerWidth(), [grey(100)] * (self.n + self.pad), load_4upto5)
+        self.assertGreaterEqual(len(out), self.n * 5 // 4)
         self.assertEqual(out, [grey(100)] * len(out))
 
     def testWidth(self):
-        out = simulate(ScalerWidth(), [grey(8 * i) for i in range(self.n)], load_4upto5)
-        self.assertEqual(len(out), self.n * 5 // 4)
+        out = simulate(ScalerWidth(), [grey(8 * i) for i in range(self.n + self.pad)], load_4upto5)
+        self.assertGreaterEqual(len(out), self.n * 5 // 4)
+        out = out[:self.n * 5 // 4]
         channels_equal(self, out)
-        # The last 3 outputs repeat the final sample: the pipeline never sees what follows it.
-        assert_ramp(self, [p & 0xff for p in out[:-3]], 8 * 4 / 5)
+        assert_ramp(self, [p & 0xff for p in out], 8 * 4 / 5)
 
     def testWidthRandom(self):
         ramp = [grey(8 * i) for i in range(self.n)]
