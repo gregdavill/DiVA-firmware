@@ -145,7 +145,7 @@ class RGBFilterElement(Module):
 
 
 class MultiTapFilter(Module, AutoCSR):
-    def __init__(self, n_taps, n_phase):
+    def __init__(self, n_taps, n_phase, coeff_delay=0):
         self.filters = filters = []
         for i in range(n_taps):
             f = RGBFilterElement()
@@ -211,12 +211,18 @@ class MultiTapFilter(Module, AutoCSR):
             ),
         ]
 
+        coeff_phase = phase
+        for _ in range(coeff_delay):
+            coeff_phase_n = Signal.like(phase)
+            self.sync += If(self.pipe_ce & self.busy, coeff_phase_n.eq(coeff_phase))
+            coeff_phase = coeff_phase_n
+
         self.comb += [
             coeff_memory_port.re.eq(self.pipe_ce),
             If(self.bank,
-                coeff_memory_port.adr.eq(phase + n_phase),
+                coeff_memory_port.adr.eq(coeff_phase + n_phase),
             ).Else(
-                coeff_memory_port.adr.eq(phase),
+                coeff_memory_port.adr.eq(coeff_phase),
             )
         ]
 
@@ -307,7 +313,7 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
         n_phase = 128
 
         StallablePipelineActor.__init__(self, n_taps + 1)
-        MultiTapFilter.__init__(self, n_taps, n_phase)
+        MultiTapFilter.__init__(self, n_taps, n_phase, coeff_delay=4)
 
         input_idx = Signal(16)
         line_count = Signal(16)
@@ -562,23 +568,37 @@ class TestLineBuffer(unittest.TestCase):
     def vertical_ramp(self):
         return [grey(16 * y) for y in range(self.lines) for x in range(self.line_length)]
 
-    def row_interior(self, out, row):
-        # Output is the input delayed by whole lines plus 2 pixels, so rows start 2
-        # pixels in. The filter phase reaches the output 4 pixels before the line taps
-        # move to the next line, so the last 2 and first 2 pixels around each row
-        # boundary mix new coefficients with the previous line's taps: skip them.
+    def output_row(self, out, row):
+        # Output is the input delayed by whole lines plus 2 pixels, so rows start 2 in.
         start = row * self.line_length + 2
-        return out[start:start + self.line_length - 4]
+        return out[start:start + self.line_length]
 
     def testHeight(self):
         out = simulate(ScaleHeight(line_length=self.line_length), self.vertical_ramp(), load_4upto5)
         channels_equal(self, out)
         values = []
         for row in self.rows:
-            interior = self.row_interior(out, row)
-            self.assertEqual(len(set(interior)), 1, f"row {row} is not flat: {interior}")
-            values.append(interior[0] & 0xff)
+            pixels = self.output_row(out, row)
+            self.assertEqual(len(pixels), self.line_length)
+            self.assertEqual(len(set(pixels)), 1, f"row {row} is not flat: {pixels}")
+            values.append(pixels[0] & 0xff)
         assert_ramp(self, values, 16 * 4 / 5)
+
+    def testHeightRowsFromOneLine(self):
+        # Two phases picking tap 0 then tap 2 at unity gain: every output row must be one
+        # whole input line, so a coefficient change must land on the line boundary.
+        coefs = [(0 << 24) | (0 << 16) | 0x100, (2 << 24) | (1 << 16) | 0x100]
+        image = [(y << 8) | x for y in range(self.lines) for x in range(self.line_length)]
+        out = simulate(ScaleHeight(line_length=self.line_length), image, lambda f: [(f, coefs, 2)])
+        # No line repeats here, so fewer rows come out than in the upscaling tests.
+        rows = range(self.rows[0], (len(out) - 2) // self.line_length)
+        self.assertGreaterEqual(len(rows), 6)
+        for row in rows:
+            start = row * self.line_length + 2
+            pixels = out[start:start + self.line_length]
+            line = pixels[0] >> 8
+            self.assertEqual(pixels, [(line << 8) | x for x in range(self.line_length)],
+                             f"row {row} is not one input line")
 
     def testHeightRandom(self):
         ramp = self.vertical_ramp()
