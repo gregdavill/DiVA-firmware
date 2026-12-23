@@ -24,8 +24,9 @@ def W(x):
 
 
 class StallablePipelineActor(BinaryActor):
-    def __init__(self, latency):
+    def __init__(self, latency, pass_first_last=True):
         self.latency = latency
+        self.pass_first_last = pass_first_last
         self.pipe_ce = Signal()
         self.busy    = Signal()
         self.stall   = Signal()
@@ -65,10 +66,11 @@ class StallablePipelineActor(BinaryActor):
                 )
             first = first_n
             last  = last_n
-        self.comb += [
-            source.first.eq(first),
-            source.last.eq(last)
-        ]
+        if self.pass_first_last:
+            self.comb += [
+                source.first.eq(first),
+                source.last.eq(last)
+            ]
 
 # Simple datapath that create n-taps of a delayed signal.
 @CEInserter()
@@ -312,7 +314,7 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
         n_taps = 4
         n_phase = 128
 
-        StallablePipelineActor.__init__(self, n_taps + 1)
+        StallablePipelineActor.__init__(self, n_taps + 1, pass_first_last=False)
         MultiTapFilter.__init__(self, n_taps, n_phase, coeff_delay=4)
 
         input_idx = Signal(16)
@@ -379,7 +381,9 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
 
         self.comb += [
             ports[0].dat_w.eq(sink.data),
-            self.output_hold.eq(first_line)
+            # Hold output until the line buffers have filled: through the first line, and
+            # the pipeline's first 6 pixels of the second, so the output starts on a line.
+            self.output_hold.eq(first_line | ((line_count == 1) & (input_idx < 6)))
         ]
 
         
@@ -414,6 +418,16 @@ class ScaleHeight(StallablePipelineActor, MultiTapFilter, AutoCSR):
         self.comb += [
         ]
 
+
+        # Mark the first output pixel after a frame's first input pixel. The framer waits
+        # for it to start a frame. Output is not one-for-one with input, so last is not
+        # generated.
+        first_pending = Signal()
+        self.sync += [
+            If(sink.valid & sink.ready & sink.first, first_pending.eq(1)),
+            If(source.valid & source.ready, first_pending.eq(0)),
+        ]
+        self.comb += source.first.eq(first_pending)
 
         # Connect data into pipeline
         self.comb += [
@@ -569,8 +583,8 @@ class TestLineBuffer(unittest.TestCase):
         return [grey(16 * y) for y in range(self.lines) for x in range(self.line_length)]
 
     def output_row(self, out, row):
-        # Output is the input delayed by whole lines plus 2 pixels, so rows start 2 in.
-        start = row * self.line_length + 2
+        # Output is the input delayed by whole lines.
+        start = row * self.line_length
         return out[start:start + self.line_length]
 
     def testHeight(self):
@@ -591,10 +605,10 @@ class TestLineBuffer(unittest.TestCase):
         image = [(y << 8) | x for y in range(self.lines) for x in range(self.line_length)]
         out = simulate(ScaleHeight(line_length=self.line_length), image, lambda f: [(f, coefs, 2)])
         # No line repeats here, so fewer rows come out than in the upscaling tests.
-        rows = range(self.rows[0], (len(out) - 2) // self.line_length)
+        rows = range(self.rows[0], len(out) // self.line_length)
         self.assertGreaterEqual(len(rows), 6)
         for row in rows:
-            start = row * self.line_length + 2
+            start = row * self.line_length
             pixels = out[start:start + self.line_length]
             line = pixels[0] >> 8
             self.assertEqual(pixels, [(line << 8) | x for x in range(self.line_length)],
@@ -614,8 +628,8 @@ class TestCombine(unittest.TestCase):
     line_length = 16
     lines = 12
     out_length = 20
-    # Output rows 0-2 are line-buffer fill; rows past 11 are still in the pipeline.
-    rows = range(3, 12)
+    # Output rows 0-1 are line-buffer fill; rows past 11 are still in the pipeline.
+    rows = range(2, 12)
 
     def run_scaler(self, backpressure=0):
         ramp = [grey(8 * x) for y in range(self.lines) for x in range(self.line_length)]
@@ -633,9 +647,9 @@ class TestCombine(unittest.TestCase):
         # Identical input lines give identical output lines, 20 pixels apart.
         for r in self.rows:
             self.assertEqual(row(r), row(self.rows[0]), f"row {r} differs")
-        # The first 2 pixels of a row filter across the previous line's end, and the
-        # last 2 across the next line's start.
-        assert_ramp(self, [p & 0xff for p in row(self.rows[0])[2:-2]], 8 * 4 / 5)
+        # Pixels 16-17 filter across the end of the line. Pixels 18-19 are the next line's
+        # first two: ScalerWidth's data leads its valid by 2 samples.
+        assert_ramp(self, [p & 0xff for p in row(self.rows[0])[:16]], 8 * 4 / 5)
 
     def testCombineRandom(self):
         out = self.run_scaler()
@@ -643,3 +657,56 @@ class TestCombine(unittest.TestCase):
         n = min(len(out), len(out_bp))
         self.assertGreaterEqual(n, self.rows[-1] * self.out_length)
         self.assertEqual(out_bp[:n], out[:n])
+
+
+class TestFirst(unittest.TestCase):
+    """The framer starts a frame on `first`: every scaler stage must pass it on, on
+    the first pixel of its output frame."""
+    line_length = 16
+    lines = 12
+
+    def output_flags(self, mod, coeff_loads):
+        pixels = [grey(8 * x) for y in range(self.lines) for x in range(self.line_length)]
+        out = []
+
+        def generator():
+            for f, words, phases in coeff_loads(mod):
+                for w in words:
+                    yield from f.coeff_data.write(w)
+                    for _ in range(4):
+                        yield
+                yield from f.phases.write(phases)
+            yield
+            for i, p in enumerate(pixels):
+                yield mod.sink.valid.eq(1)
+                yield mod.sink.data.eq(p)
+                yield mod.sink.first.eq(i == 0)
+                yield
+                while not (yield mod.sink.ready):
+                    yield
+            yield mod.sink.valid.eq(0)
+
+        def monitor():
+            for _ in range(4000):
+                yield mod.source.ready.eq(1)
+                if (yield mod.source.valid):
+                    out.append((yield mod.source.first))
+                yield
+
+        run_simulation(mod, {"sys": [generator(), monitor()]}, {"sys": 10, "cpu": 10})
+        return out
+
+    def check(self, mod, coeff_loads):
+        flags = self.output_flags(mod, coeff_loads)
+        self.assertGreater(len(flags), 0)
+        self.assertEqual([i for i, f in enumerate(flags) if f], [0])
+
+    def testWidth(self):
+        self.check(ScalerWidth(), load_4upto5)
+
+    def testHeight(self):
+        self.check(ScaleHeight(line_length=self.line_length), load_4upto5)
+
+    def testScaler(self):
+        self.check(Scaler(line_length=self.line_length),
+                   lambda s: load_4upto5(s.height) + load_4upto5(s.width))
