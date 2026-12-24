@@ -5,58 +5,53 @@ on:
 
 
 jobs:
-  # Main build, creates firmware update image
+  # The gateware's, the firmware's and the host tools' tests
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: submodule init
+      run: git submodule update --init diva/vendor/luna
+
+    - uses: cachix/install-nix-action@v32
+
+    - name: Test
+      run: nix develop --command python -m pytest diva
+
+  # Main build, creates firmware update image (the toolchain is the one flake.lock pins)
   build-soc:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7
-      with:
-        submodules: false # Note: not Recursive (Causes error with serv)
 
     - name: submodule init
-      run: git submodule update --init --recursive
+      run: git submodule update --init diva/vendor/luna
 
-    - uses: YosysHQ/setup-oss-cad-suite@v4
-      with:
-        github-token: ${{ secrets.GITHUB_TOKEN }}
-    - run: yosys --version
+    - uses: cachix/install-nix-action@v32
 
-    - name: configure riscv-toolchain
+    - name: Build
       run: |
-        wget -q https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
-        tar -xzf xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
-        rm -rf xpack-riscv-none-elf-gcc-15.2.0-1-linux-x64.tar.gz
-        echo "`pwd`/xpack-riscv-none-elf-gcc-15.2.0-1/bin" >> $GITHUB_PATH
+        nix develop --command python -m diva --board r0.3 --build-dir build/diva
+        cp build/diva/top.dfu DiVA.dfu
 
-    - name: Install meson & ninja
-      run: sudo apt update && sudo apt install meson ninja-build
-
-    - name: configure python
-      run: |
-        python3 -m pip install setuptools
-        python3 -m pip install pycrc Pillow wheel Sphinx sphinxcontrib-wavedrom 
-
-    - name: Litex build
-      working-directory: ./gateware
-      run: |
-        python3 DiVA-Bitstream.py
-
+    # (with the firmware's ELF files, which the host's console needs to read the log)
     - name: Upload build
       uses: actions/upload-artifact@v7
       with:
         name: DiVA build Folder
-        path: ${{ github.workspace }}/gateware/build
+        path: build/diva
 
     - name: Upload dfu update file
       uses: actions/upload-artifact@v7
       with:
         name: DiVA firmware update
-        path: ${{ github.workspace }}/gateware/build/gateware/DiVA.dfu
-  
+        path: DiVA.dfu
+
   # Software build, create windows app to perform the dfu update
   build-sw:
     runs-on: windows-latest
-    needs: build-soc
+    needs: [test, build-soc]
     steps:
     - uses: actions/checkout@v7
 
