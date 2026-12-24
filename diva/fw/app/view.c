@@ -416,8 +416,9 @@ static int debug_readouts(struct readout *r, char bufs[][28])
 
 static void draw_status(void)
 {
-    struct readout r[MAX_READOUTS];
-    char bufs[N_BUFS][28];
+    /* (static: too large for the stack) */
+    static struct readout r[MAX_READOUTS];
+    static char bufs[N_BUFS][28];
     int debug = model()->status == STATUS_DEBUG;
     int n = debug ? debug_readouts(r, bufs) : readouts(r, bufs, 0);
     int x = 16, y = 16, w = STATUS_W, h = 34 + n * LINE_H + 8;
@@ -441,10 +442,12 @@ static void draw_status(void)
 #define BAR_EDGE  12
 static int draw_bar(int bottom)         /* returns its height */
 {
-    struct readout r[MAX_READOUTS];
-    char bufs[N_BUFS][28], nums[MAX_READOUTS][12];
+    /* (static: too large for the stack) */
+    static struct readout r[MAX_READOUTS];
+    static char bufs[N_BUFS][28], nums[MAX_READOUTS][12];
     int n = readouts(r, bufs, 1);
-    int rx[MAX_READOUTS], row[MAX_READOUTS], rows = 1, cx = BAR_EDGE;
+    static int rx[MAX_READOUTS], row[MAX_READOUTS];
+    int rows = 1, cx = BAR_EDGE;
     for (int i = 0; i < n; i++) {
         if (!r[i].text)
             r[i].text = gfx_fmt_num(nums[i], r[i].num);
@@ -503,8 +506,9 @@ static void draw_histogram(int x, int y, int w)
     int bar = w == HISTO_W(2) ? 2 : 1;
     const struct agc_stats *s = agc_stats();
     struct agc_histogram a;
-    uint32_t cols[HISTO_COLS];
-    uint8_t height[HISTO_COLS], level[HISTO_COLS];
+    /* (static: too large for the stack) */
+    static uint32_t cols[HISTO_COLS];
+    static uint8_t height[HISTO_COLS], level[HISTO_COLS];
     agc_histogram(&a);
     histogram_columns(a.bins, a.lo, a.shift, s->lo, s->hi, cols);
     histogram_heights(cols, HISTO_H, &peak, height);

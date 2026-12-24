@@ -14,7 +14,8 @@ OBJDUMP := llvm-objdump
 
 CFLAGS  := --target=riscv32-unknown-elf -march=rv32im_zicsr_zifencei -mabi=ilp32 -mcmodel=medany \
            -Os -g -ffreestanding -fno-builtin -nostdlib -ffunction-sections -fdata-sections \
-           -Wall -Wextra -std=c11 -Icommon -I$(BUILD)
+           -Wall -Wextra -std=c11 -Icommon -I$(BUILD) \
+           -Wframe-larger-than=256 -Werror=frame-larger-than=   # (nothing checks the 1792-byte stack)
 LDFLAGS := --gc-sections
 
 COMMON   := common/console.c common/lib.c
