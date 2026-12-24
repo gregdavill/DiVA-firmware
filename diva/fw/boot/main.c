@@ -6,6 +6,7 @@
  * memory test over 32 words, rather than one word from the CPU. */
 #include "console.h"
 #include "diva.h"
+#include "spi.h"
 
 /* HrPhy bits (rdl/blocks/hyperram.rdl). */
 enum {
@@ -147,6 +148,23 @@ static int hyperram_search(void)
     return 0;
 }
 
+#define READ_STATUS2 0x35u
+#define STATUS2_QE   (1u << 1)
+
+/* Read the flash on four lines, if its Quad Enable bit says that it will. */
+static void flash_quad(void)
+{
+    SPI_OUT = SPI_OUT_ENABLE(1);
+    SPI_OUT = SPI_OUT_ENABLE(1) | SPI_OUT_CS(1);
+    spi(READ_STATUS2);
+    uint32_t status = spi(0);
+    SPI_OUT = SPI_OUT_ENABLE(1);
+    SPI_OUT = 0;
+    int quad = (status & STATUS2_QE) != 0;
+    SPI_CTRL = SPI_CTRL_QUAD(quad);
+    LOG("flash: status 2 %x, quad %u\n", status, quad);
+}
+
 int main(void)
 {
     console_init();
@@ -178,6 +196,7 @@ int main(void)
     LOG("hyperram: %u MiB tested in %u ms, %u errors, the first at %x\n", HYPERRAM_SIZE >> 20,
         (TIMER_UPTIME - t) / 60000u, errors, errors ? HR_TEST_FIRST * 4 : 0);
 
+    flash_quad();
     const struct app_header *app = (const struct app_header *)APP_BASE;
     if (app->magic == APP_MAGIC) {
         LOG("boot: app at %08x\n", (uint32_t)app->entry);

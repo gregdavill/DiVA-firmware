@@ -1,25 +1,13 @@
 #include "clic.h"
 #include "board.h"
 #include "diva.h"
+#include "spi.h"
 
 char board_id[BOARD_ID_MAX + 1] = "unknown";
 int board_has_uuid;
 
 #define FAST __attribute__((section(".fast"), noinline))
 #define READ_SECURITY 0x48u
-
-/* A byte each way on the flash's pins. */
-static inline __attribute__((always_inline)) uint32_t spi(uint32_t out)
-{
-    uint32_t in = 0;
-    for (int i = 7; i >= 0; i--) {
-        uint32_t v = SPI_OUT_ENABLE(1) | SPI_OUT_CS(1) | SPI_OUT_MOSI(out >> i & 1);
-        SPI_OUT = v;
-        SPI_OUT = v | SPI_OUT_CLK(1);
-        in = in << 1 | (SPI_IN & 1u);
-    }
-    return in;
-}
 
 /* `n` bytes of security register `reg`. The code runs from the same flash, so this is in the
  * boot RAM, with interrupts off, and touches nothing in the flash (its reads would give 0). */

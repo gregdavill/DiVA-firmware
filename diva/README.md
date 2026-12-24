@@ -119,7 +119,7 @@ breakpoints) on the system bus with the USB bridge. Memory map:
 |---|---|
 | `0x0000_0000` | boot RAM, 8 KiB: the boot program (`diva/fw/boot`, preloaded) in 0x0000-0x0FFF, the application's `.fast` (interrupt code) 0x1000-0x17FF, stack 0x1800-0x1EFF, console 0x1F00 |
 | `0x1000_0000` | HyperRAM, 8 MiB: the application's `.data`/`.bss` (1 MiB), the overlay's two planes (2 MiB each), the three frame buffers (1 MiB each) |
-| `0x2000_0000` | SPI flash, 16 MiB, read-only, executed in place; the application at `0x200C_0000` (flash 0xC0000) |
+| `0x2000_0000` | SPI flash, 16 MiB, read-only, executed in place (on four data lines, if the flash's Quad Enable bit is set); the application at `0x200C_0000` (flash 0xC0000) |
 | `0xF000_0000` | the peripherals' registers (below) |
 | `0xF00F_0000` | the CPU's debug port |
 
