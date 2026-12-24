@@ -3,7 +3,7 @@
     python -m diva.sw.wb                      # the system registers, by name
     python -m diva.sw.wb read  0xF0000008
     python -m diva.sw.wb write 0xF0000008 0x1234
-    python -m diva.sw.wb reboot [--bootloader]
+    python -m diva.sw.wb reboot [--bootloader]     # and wait for it to be back
     python -m diva.sw.wb boards               # the boards attached, and their USB ports
 
 With more than one board attached, every tool here needs to be told which, in the environment:
@@ -17,14 +17,19 @@ The same protocol as `wishbone-tool` (litex-hub wishbone-utils): vendor requests
 import argparse
 import os
 import struct
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 import usb.core
+import usb.util
 
+from diva.platform import DFU_PID, DFU_VID
 from diva.soc.memory_map import memory_map, RDL_PATH
 
-VID, PID = 0x1209, 0x5af1
+VID, PID = APP = 0x1209, 0x5af1
+BOOTLOADER = DFU_VID, DFU_PID
 
 
 def port(dev):
@@ -85,14 +90,61 @@ class Bridge:
                                struct.pack("<I", value & 0xFFFF_FFFF), self.timeout)
 
 
-def reboot(wb, bootloader=False):
-    """Restart the board (it leaves the USB before it has answered)."""
+def _on_port(at):
+    """The (vendor, product) IDs of the DiVA's two selves, application and bootloader, on a port."""
+    return {(d.idVendor, d.idProduct) for d in usb.core.find(find_all=True)
+            if (d.idVendor, d.idProduct) in (APP, BOOTLOADER) and port(d) == at}
+
+
+def _ask(at, addr, value):
+    """Start a write to the board on port `at`, in a process of its own."""
+    env = {k: v for k, v in os.environ.items() if k != "DIVA_BOARD"}
+    env |= {"DIVA_PORT": at, "PYTHONPATH": os.pathsep.join(p or os.getcwd() for p in sys.path)}
+    return subprocess.Popen([sys.executable, "-m", "diva.sw.wb", "write", hex(addr), hex(value)],
+                            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def reboot(wb, bootloader=False, *, ask_s=3, back_s=20):
+    """Restart the board, and wait for it to be back on its USB port: as the bootloader, or the
+    application. Exits with a message if it is not. `wb` is of no use afterwards.
+
+    A board can leave the bus before it has answered (gateware before RebootTimer does), and the
+    host's USB library may then wait for ever, whatever the time-out. So the request is another
+    process's, stopped after `ask_s`; whether it worked is seen from what comes back.
+    """
     c = memory_map().constants
+    at = port(wb.dev)
+    usb.util.dispose_resources(wb.dev)
+    ask = _ask(at, registers()["Reboot"],
+               c["REBOOT_KEY_BOOTLOADER" if bootloader else "REBOOT_KEY_REBOOT"])
+    start, left, back = time.monotonic(), False, None
     try:
-        wb.write(registers()["Reboot"],
-                 c["REBOOT_KEY_BOOTLOADER" if bootloader else "REBOOT_KEY_REBOOT"])
-    except usb.core.USBError:
-        pass
+        while back is None and (t := time.monotonic() - start) < back_s:
+            if t > ask_s and ask.poll() is None:
+                ask.kill()
+            here = _on_port(at)
+            if BOOTLOADER in here:
+                back = BOOTLOADER
+            elif APP not in here:
+                left = True
+            elif left:
+                back = APP
+            if back is None:
+                time.sleep(0.1)
+    finally:
+        if ask.poll() is None:
+            ask.kill()
+        try:
+            ask.wait(1)
+        except subprocess.TimeoutExpired:
+            pass                        # stuck in the kernel: left behind
+    if back == (BOOTLOADER if bootloader else APP):
+        return
+    sys.exit(f"the board on port {at} " + (
+        "did not restart" if not left and back is None else
+        f"left the USB and was not back in {back_s} s" if back is None else
+        "started the application again: its bootloader does not stay when asked (foboot?)"
+        if bootloader else "stayed in the bootloader"))
 
 
 def registers(rdl_path=RDL_PATH):

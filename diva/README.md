@@ -42,7 +42,8 @@ python -m diva.sw.wb reboot --bootloader   # or: dfu-util -e
 
 With the DiVA bootloader that enumerates as `Boson DiVA r0.3 (DFU)` (`16d0:0fad`), reloading
 needs no cable changes: `reboot --bootloader`, then `dfu-util -d 16d0:0fad -D build/diva/top.dfu`;
-the SoC is back about ten seconds after the reboot.
+the SoC is back about ten seconds after the reboot. `reboot` waits for the board to be back on its USB
+port, and says so if it is not.
 
 The HyperRAM (8 MiB at `0x1000_0000`) must be calibrated after each configuration, before
 use; this sweeps the CK delay, divider slips and PLL phase, then runs a memory test:

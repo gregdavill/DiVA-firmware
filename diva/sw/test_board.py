@@ -66,6 +66,7 @@ class Pins:
 def test_program(monkeypatch, capsys):
     p = Pins()
     monkeypatch.setattr(board, "Bridge", lambda: p)
+    monkeypatch.setattr(board, "reboot", lambda b: b.write(b.reboot, 0xAC))
     monkeypatch.setattr("sys.argv", ["board", "--program"])
     board.main()
     stored = json.loads(bytes(p.regs[1]).rstrip(b"\xff"))["boardmeta"]
