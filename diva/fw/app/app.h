@@ -29,4 +29,7 @@ uint32_t app_display_mhz(void);          /* the frame rate, mHz */
 /* The rates as measured; 0 until known. */
 uint32_t app_measured_mhz(void);         /* the output's frames against the system clock, mHz */
 uint32_t app_camera_hz(void);            /* the camera core's frames, from its telemetry */
+/* The USB connector: the FPGA's (as at every start), or the camera's. */
+void app_usb_toggle(void);
+int app_usb_boson(void);                 /* the camera has it: a PC may be at work on it */
 int app_run_ffc(void);                   /* 0, or -1: no camera, or no answer */

@@ -13,14 +13,18 @@
  *   RUN        the video open; a camera whose picture stops changing for 5 s (a live one's noise
  *              changes every frame) is started again, whatever it goes on sending
  *   NONE       no camera: the test pattern, until one sends video
+ *   HELD       it needs starting again, but it has the USB: a PC may be updating it, which a
+ *              reset would break. Once the FPGA has the USB again (a hung one is left alone, too)
  */
 #pragma once
 #include <stdint.h>
 
-enum camera_state { CAM_RESET, CAM_BOOT, CAM_SETTLE, CAM_ANSWER, CAM_CONFIGURE, CAM_OWN_FFC, CAM_FFC, CAM_RUN, CAM_NONE };
+enum camera_state { CAM_RESET, CAM_BOOT, CAM_SETTLE, CAM_ANSWER, CAM_CONFIGURE, CAM_OWN_FFC, CAM_FFC, CAM_RUN, CAM_NONE,
+                    CAM_HELD };
 enum camera_state camera_state(void);
 void camera_start(uint32_t now);        /* pulls the reset line low; `now` in ms */
 void camera_poll(uint32_t now);
+int camera_sending(uint32_t now);       /* its video port has sent a frame lately */
 
 /* What main.c does at these points. */
 void app_camera_setup(void);            /* it is set up: the settings that go to it */

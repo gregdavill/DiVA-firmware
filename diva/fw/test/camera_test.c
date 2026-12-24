@@ -40,6 +40,9 @@ uint32_t boson_fresh(void)
 }
 uint32_t boson_hash(void) { return 0x1234; }
 void app_camera_lost(void) { lost++; }
+/* The camera has the USB between these times (ms after the run's start). */
+static uint32_t t0, usb_from, usb_to;
+int app_usb_boson(void) { return now - t0 >= usb_from && now - t0 < usb_to; }
 int boson_answers(void)
 {
     if (up() < (ready_at ? ready_at : video_at + 5000)) crashed = asked_early = 1;
@@ -72,7 +75,8 @@ static uint32_t run(const char *n, uint32_t video, uint32_t answer, int boot, in
     name = n; video_at = video; answer_at = answer; good_boot = boot; setup_fails = fails; plugged_at = plug;
     resets = opened_on_it = listening = asked_early = setups = applied = opened = ffc_polls = order_bad = 0;
     now += 1000;
-    uint32_t t0 = now, t_open = 0;
+    uint32_t t_open = 0;
+    t0 = now;
     if (plug) plugged_at += (int)now;
     booted = now;
     camera_start(now);
@@ -115,6 +119,18 @@ int main(void)
     hang_at = 40000;
     t = run("hangs", 14120, 15300, 1, 0, 0, 90000);     /* its frames still coming */
     CHECK(camera_state() == CAM_RUN && have_camera && resets == 2 && opened == 2 && lost == 1);
+    /* Not while a PC has its USB: 5 s after it is back. */
+    usb_from = 30000; usb_to = 80000; lost = 0;
+    t = run("hangs, USB", 14120, 15300, 1, 0, 0, 84000);
+    CHECK(camera_state() == CAM_RUN && resets == 1 && !lost);
+    t = run("hangs, USB back", 14120, 15300, 1, 0, 0, 110000);
+    CHECK(camera_state() == CAM_RUN && resets == 2 && opened == 2 && lost == 1);
+    hang_at = 0;
+    usb_from = 1000; usb_to = 40000;                    /* nor if its start-up goes wrong */
+    t = run("mute, USB", 14120, 15300, 2, 0, 0, 39000);
+    CHECK(camera_state() == CAM_HELD && resets == 1 && !opened);
+    t = run("mute, USB back", 14120, 15300, 2, 0, 0, 70000);
+    CHECK(camera_state() == CAM_RUN && have_camera && resets == 2 && opened == 1);
     if (!bad)
         printf("camera: ok\n");
     return bad;

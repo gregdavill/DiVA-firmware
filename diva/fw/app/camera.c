@@ -28,6 +28,8 @@ enum camera_state camera_state(void) { return state; }
 
 static void enter(enum camera_state s, uint32_t now) { state = s; since = now; }
 
+int camera_sending(uint32_t now) { return now - moved < STOPPED_MS; }
+
 static uint32_t new_frames(void) { return (boson_frames() - frames0) & 0xFFFFu; }
 
 static void reset(uint32_t now)
@@ -58,7 +60,9 @@ static void none(uint32_t now)
 /* It sends video but does not do as it is told. */
 static void failed(uint32_t now)
 {
-    if (tries < TRIES)
+    if (app_usb_boson())
+        enter(CAM_HELD, now);
+    else if (tries < TRIES)
         reset(now);
     else
         none(now);
@@ -150,7 +154,7 @@ void camera_poll(uint32_t now)
                 break;
             EVENT_WARN("ffc: not seen to finish");
         }
-        if (now - moved >= STOPPED_MS) {
+        if (!camera_sending(now)) {
             EVENT_WARN("boson: its video has stopped");
             have_camera = 0;
             failed(now);
@@ -170,7 +174,13 @@ void camera_poll(uint32_t now)
             enter(CAM_SETTLE, now);
         }
         break;
+    case CAM_HELD:
+        if (!app_usb_boson())
+            failed(now);
+        break;
     case CAM_RUN: {
+        if (app_usb_boson())
+            fresh_at = now;
         if (now - fresh_at < HUNG_MS)
             break;
         /* What it was still doing, for the log. */
@@ -178,7 +188,7 @@ void camera_poll(uint32_t now)
         if (camera.telemetry)
             boson_telemetry(&tm);
         EVENT_WARN("boson: hung: no new picture in %u s", HUNG_MS / 1000u);
-        EVENT_WARN("  frames %s, telemetry frame %u, ffc %u, hash %08x", now - moved < STOPPED_MS ? "coming" : "stopped",
+        EVENT_WARN("  frames %s, telemetry frame %u, ffc %u, hash %08x", camera_sending(now) ? "coming" : "stopped",
                    tm.frame, tm.ffc_state, boson_hash());
         EVENT_WARN("  commands %s", boson_answers() ? "answered" : "not answered");
         app_camera_lost();

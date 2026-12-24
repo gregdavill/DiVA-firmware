@@ -23,7 +23,7 @@ volatile uint32_t *sim_reg(uint32_t a)
 const char *const AGC_NAMES[N_AGC] = { "Linear", "Equalise" };
 const char *const PALETTE_NAMES[N_PALETTES] = { "p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9" };
 char board_id[BOARD_ID_MAX + 1] = "id";
-static uint32_t outputs = 7, applied[N_MODEL], ffcs, toasts, saves;
+static uint32_t outputs = 7, applied[N_MODEL], ffcs, toasts, saves, usb_toggles;
 static int camera_ok = 1, eeprom_ok = 1, stored;
 static struct settings rom;
 uint32_t app_output_count(void) { return outputs; }
@@ -32,6 +32,7 @@ static int fallback;
 int app_output_fallback(void) { return fallback; }
 void app_apply(uint32_t i) { applied[i]++; if (i == M_OUTPUT) fallback = 0; }
 int app_run_ffc(void) { ffcs++; return camera_ok ? 0 : -1; }
+void app_usb_toggle(void) { usb_toggles++; }
 void view_toast(const char *m, uint32_t n, uint32_t ms) { (void)m; (void)n; (void)ms; toasts++; }
 int settings_load(struct settings *s) { if (!stored) return -1; *s = rom; return 0; }
 int settings_save(const struct settings *s)
@@ -147,10 +148,11 @@ int main(void)
     menu_event(BTN_A_HOLD); CHECK(menu()->level == MENU_GROUPS && menu_row() == ROW_RUN_FFC);
     menu_event(BTN_B_HOLD); CHECK(menu()->level == MENU_HIDDEN);
 
-    /* Hidden, B turns the status readout on and off: the last one used. */
-    CHECK(run(FW_CMD_OP_SET, M_STATUS, STATUS_DEBUG) == 0);
-    menu_event(BTN_B_HOLD); CHECK(model()->status == STATUS_OFF);
-    menu_event(BTN_B_HOLD); CHECK(model()->status == STATUS_DEBUG);
+    /* Hidden, hold B hands over the USB (in the menu it has only gone back); nothing is saved. */
+    CHECK(usb_toggles == 0);
+    uint32_t saves_was = saves;
+    menu_event(BTN_B_HOLD); menu_event(BTN_B_HOLD);
+    CHECK(usb_toggles == 2 && menu()->level == MENU_HIDDEN && saves == saves_was);
 
     /* Hidden, a press of B goes through the widgets, round; that alone is saved, once it is left
      * alone. */

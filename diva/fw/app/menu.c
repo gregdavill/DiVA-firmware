@@ -14,7 +14,6 @@ const struct menu_group MENU[N_GROUPS] = {
 static struct menu m;
 static uint32_t idle_ms, touched;
 static int widgets_changed;             /* to save, WIDGETS_MS after the last touch */
-static uint8_t last_status = STATUS_PANEL;
 
 /* Whether a value is applied as it is moved to. */
 static int live(void) { return menu_row() != M_OUTPUT; }
@@ -60,11 +59,8 @@ void menu_event(uint32_t ev)
     case MENU_HIDDEN:
         if (ev & BTN_A_HOLD) {
             m.level = MENU_GROUPS;
-        } else if (ev & BTN_B_HOLD) {           /* the status readout on and off */
-            uint32_t was = model_get(M_STATUS);
-            if (was)
-                last_status = (uint8_t)was;
-            model_set(M_STATUS, was ? STATUS_OFF : last_status);
+        } else if (ev & BTN_B_HOLD) {           /* the USB, to the camera and back */
+            app_usb_toggle();
         } else if (ev & BTN_B_PRESS) {          /* the next widgets */
             uint32_t next = (model_get(M_WIDGETS) + 1) % model_count(M_WIDGETS);
             model_set(M_WIDGETS, next);

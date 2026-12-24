@@ -80,6 +80,22 @@ struct boson_info camera;
 static int video_open;                  /* the camera is set up, or given up on */
 int have_camera;
 
+/* (inlined into the interrupt, which must not wait on the flash) */
+__attribute__((always_inline)) static inline int usb_boson(void) { return USB_STATUS & USB_STATUS_BOSON_MASK ? 1 : 0; }
+int app_usb_boson(void) { return usb_boson(); }
+
+void app_usb_toggle(void)
+{
+    if (!(USB_STATUS & USB_STATUS_HAS_SWITCH_MASK)) {
+        view_toast("This board has no USB switch", NO_NUM, 2000);
+        return;
+    }
+    int boson = !(USB_CTRL & USB_CTRL_BOSON_MASK);
+    EVENT("usb: to the %s", boson ? "Boson" : "FPGA");
+    view_toast(boson ? "USB: Boson" : "USB: FPGA", NO_NUM, 2000);
+    USB_CTRL = USB_CTRL_BOSON(boson);
+}
+
 __attribute__((interrupt("machine"), section(".fast")))
 void trap(void)
 {
@@ -90,7 +106,8 @@ void trap(void)
         uint32_t t = ++ticks;
         buttons_tick();
         boson_tick();
-        LEDS = LEDS_MANUAL(1) | LEDS_RGB((t / 50) & 1 ? 2 : 0);
+        /* Blue while the camera has the USB; else green, blinking. */
+        LEDS = LEDS_MANUAL(1) | LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
         if ((int32_t)(UPTIME - TIMER_CMP) > (int32_t)TICK)
             TIMER_CMP = UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
     } else if (cause == 0x8000000Bu) {   /* machine external: the SoC's IrqPending */
@@ -98,12 +115,13 @@ void trap(void)
         IRQ_CLEAR = p;
         gfx_irq(p);
     } else if (!(cause & 0x80000000u)) {
-        /* An exception: stopped here, for the debugger, with the LED red. */
+        /* An exception: stopped here, for the debugger (which needs the USB), with the LED red. */
         uint32_t epc, tval;
         __asm__ volatile ("csrr %0, mepc" : "=r"(epc));
         __asm__ volatile ("csrr %0, mtval" : "=r"(tval));
         LOG("trap: cause %u at %x (%x)", cause, epc, tval);
         LEDS = LEDS_MANUAL(1) | LEDS_RGB(1);
+        USB_CTRL = 0;
         for (;;)
             ;
     }
@@ -320,6 +338,8 @@ static void ffc_poll(void)
     if (!have_camera || now - ffc_poll_ms < (camera_state() == CAM_FFC ? 50u : 250u))
         return;
     ffc_poll_ms = now;
+    if (app_usb_boson() && !camera_sending(now))    /* a PC is restarting or updating it */
+        return;
     struct boson_telem t = { 0 };
     if (camera.telemetry) {
         boson_telemetry(&t);
@@ -485,6 +505,7 @@ int main(void)
 {
     LOG("app: start\n");
     __asm__ volatile ("csrw mtvec, %0" :: "r"(&trap));
+    USB_CTRL = 0;                        /* (the CPU alone may have been restarted) */
     TIMER_CMP = UPTIME + TICK;
     TIMER_CTRL = 1;
     __asm__ volatile ("csrs mie, %0" :: "r"(1u << 7));     /* MTIE */

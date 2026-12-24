@@ -52,6 +52,19 @@ python -m diva.sw.hyperram                 # calibrate, then a 4096-word test
 python -m diva.sw.hyperram --no-calibrate --words 65536
 ```
 
+### The camera's own USB
+
+On r0.3 the USB connector can go to the Boson instead, for FLIR's software or its USB video: with
+the menu closed, hold B, and hold it again to come back. The LED is solid blue while the camera
+has it, and blinks green while the FPGA does. It is not a saved setting: every restart begins with
+the FPGA's.
+
+The host tools, `dfu-util -e` and the debugger cannot reach the board while the camera has the USB.
+The firmware does not reset the camera then, even if its picture stops, as a PC may be restarting or
+updating it; once the FPGA has the USB again, one that still sends nothing new for 5 s is started
+again. Video settings changed by the PC (the output format, say) are not put back until the camera or
+the board is restarted.
+
 ### Telling boards apart
 
 A board's ID is a UUID in security register 1 of its configuration flash, in the record the
@@ -145,9 +158,10 @@ blended over the picture. Hold A for the menu: groups (Image, Camera,
 Display), a group's settings beside them, and a setting's values in a list of their own. A / B
 move, hold A goes in and hold B back out (`fw/app/menu.c`). A value is applied as it is moved to,
 but an output only on hold A. The menu keeps its place on the display; a status panel or log it has no room
-beside is hidden until it closes. Hidden, hold B for the status readout (redrawn every
-frame: the display's and the camera's frame counters, the sensor's temperature and the last
-FFC, from the Boson's telemetry row), as a panel or a bar along the top or bottom (the Status
+beside is hidden until it closes. Hidden, hold B gives the USB to the camera or takes it back (above). The
+status readout (Display > Status) is redrawn every frame: the display's and the camera's frame
+counters, the sensor's temperature and the last FFC, from the Boson's telemetry row. It is a panel
+or a bar along the top or bottom (the Status
 item). Its Debug setting is a panel of the output's details instead: the raster's timing, the
 picture's size and place, the pixel clock, the video PLL's reference, the frame rate as set and
 as measured against the system clock, and the rate the camera is synced to. Its Log setting keeps the boot
