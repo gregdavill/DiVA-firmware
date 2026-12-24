@@ -2,10 +2,10 @@
 
   * `timing`  -- `VideoTiming` (+ `VIDEO_720P60` / `VIDEO_480P60`), the `PixelLayout` pixel
                  stream and the clock-enabled raster `TimingGenerator`.
-  * `tmds`    -- `TMDSEncoder`, pipelined for the serialiser clock domain.
+  * `tmds`    -- `TMDSEncoder`, by block RAM table, in the serialiser clock domain.
   * `gearbox` -- `Gearbox10to4`, 10-bit symbols -> ODDRX2F nibbles.
   * `pattern` -- `ColourBars` test pattern.
-  * `core`    -- `DVICore`: timing + 3 encoders + gearbox at 2.5x the pixel clock.
+  * `core`    -- `DVICore`: timing + encoder + gearbox at 2.5x the pixel clock.
   * `ecp5`    -- `DDRX2Clocking` and `ECP5DVITransmitter` (ODDRX2F serialisers).
 """
 

@@ -26,73 +26,64 @@ def make_stimulus(n, seed=0):
     return stim[:n]
 
 
-def run_encoder(stim, gaps, stall=0.0):
-    """Drive the amaranth encoder, inserting `gaps(i)` idle (valid=0) cycles before pixel i.
-    With `stall` > 0 the sink randomly drops `o.ready`, so the pipeline has to hold."""
-    dut = TMDSEncoder()
-    rng = random.Random(len(stim))
-    outputs = []
+def run_encoder(stims, gaps):
+    """Drive one channel per stimulus, with ``gaps(i)`` (at least one) idle cycles after pixel i.
+    Returns each channel's symbols and the latencies seen."""
+    dut = TMDSEncoder(len(stims))
+    outputs = [[] for _ in stims]
+    sent, latencies = [], set()
+    cycle = 0
 
     async def testbench(ctx):
-        def cycle():
-            ctx.set(dut.o.ready, int(rng.random() >= stall))
-            if ctx.get(dut.o.valid) and ctx.get(dut.o.ready):
-                outputs.append(ctx.get(dut.o.payload))
-
-        for i, (d, c, de) in enumerate(stim):
-            for _ in range(gaps(i)):
-                # Junk on the data lines while not valid must not affect the result.
-                ctx.set(dut.i.valid, 0)
-                ctx.set(dut.i.payload, {"data": (d * 37 + 11) & 0xff, "c": c ^ 3, "de": 1 - de})
-                cycle()
-                await ctx.tick()
-            ctx.set(dut.i.valid, 1)
-            ctx.set(dut.i.payload, {"data": d, "c": c, "de": de})
-            while True:
-                cycle()
-                accepted = ctx.get(dut.i.ready)
-                await ctx.tick()
-                if accepted:
-                    break
-        ctx.set(dut.i.valid, 0)
-        for _ in range(dut.latency + 3):
-            ctx.set(dut.o.ready, 1)
-            if ctx.get(dut.o.valid):
-                outputs.append(ctx.get(dut.o.payload))
+        async def tick():
+            nonlocal cycle
+            if ctx.get(dut.o_valid):
+                latencies.add(cycle - sent[len(outputs[0])])
+                for n, out in enumerate(outputs):
+                    out.append(ctx.get(dut.o[n]))
             await ctx.tick()
+            cycle += 1
+
+        for i, pixel in enumerate(zip(*stims)):
+            ctx.set(dut.valid, 1)
+            for n, (d, c, de) in enumerate(pixel):
+                ctx.set(dut.i[n], {"data": d, "c": c, "de": de})
+            sent.append(cycle)
+            await tick()
+            ctx.set(dut.valid, 0)
+            for n, (d, c, de) in enumerate(pixel):
+                # Junk on the data lines while not valid must not affect the result.
+                ctx.set(dut.i[n], {"data": (d * 37 + 11) & 0xff, "c": c ^ 3, "de": 1 - de})
+            for _ in range(gaps(i)):
+                await tick()
+        for _ in range(dut.LATENCY + 3):
+            await tick()
 
     sim = Simulator(dut)
     sim.add_clock(1e-8)
     sim.add_testbench(testbench)
     sim.run()
-    return outputs
+    return outputs, latencies
 
 
-@pytest.mark.parametrize("gap_pattern", ["dense", "hdmi_2_of_5", "random"])
+@pytest.mark.parametrize("gap_pattern", ["densest", "hdmi_2_of_5", "random"])
 def test_matches_reference(gap_pattern):
-    stim = make_stimulus(4000, seed=1)
+    stims = [make_stimulus(4000, seed=seed) for seed in (1, 5, 7)]
     rng = random.Random(2)
     gaps = {
-        "dense":       lambda i: 0,
+        "densest":     lambda i: 1,
         "hdmi_2_of_5": lambda i: 1 if i % 2 == 0 else 2,  # 2 pixels every 5 cycles
-        "random":      lambda i: rng.randint(0, 3),
+        "random":      lambda i: rng.randint(1, 4),
     }[gap_pattern]
-    got = run_encoder(stim, gaps)
-    ref = TMDSReferenceEncoder()
-    expected = [ref(*s) for s in stim]
-    assert len(got) == len(expected)
-    for i, (g, e) in enumerate(zip(got, expected)):
-        assert g == e, f"pixel {i}: got {g:010b}, expected {e:010b}, stim {stim[i]}"
-
-
-def test_matches_reference_with_backpressure():
-    """A stalling sink must hold every stage (and the disparity) without loss or duplication."""
-    stim = make_stimulus(3000, seed=5)
-    rng = random.Random(6)
-    got = run_encoder(stim, lambda i: rng.randint(0, 2), stall=0.4)
-    ref = TMDSReferenceEncoder()
-    expected = [ref(*s) for s in stim]
-    assert got == expected
+    outputs, latencies = run_encoder(stims, gaps)
+    assert latencies == {TMDSEncoder.LATENCY}
+    for n, (stim, got) in enumerate(zip(stims, outputs)):
+        ref = TMDSReferenceEncoder()
+        expected = [ref(*s) for s in stim]
+        assert len(got) == len(expected)
+        for i, (g, e) in enumerate(zip(got, expected)):
+            assert g == e, (f"channel {n} pixel {i}: got {g:010b}, expected {e:010b}, "
+                            f"stim {stim[i]}")
 
 
 def test_reference_roundtrip_and_dc_balance():

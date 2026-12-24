@@ -6,8 +6,7 @@ free-running pipeline while the sink keeps `ready` high, and stalls beat-for-bea
 does not. Only the forward path is registered: `ready` passes through combinationally, so
 every buffer in a chain shares one ready net.
 
-`StreamStage`s placed between buffers become pipeline stages (see `pipeline.Pipeline`), which
-is how `blocks/display/tmds.py` builds the TMDS encoder.
+`StreamStage`s placed between buffers become pipeline stages (see `pipeline.Pipeline`).
 """
 
 from amaranth import *

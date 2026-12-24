@@ -23,7 +23,7 @@ class DVICore(wiring.Component):
     cycles: ``timing`` is the raster from the built-in :class:`TimingGenerator` (``valid``
     strobes once per pixel; ``de``/``hsync``/``vsync``/``x``/``y`` describe it; colour zero).
     The caller fills in the colour -- a :class:`ColourBars`, a :class:`FramebufferScanout`, a
-    mux of sources -- and returns the same beats on ``pixels``. The encoders take their strobe
+    mux of sources -- and returns the same beats on ``pixels``. The encoder takes its strobe
     and syncs from ``pixels`` itself, so that loop may have any latency as long as it is
     constant.
 
@@ -31,7 +31,7 @@ class DVICore(wiring.Component):
     each lane's 4 bits to an ODDRX2F as D0..D3.
 
     Nothing here needs a reset, so the domain can be reset-less: the strobe ring preserves its
-    pattern, counters wrap, encoders clear their disparity on every blanking period and the
+    pattern, counters wrap, the encoder clears its disparities on every blanking period and the
     gearbox's pairing of symbols is arbitrary. Initial values come from the bitstream.
     """
     def __init__(self, timing):
@@ -67,18 +67,15 @@ class DVICore(wiring.Component):
             (pixels.g, 0),
             (pixels.r, 0),
         ]
+        m.submodules.encoder = encoder = TMDSEncoder(len(channels))
+        m.d.comb += [encoder.valid.eq(pixels.valid), gearbox.valid.eq(encoder.o_valid)]
         for n, (colour, ctl) in enumerate(channels):
-            enc = m.submodules[f"encoder{n}"] = TMDSEncoder()
             m.d.comb += [
-                enc.i.valid.eq(pixels.valid),
-                enc.i.payload.data.eq(colour),
-                enc.i.payload.c.eq(ctl),
-                enc.i.payload.de.eq(pixels.de),
-                enc.o.ready.eq(1),
-                gearbox.i[n].eq(enc.o.payload),
+                encoder.i[n].data.eq(colour),
+                encoder.i[n].c.eq(ctl),
+                encoder.i[n].de.eq(pixels.de),
+                gearbox.i[n].eq(encoder.o[n]),
             ]
-            if n == 0:
-                m.d.comb += gearbox.valid.eq(enc.o.valid)
         m.d.comb += [
             gearbox.i[3].eq(TMDS_CLOCK_WORD),
             self.lanes.eq(gearbox.out),
