@@ -1,6 +1,6 @@
 """Boson DiVA r0.3 (ECP5 LFE5U-25F, CABGA285) as an Amaranth platform.
 
-Pins are those of the LiteX platform `gateware/rtl/platform/bosonHDMI_r0d3.py`, with the
+Pins are those of the original LiteX gateware (tag v1.2), with the
 naming of the DiVA bootloader's board file (DiVA-bootloader `diva_bootloader.py`).
 
 Clocking (`create_clocks`):

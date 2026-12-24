@@ -4,7 +4,6 @@
   # Toolchain and Python environment for the Amaranth gateware in `diva/`. Taken from
   # ecpbreaker-examples (same nixpkgs pin in flake.lock). LUNA is not an input: it is the
   # git submodule `diva/vendor/luna` (gregdavill's fork), put on PYTHONPATH by the shell.
-  # The LiteX gateware in `gateware/` keeps its own environment.
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

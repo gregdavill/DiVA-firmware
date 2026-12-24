@@ -1,30 +1,3 @@
-[submodule "gateware/deps/valentyusb"]
-	path = gateware/deps/valentyusb
-	url = https://github.com/gregdavill/valentyusb
-[submodule "gateware/deps/litex"]
-	path = gateware/deps/litex
-	url = https://github.com/enjoy-digital/litex
-[submodule "gateware/deps/migen"]
-	path = gateware/deps/migen
-	url = https://git.m-labs.hk/M-Labs/migen
-[submodule "gateware/deps/pythondata-software-compiler_rt"]
-	path = gateware/deps/pythondata-software-compiler_rt
-	url = https://github.com/litex-hub/pythondata-software-compiler_rt.git
-[submodule "gateware/deps/litescope"]
-	path = gateware/deps/litescope
-	url = https://github.com/enjoy-digital/litescope.git
-[submodule "gateware/deps/pythondata-cpu-serv"]
-	path = gateware/deps/pythondata-cpu-serv
-	url = https://github.com/litex-hub/pythondata-cpu-serv.git
-[submodule "gateware/deps/litehyperbus"]
-	path = gateware/deps/litehyperbus
-	url = https://github.com/litex-hub/litehyperbus.git
-[submodule "gateware/deps/pythondata-software-picolibc"]
-	path = gateware/deps/pythondata-software-picolibc
-	url = https://github.com/litex-hub/pythondata-software-picolibc.git
-[submodule "gateware/deps/pythondata-cpu-vexriscv"]
-	path = gateware/deps/pythondata-cpu-vexriscv
-	url = https://github.com/litex-hub/pythondata-cpu-vexriscv.git
 [submodule "diva/vendor/luna"]
 	path = diva/vendor/luna
 	url = https://github.com/gregdavill/luna
