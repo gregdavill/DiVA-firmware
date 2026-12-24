@@ -209,7 +209,7 @@ display, the camera's serial and part numbers and its sensor's), gone 3 s after 
 up (or it is given up on), counted down on the last line, or at a button. `EVENT` puts a line both there and in the log.
 
 The camera's start-up is a state machine (`fw/app/camera.c`) polled from the main loop: its reset
-line low for 50 ms, always; its boot text into the log (lines with `|`) until it sends video;
+line low for 50 ms, always; what it says on its UART into the log (lines with `|`), then and later;
 nothing sent to it until that text's last line; its serial number, output and telemetry; its own
 first flat field correction left to finish; its sync and the settings; a long correction; then
 the video opens, 16-17 s after power. 12.9 s of that is the Boson, silent after any reset.
@@ -219,6 +219,9 @@ With the video open the firmware watches for a hung camera. The gateware hashes 
 (`blocks/video/boson.py`, an LFSR over its pixels) and counts those that differ from the last
 (`BosonFresh`): a live sensor's noise changes every one. After 5 s without a new one the camera is started again, and the log says whether
 its frames, its telemetry and its command port were still going.
+
+The firmware goes on listening to the camera's UART, so `diva.sw.boson` borrows it for each
+command (`FwUart`); text the camera sends just then is not logged.
 
 The whole log, over USB:
 

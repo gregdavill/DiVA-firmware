@@ -33,4 +33,12 @@ addrmap fw_regs {
         field { encode = fw_op; } op[31:24] = 0;
     } Cmd @ 0x04;
     reg { default sw = rw; field {} data[32] = 0; } Reply @ 0x08;
+    // The camera's UART, lent to the host for a command (sw/boson.py): the host sets `request`
+    // (`granted` 0), waits for the firmware to set `granted`, and writes 0 when it is done. The
+    // firmware, which logs what the camera says, takes it back by itself after 3 s.
+    reg {
+        default sw = rw;
+        field {} request[0:0] = 0;
+        field {} granted[1:1] = 0;
+    } Uart @ 0x0C;
 };

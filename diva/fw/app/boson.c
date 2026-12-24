@@ -11,6 +11,7 @@
 #define END   0xAEu
 #define ESC   0x9Eu
 #define REPLY_MS 400u
+#define LENT_TICKS 300u   /* the longest the host has the UART for: 3 s */
 #define ASK_MS   50u      /* while it boots: a reply takes 5 ms */
 
 static uint32_t seq;
@@ -42,11 +43,26 @@ static void tx_body(uint8_t b)
 }
 
 /* The bytes received: moved here from the UART's FIFO (64 bytes, 0.7 ms) by its interrupt, at 16
- * waiting, and by the tick for the last few; only while listening or in a command. */
+ * waiting, and by the tick for the last few; while listening or in a command, and not while the
+ * host has the UART. */
 static volatile uint8_t rxq[8192];
 static volatile uint32_t rxq_in;
 static uint32_t rxq_out;
 static volatile int receiving;
+static volatile int busy;               /* a command is waiting for its reply */
+static volatile int lent;               /* the host has the UART (FwUart) */
+
+static uint32_t irq_off(void)
+{
+    uint32_t mstatus;
+    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
+    return mstatus;
+}
+
+static void irq_restore(uint32_t mstatus)
+{
+    __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
+}
 
 /* What the camera says outside the protocol's frames, its boot text, found by a command instead
  * of its reply. */
@@ -62,7 +78,7 @@ static void text_put(uint8_t c)
 /* With interrupts off, or in one. */
 void boson_receive(void)
 {
-    if (!receiving)
+    if (!receiving || lent)
         return;
     for (uint32_t v; (v = BOSON_RX) & BOSON_RX_VALID_MASK;) {
         rxq[rxq_in % sizeof rxq] = (uint8_t)v;
@@ -70,14 +86,38 @@ void boson_receive(void)
     }
 }
 
+/* 100 Hz: the last few bytes, and the UART lent to the host between commands. Its interrupt is
+ * off meanwhile, as bytes left waiting would keep it raised. */
+void boson_tick(void)
+{
+    static uint32_t ticks;
+    uint32_t v = FW_UART;
+    boson_receive();
+    if (lent) {
+        /* Not granted: returned, though asked for again since. The next tick lends it, so a
+         * command of ours gets its turn. */
+        if (v & FW_UART_GRANTED_MASK) {
+            if (++ticks < LENT_TICKS)
+                return;
+            FW_UART = 0;
+        }
+        lent = 0;
+        irq_enable_boson_set((uint32_t)receiving);
+    } else if ((v & FW_UART_REQUEST_MASK) && !busy) {
+        ticks = 0;
+        lent = 1;
+        irq_enable_boson_set(0);
+        FW_UART = FW_UART_REQUEST(1) | FW_UART_GRANTED(1);
+    }
+}
+
 /* The next byte received, or -1. */
 static int take(void)
 {
     if (rxq_out == rxq_in) {            /* sooner than the interrupt, when it can */
-        uint32_t mstatus;
-        __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
+        uint32_t s = irq_off();
         boson_receive();
-        __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
+        irq_restore(s);
         if (rxq_out == rxq_in)
             return -1;
     }
@@ -88,8 +128,29 @@ static int take(void)
 
 static void receive(int on)
 {
+    uint32_t s = irq_off();
     receiving = on;
-    irq_enable_boson_set((uint32_t)on);
+    irq_enable_boson_set(on && !lent);
+    irq_restore(s);
+}
+
+/* The UART for a command, once the host is done with it. */
+static void claim(void)
+{
+    for (;;) {
+        uint32_t s = irq_off();
+        busy = !lent;
+        irq_restore(s);
+        if (busy)
+            break;
+    }
+    receive(1);
+}
+
+static void release(void)
+{
+    busy = 0;
+    receive(listening);
 }
 
 void boson_listen(int on)
@@ -107,7 +168,8 @@ void boson_text_poll(void)
 {
     static char line[72];
     static uint32_t n;
-    static int in_frame, word;
+    static uint32_t in_frame;           /* bytes of it, so that a broken one ends */
+    static int word;
     if (text_in - text_out > sizeof text)
         text_out = text_in - sizeof text;
     for (;;) {
@@ -116,7 +178,7 @@ void boson_text_poll(void)
             break;
         uint8_t c = (uint8_t)next;
         if (c == START || in_frame) {           /* a reply nobody waited for */
-            in_frame = c != END;
+            in_frame = c != END && in_frame < 256 ? in_frame + 1 : 0;
         } else if (c == '\n' || c == '\r') {
             line[n] = 0;
             if (word)                           /* not the blank lines and rules */
@@ -223,18 +285,18 @@ static int command(uint32_t fn, const uint8_t *args, uint32_t n_args,
 int boson_command(uint32_t fn, const uint8_t *args, uint32_t n_args,
                   uint8_t *reply, uint32_t reply_max, uint32_t *status)
 {
-    receive(1);
+    claim();
     int r = command(fn, args, n_args, reply, reply_max, status, REPLY_MS);
-    receive(listening);
+    release();
     return r;
 }
 
 int boson_answers(void)
 {
     uint8_t b[4];
-    receive(1);
+    claim();
     int r = command(BOSON_GETCAMERASN, 0, 0, b, sizeof b, 0, ASK_MS);
-    receive(listening);
+    release();
     return r >= 4;
 }
 

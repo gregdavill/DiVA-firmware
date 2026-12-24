@@ -78,10 +78,21 @@ class Boson:
         from .wb import registers
         self.wb = wb
         r = registers()
-        self.tx, self.rx = r["BosonTx"], r["BosonRx"]
+        self.tx, self.rx, self.lend = r["BosonTx"], r["BosonRx"], r["FwUart"]
         self.seq = int(time.time()) & 0xFFFF
 
     def command(self, fn, args=b"", timeout=1.0):
+        """A command's reply. The firmware lends the UART for it, or it would take the reply."""
+        self.wb.write(self.lend, 1)
+        try:
+            t0 = time.time()
+            while not self.wb.read(self.lend) & 2 and time.time() - t0 < 1:
+                pass                                  # (not for ever: it may not be running)
+            return self._command(fn, args, timeout)
+        finally:
+            self.wb.write(self.lend, 0)
+
+    def _command(self, fn, args, timeout):
         while self.wb.read(self.rx) & 0x100:          # drop anything stale
             pass
         self.seq = (self.seq + 1) & 0x7FFFFFFF

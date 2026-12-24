@@ -105,7 +105,7 @@ void trap(void)
         TIMER_CMP = TIMER_CMP + TICK;
         uint32_t t = ++ticks;
         buttons_tick();
-        boson_receive();
+        boson_tick();
         /* Blue while the camera has the USB; else green, blinking. */
         SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
         if ((int32_t)(TIMER_UPTIME - TIMER_CMP) > (int32_t)TICK)
