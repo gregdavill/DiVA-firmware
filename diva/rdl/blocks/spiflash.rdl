@@ -1,4 +1,4 @@
-// The SPI flash's bit-bang port (diva/blocks/spiflash.py).
+// The SPI flash's controller (diva/blocks/spiflash.py): its bit-bang port, and how it reads.
 addrmap spi_regs {
     default regwidth = 32;
 
@@ -11,4 +11,6 @@ addrmap spi_regs {
         field {} mosi[1] = 0;     // [3]
     } Out @ 0x00;
     reg { default sw = r; field {} miso[1] = 0; } In @ 0x04;
+    // The boot program sets it, if the flash's own Quad Enable bit is set.
+    reg { default sw = rw; field {} quad[1] = 0; } Ctrl @ 0x08;   // [0] 1: read on four lines
 };

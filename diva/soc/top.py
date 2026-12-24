@@ -149,6 +149,7 @@ class DiVASoC(Elaboratable):
         spi = peripheral("spi", RdlPeripheral("spiflash.rdl")).regs
         spi_out, spi_in = getattr(spi, "out").f, getattr(spi, "in").f
         m.d.comb += [
+            flash.quad.eq(spi.ctrl.f.quad.data),
             flash.bb_en.eq(spi_out.enable.data), flash.bb_cs.eq(spi_out.cs.data),
             flash.bb_clk.eq(spi_out.clk.data), flash.bb_mosi.eq(spi_out.mosi.data),
             spi_in.miso.r_data.eq(flash.bb_miso),
