@@ -1,0 +1,286 @@
+--- a/ext/VexRiscv/src/main/scala/vexriscv/plugin/CsrPlugin.scala	2026-12-24 20:06:26
++++ b/ext/VexRiscv/src/main/scala/vexriscv/plugin/CsrPlugin.scala	2026-12-24 20:06:26
+@@ -83,9 +83,12 @@
+                             wfiOutput           : Boolean = false,
+                             exportPrivilege     : Boolean = false,
+                             var withPrivilegedDebug : Boolean = false, //For the official RISC-V debug spec implementation
+-                            var debugTriggers       : Int     = 2
++                            var debugTriggers       : Int     = 2,
++                            clicGen             : Boolean = false, //CLIC interrupt mode only (smclic, v0.10), M-mode only
++                            clicIdWidth         : Int     = 5
+                           ){
+   assert(!ucycleAccess.canWrite)
++  assert(!clicGen || (!userGen && !supervisorGen && !withPrivilegedDebug && !wfiGenAsWait && mscratchGen && pipelinedInterrupt))
+   def privilegeGen = userGen || supervisorGen || withPrivilegedDebug
+   def noException = this.copy(ecallGen = false, ebreakGen = false, catchIllegalAccess = false)
+   def noExceptionButEcall = this.copy(ecallGen = true, ebreakGen = false, catchIllegalAccess = false)
+@@ -342,6 +345,24 @@
+   )
+ 
+ }
++
++//The hart's side of a CLIC: the highest ranked interrupt pending and enabled, and the CLIC's registers behind miselect
++case class ClicBus(idWidth : Int) extends Bundle with IMasterSlave{
++  val valid = Bool()
++  val id = UInt(idWidth bits)
++  val level = UInt(8 bits)
++  val claim = Bool()                //That interrupt was taken through mnxti (its pending bit is cleared, if edge triggered)
++  val select = UInt(13 bits)        //miselect
++  val write = Bits(2 bits)          //mireg, mireg2
++  val writeData = Bits(32 bits)
++  val readData0, readData1 = Bits(32 bits)
++
++  override def asMaster() : Unit = {
++    out(claim, select, write, writeData)
++    in(valid, id, level, readData0, readData1)
++  }
++}
++
+ case class CsrWrite(that : Data, bitOffset : Int)
+ case class CsrRead(that : Data , bitOffset : Int)
+ case class CsrReadToWriteOverride(that : Data, bitOffset : Int) //Used for special cases, as MIP where there shadow stuff
+@@ -468,6 +489,7 @@
+   var jumpInterface : Flow[UInt] = null
+   var timerInterrupt, externalInterrupt, softwareInterrupt : Bool = null
+   var externalInterruptS : Bool = null
++  var clic : ClicBus = null
+   var forceMachineWire : Bool = null
+   var privilege : UInt = null
+   var selfException : Flow[ExceptionCause] = null
+@@ -612,9 +634,13 @@
+     }
+ 
+     exceptionPendings = Vec(Bool, pipeline.stages.length)
+-    timerInterrupt    = in Bool() setName("timerInterrupt")
+-    externalInterrupt = in Bool() setName("externalInterrupt")
+-    softwareInterrupt = in Bool() setName("softwareInterrupt") default(False)
++    if(clicGen) {
++      clic = master(ClicBus(clicIdWidth)).setName("clic")
++    } else {
++      timerInterrupt    = in Bool() setName("timerInterrupt")
++      externalInterrupt = in Bool() setName("externalInterrupt")
++      softwareInterrupt = in Bool() setName("softwareInterrupt") default(False)
++    }
+     if(supervisorGen){
+ //      timerInterruptS    = in Bool() setName("timerInterruptS")
+       externalInterruptS = in Bool() setName("externalInterruptS")
+@@ -668,7 +694,7 @@
+     import pipeline._
+     import pipeline.config._
+     val fetcher = service(classOf[IBusFetcher])
+-    val trapCodeWidth = log2Up((List(16) ++ interruptSpecs.map(_.id + 1) ++ exceptionPortsInfos.map(p => 1 << widthOf(p.port.code))).max)
++    val trapCodeWidth = if(clicGen) 12 else log2Up((List(16) ++ interruptSpecs.map(_.id + 1) ++ exceptionPortsInfos.map(p => 1 << widthOf(p.port.code))).max)
+ 
+     //Define CSR mapping utilities
+     implicit class CsrAccessPimper(csrAccess : CsrAccess){
+@@ -984,12 +1010,12 @@
+         val MIE, MPIE = RegInit(False)
+         val MPP = RegInit(U"11")
+       }
+-      val mip = new Area{
++      val mip = !clicGen generate new Area{
+         val MEIP = RegNext(externalInterrupt)
+         val MTIP = RegNext(timerInterrupt)
+         val MSIP = RegNext(softwareInterrupt)
+       }
+-      val mie = new Area{
++      val mie = !clicGen generate new Area{
+         val MEIE, MTIE, MSIE = RegInit(False)
+       }
+       val mscratch = if(mscratchGen) Reg(Bits(xlen bits)) else null
+@@ -1022,9 +1048,11 @@
+ 
+       //Machine CSR
+       READ_WRITE(CSR.MSTATUS, 7 -> mstatus.MPIE, 3 -> mstatus.MIE)
+-      READ_ONLY(CSR.MIP, 11 -> mip.MEIP, 7 -> mip.MTIP)
+-      READ_WRITE(CSR.MIP, 3 -> mip.MSIP)
+-      READ_WRITE(CSR.MIE, 11 -> mie.MEIE, 7 -> mie.MTIE, 3 -> mie.MSIE)
++      if(!clicGen) {
++        READ_ONLY(CSR.MIP, 11 -> mip.MEIP, 7 -> mip.MTIP)
++        READ_WRITE(CSR.MIP, 3 -> mip.MSIP)
++        READ_WRITE(CSR.MIE, 11 -> mie.MEIE, 7 -> mie.MTIE, 3 -> mie.MSIE)
++      }
+ 
+       r(CSR.MSTATUS, 11 -> mstatus.MPP)
+       onWrite(CSR.MSTATUS){
+@@ -1035,20 +1063,78 @@
+         }
+       }
+ 
+-      mtvecAccess(CSR.MTVEC, 2 -> mtvec.base)
++      if(!clicGen) mtvecAccess(CSR.MTVEC, 2 -> mtvec.base)
+       if(mtvecAccess.canWrite && xtvecModeGen) {
+         guardedWrite(CSR.MTVEC, 1 downto 0, List(0, 1), mtvec.mode)
+       }
+ 
+       mepcAccess(CSR.MEPC, mepc)
+       if(mscratchGen) READ_WRITE(CSR.MSCRATCH, mscratch)
+-      mcauseAccess(CSR.MCAUSE, xlen-1 -> mcause.interrupt, 0 -> mcause.exceptionCode)
++      if(!clicGen) mcauseAccess(CSR.MCAUSE, xlen-1 -> mcause.interrupt, 0 -> mcause.exceptionCode)
+       mbadaddrAccess(CSR.MBADADDR, mtval)
+       mcycleAccess(CSR.MCYCLE, mcycle(31 downto 0))
+       mcycleAccess(CSR.MCYCLEH, mcycle(63 downto 32))
+       minstretAccess(CSR.MINSTRET, minstret(31 downto 0))
+       minstretAccess(CSR.MINSTRETH, minstret(63 downto 32))
+ 
++      //CLIC mode (smclic, v0.10): the only interrupt mode, so mtvec.mode is always 3
++      val clicCsr = clicGen generate new Area{
++        import execute.{input, arbitration}
++        val mtvt = Reg(UInt(xlen-clicIdWidth-2 bits)) //Aligned on its size, so that an entry's address needs no adder
++        val mil, mpil, mintthresh = Reg(UInt(8 bits)) init(0)
++        val miselect = Reg(UInt(13 bits)) init(0)
++
++        //They are always zero, writes to them are ignored
++        for(csr <- List(CSR.MIE, CSR.MIP)) { READ_ONLY(csr, U(0, xlen bits)); onWrite(csr){} }
++
++        READ_ONLY(CSR.MTVEC, 6 -> mtvec.base(mtvec.base.high downto 4), 0 -> U"11")
++        onWrite(CSR.MTVEC){ mtvec.base := U(writeData()(31 downto 6)) @@ U"0000" }
++        READ_WRITE(0x307, clicIdWidth+2 -> mtvt)
++
++        READ_WRITE(CSR.MCAUSE, xlen-1 -> mcause.interrupt, 27 -> mstatus.MPIE, 16 -> mpil, 0 -> mcause.exceptionCode)
++        READ_ONLY(CSR.MCAUSE, 28 -> mstatus.MPP)
++
++        READ_ONLY(0xFB1, 24 -> mil)
++        READ_WRITE(0x347, mintthresh)
++
++        val taken = clic.valid && clic.level > mil.max(mintthresh)
++
++        //mnxti : the write side is mstatus's. CSRRS gives the saved level in rs1 (as saved from mcause); the others use mcause.mpil
++        val mnxti = new Area{
++          val src = input(SRC1)
++          val bySavedLevel = !input(INSTRUCTION)(14) && input(CSR_WRITE_OPCODE)
++          val suitable = clic.valid && clic.level > mintthresh && clic.level > (bySavedLevel ? U(src(23 downto 16)) | mpil)
++          READ_ONLY(0x345, 0 -> ((mtvt @@ clic.id @@ U"00") & U(xlen bits, default -> suitable)))
++          clic.claim := False
++          onWrite(0x345){
++            mstatus.MIE := input(INSTRUCTION)(12) ? (mstatus.MIE && !src(3)) | (mstatus.MIE || src(3))
++            when(suitable && src(4 downto 0) =/= 0){
++              mil := clic.level
++              mcause.exceptionCode := clic.id.resized
++              mcause.interrupt := True
++              clic.claim := True
++            }
++          }
++        }
++
++        //mscratchcsw : the previous privilege is always the current one. mscratchcswl : swap between levels zero and not zero
++        val swap = (mpil === 0) =/= (mil === 0)
++        READ_ONLY(0x348, input(SRC1)); onWrite(0x348){}
++        READ_ONLY(0x349, swap ? mscratch | input(SRC1))
++        onWrite(0x349){ when(swap){ mscratch := input(SRC1) } }
++
++        //Smcsrind
++        READ_WRITE(0x350, miselect)
++        clic.select := miselect
++        clic.write := 0
++        clic.writeData := writeData()
++        READ_ONLY(0x351, clic.readData0)
++        READ_ONLY(0x352, clic.readData1)
++        onWrite(0x351){ clic.write(0) := True }
++        onWrite(0x352){ clic.write(1) := True }
++        for(csr <- List(0x353, 0x355, 0x356, 0x357)) { READ_ONLY(csr, U(0, xlen bits)); onWrite(csr){} }
++      }
++
+       if(supervisorGen) {
+         for((id, enable) <- medeleg.mapping) medelegAccess(CSR.MEDELEG, id -> enable)
+         midelegAccess(CSR.MIDELEG, 9 -> mideleg.SE, 5 -> mideleg.ST, 1 -> mideleg.SS)
+@@ -1187,9 +1273,11 @@
+         for((id, enable) <- medeleg.mapping) exceptionSpecs += ExceptionSpec(id, List(Delegator(enable, 3)))
+       }
+ 
+-      addInterrupt(mip.MTIP && mie.MTIE, id = 7, privilege = 3, delegators = Nil)
+-      addInterrupt(mip.MSIP && mie.MSIE, id = 3, privilege = 3, delegators = Nil)
+-      addInterrupt(mip.MEIP && mie.MEIE, id = 11, privilege = 3, delegators = Nil)
++      if(!clicGen) {
++        addInterrupt(mip.MTIP && mie.MTIE, id = 7, privilege = 3, delegators = Nil)
++        addInterrupt(mip.MSIP && mie.MSIE, id = 3, privilege = 3, delegators = Nil)
++        addInterrupt(mip.MEIP && mie.MEIE, id = 11, privilege = 3, delegators = Nil)
++      }
+ 
+ 
+       val mepcCaptureStage = if(exceptionPortsInfos.nonEmpty) lastStage else decode
+@@ -1309,6 +1397,13 @@
+           privilegs = privilegs.tail
+         }
+ 
++        val level = clicGen generate RegNext(clic.level)
++        if(clicGen) when(mstatus.MIE && clicCsr.taken){
++          valid := True
++          code := clic.id.resized
++          targetPrivilege := 3
++        }
++
+         code.addTag(Verilator.public)
+ 
+         if(withPrivilegedDebug) {
+@@ -1416,6 +1511,10 @@
+               mstatus.MPP  := privilege
+               mcause.interrupt := !hadException
+               mcause.exceptionCode := trapCause
++              if(clicGen) {
++                clicCsr.mpil := clicCsr.mil
++                when(!hadException){ clicCsr.mil := interrupt.level }
++              }
+               mepc := mepcCaptureStage.input(PC)
+               if(exceptionPortCtrl != null) when(hadException){
+                 mtval := exceptionPortCtrl.exceptionContext.badAddr
+@@ -1459,7 +1558,8 @@
+           lastStage.arbitration.flushNext := True
+           switch(input(INSTRUCTION)(29 downto 28)){
+             is(3){
+-              mstatus.MPP := U"00"
++              mstatus.MPP := (if(clicGen) U"11" else U"00")
++              if(clicGen) clicCsr.mil := clicCsr.mpil
+               mstatus.MIE := mstatus.MPIE
+               mstatus.MPIE := True
+               jumpInterface.payload := mepc
+@@ -1515,7 +1615,7 @@
+         import execute._
+         //Manage WFI instructions
+         if(wfiOutput) out(inWfi)
+-        val wfiWake = RegNext(interruptSpecs.map(_.cond).orR || thirdPartyWake) init(False)
++        val wfiWake = RegNext((False :: interruptSpecs.map(_.cond).toList).orR || thirdPartyWake) init(False)
+         if(wfiGenAsWait) when(arbitration.isValid && input(ENV_CTRL) === EnvCtrlEnum.WFI){
+           inWfi := True
+           when(!wfiWake){
+--- a/src/main/scala/vexriscv/GenCoreDefault.scala	2026-12-24 20:06:26
++++ b/src/main/scala/vexriscv/GenCoreDefault.scala	2026-12-24 20:06:26
+@@ -5,7 +5,7 @@
+ import spinal.lib._
+ import spinal.lib.sim.Phase
+ import vexriscv.ip.{DataCacheConfig, InstructionCacheConfig}
+-import vexriscv.plugin.CsrAccess.WRITE_ONLY
++import vexriscv.plugin.CsrAccess.{READ_WRITE, WRITE_ONLY}
+ import vexriscv.plugin._
+ 
+ import scala.collection.mutable.ArrayBuffer
+@@ -44,7 +44,8 @@
+   outputFile : String = "VexRiscv",
+   csrPluginConfig : String = "small",
+   dBusCachedRelaxedMemoryTranslationRegister : Boolean = false,
+-  dBusCachedEarlyWaysHits : Boolean = true
++  dBusCachedEarlyWaysHits : Boolean = true,
++  clic : Boolean = false
+ )
+ 
+ object GenCoreDefault{
+@@ -87,6 +88,7 @@
+       opt[String]("prediction")    action { (v, c) => c.copy(prediction = predictionMap(v))   } text("switch between regular CSR and array like one")
+       opt[String]("outputFile")    action { (v, c) => c.copy(outputFile = v) } text("output file name")
+       opt[String]("csrPluginConfig")  action { (v, c) => c.copy(csrPluginConfig = v) } text("switch between 'small', 'all', 'linux' and 'linux-minimal' version of control and status registers configuration")
++      opt[Unit]("clic")    action { (_, c) => c.copy(clic = true, externalInterruptArray = false) } text("CLIC interrupts (smclic), instead of the external interrupt array")
+     }
+     val argConfig = parser.parse(args, ArgConfig()).get
+     val linux = argConfig.csrPluginConfig.startsWith("linux")
+@@ -226,7 +228,10 @@
+             case "linux" => CsrPluginConfig.linuxFull(mtVecInit = argConfig.machineTrapVector).copy(ebreakGen = false)
+             case "linux-minimal" => CsrPluginConfig.linuxMinimal(mtVecInit = argConfig.machineTrapVector).copy(ebreakGen = false)
+             case "secure" => CsrPluginConfig.secure(argConfig.machineTrapVector)
+-          }).copy(xtvecModeGen = argConfig.xtvecModeGen)
++          }) match {
++            case c if argConfig.clic => c.copy(clicGen = true, mtvecAccess = READ_WRITE, mcauseAccess = READ_WRITE, mscratchGen = true)
++            case c => c.copy(xtvecModeGen = argConfig.xtvecModeGen)
++          }
+         ),
+         new YamlPlugin(argConfig.outputFile.concat(".yaml"))
+       )
