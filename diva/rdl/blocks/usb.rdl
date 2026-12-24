@@ -1,0 +1,13 @@
+// The USB connector's switch (diva/blocks/usb/switch.py).
+addrmap usb_regs {
+    default regwidth = 32;
+
+    // The connector is the FPGA's, or the camera's own USB through the board's switch (then
+    // this bridge is out of reach until the button, or a restart, brings it back).
+    reg { default sw = rw; field {} boson[0:0] = 0; } Ctrl @ 0x00;
+    reg {
+        default sw = r;
+        field {} has_switch[0:0] = 0;  // [0] the board has one (r0.2 does not)
+        field {} boson[1:1] = 0;       // [1] the camera has the connector now
+    } Status @ 0x04;
+};

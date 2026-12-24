@@ -1,0 +1,48 @@
+// The Boson (diva/blocks/video/boson.py): its pins, its control UART, and counts of what its
+// video port sends.
+addrmap boson_regs {
+    default regwidth = 32;
+
+    // The camera's reset line, driven low while `reset` is set (else left to the camera).
+    // `ext_sync`: drive its external sync input with a pulse at the start of each output
+    // frame (the first 4 lines). Set it only once the camera is in slave mode: in master
+    // mode the camera drives that line itself.
+    reg {
+        default sw = rw;
+        field {} reset[0:0] = 0;
+        field {} ext_sync[1:1] = 0;
+        // Drop frames the port repeats (same core frame number, telemetry word 43). Set only
+        // with the camera's telemetry on, at the top, and TelemCtrl.rows set to match:
+        // otherwise word 43 is a picture pixel.
+        field {} drop_repeats[2:2] = 0;
+        // A second pulse at the middle of each output frame: with the camera's frame averager
+        // on, its core takes every other pulse, so it then runs at the display's rate.
+        field {} double_rate[3:3] = 0;
+    } Ctrl @ 0x00;
+    // The control UART (921600 8N1; FLIR's framed command protocol on top). A write
+    // to Tx queues a byte; a read of Rx returns the oldest byte received with
+    // `valid` set, and takes it.
+    reg { default sw = w; field {} data[8] = 0; } Tx @ 0x04;
+    reg {
+        default sw = r;
+        field {} data[8] = 0;          // [7:0]
+        field {} valid[1] = 0;         // [8]
+    } Rx @ 0x08;
+    reg {
+        default sw = r;
+        field {} tx_full[1] = 0;       // [0]
+        field {} rx_valid[1] = 0;      // [1]
+        field {} overruns[8] = 0;      // [9:2]  bytes lost, the RX FIFO full
+        field {} framing[8] = 0;       // [17:10] bytes with a bad stop bit
+    } Uart @ 0x0C;
+    reg { default sw = r; field {} frames[16] = 0; field {} overflow[16] = 0; } Status @ 0x10;
+    reg { default sw = r; field {} short[16] = 0; field {} long[16] = 0; } Errors @ 0x14;
+    // Frames the camera's port sent twice (the same core frame), dropped before capture: the
+    // port runs at 60 Hz, the core at the external sync's rate.
+    reg { default sw = r; field {} repeats[16] = 0; } Repeats @ 0x18;
+    // Whole frames from the camera whose pixels were not those of the frame before (by a 32-bit
+    // hash of them): it stands still if the camera hangs, whatever it goes on sending. And the
+    // last frame's hash (it can tear while it changes: read it twice).
+    reg { default sw = r; field {} frames[16] = 0; } Fresh @ 0x1C;
+    reg { default sw = r; field {} lo[16] = 0; field {} hi[16] = 0; } Hash @ 0x20;
+};

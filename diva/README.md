@@ -21,7 +21,7 @@ python -m pytest diva/test
 `--allow-timing-fail` keeps a bitstream that misses timing.
 
 The video PLL (x17) takes its reference from a divider set at run time
-(PixelDiv): 74.182 MHz for 720p and 1080p30 and 24 (0.09 % under), or 39.805 MHz for 800x600
+(RasterPixelDiv): 74.182 MHz for 720p and 1080p30 and 24 (0.09 % under), or 39.805 MHz for 800x600
 (0.49 % under, 60.02 Hz). Both are inside the 0.5 % that the standards allow,
 and no faster than a Boson in external sync follows. The reference is made through the I/O cells'
 4:1 gearing at 720 Mb/s, for edges in 1.39 ns steps; that reaches only a pad, so it goes out of ball D17,
@@ -120,7 +120,7 @@ breakpoints) on the system bus with the USB bridge. Memory map:
 | `0x0000_0000` | boot RAM, 8 KiB: the boot program (`diva/fw/boot`, preloaded) in 0x0000-0x0FFF, the application's `.fast` (interrupt code) 0x1000-0x17FF, stack 0x1800-0x1EFF, console 0x1F00 |
 | `0x1000_0000` | HyperRAM, 8 MiB: the application's `.data`/`.bss` (1 MiB), the overlay's two planes (2 MiB each), the three frame buffers (1 MiB each) |
 | `0x2000_0000` | SPI flash, 16 MiB, read-only, executed in place; the application at `0x200C_0000` (flash 0xC0000) |
-| `0xF000_0000` | system registers (`diva/soc/registers.rdl`; `python -m diva.sw.header` makes `regs.h`) |
+| `0xF000_0000` | the peripherals' registers (below) |
 | `0xF00F_0000` | the CPU's debug port |
 
 The boot program calibrates the HyperRAM, then jumps to the application if its header
@@ -145,7 +145,14 @@ frame's start), `blit` (the blitter's chain has finished) and `hist` (a camera f
 histogram is complete). An exception stops the application with its cause in the console and
 the LED red, for the debugger.
 
-`regs.h` (from `registers.rdl`) has for each field `_SHIFT`, `_WIDTH` and `_MASK` (the mask in
+The registers are described in SystemRDL, once. Each peripheral has a file of its own in
+`diva/rdl/blocks`, and `diva/rdl/diva.rdl` includes them all and gives each its place in the map. The gateware's CSR decoder takes its windows from there (`DiVASystem.add`), as do
+the host tools and the firmware's `regs.h` (`python -m diva.sw.header`). A register's name is its
+peripheral's and its own: `Cmp` of `timer` is `TimerCmp` to the tools, `TIMER_CMP` to the firmware.
+To add a peripheral: write its RDL, include it and give it an address in `diva.rdl`, make it (an
+`RdlPeripheral`, `diva/blocks/rdl`) and add it to the system in `diva/soc/top.py`.
+
+`regs.h` has for each field `_SHIFT`, `_WIDTH` and `_MASK` (the mask in
 place: `REG & REG_FIELD_MASK` tests it), `REG_FIELD(v)` to build a value, and `reg_field_get()`
 / `reg_field_set(v)`. Logging (`LOG(fmt, ...)`) sends a string's offset and its arguments; the
 strings stay in the ELF, and `diva.sw.console` puts them back: from the build that is

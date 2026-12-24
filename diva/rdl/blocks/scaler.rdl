@@ -1,0 +1,20 @@
+// The scaler (diva/blocks/video/scaler.py).
+addrmap scale_regs {
+    default regwidth = 32;
+
+    // The picture is drawn out_w x out_h at VideoWindow; output pixel (line) n samples the
+    // frame at start + n * step, in 16.16 fixed point (start signed). Each sample's integer
+    // part must stay within [-1, size - 1].
+    reg {
+        default sw = rw;
+        field {} out_w[11:0] = 640;
+        field {} out_h[26:16] = 512;
+    } Out @ 0x00;
+    reg { default sw = rw; field {} step[19:0] = 65536; } HStep @ 0x04;
+    reg { default sw = rw; field {} start[27:0] = 0; } HStart @ 0x08;
+    reg { default sw = rw; field {} step[19:0] = 65536; } VStep @ 0x0C;
+    reg { default sw = rw; field {} start[27:0] = 0; } VStart @ 0x10;
+    // The first source line the scaler uses (its first output line's top tap): the frame is
+    // read from there, so a picture cropped at the top (Fill) is ready in time.
+    reg { default sw = rw; field {} lines[10:0] = 0; } Skip @ 0x14;
+};

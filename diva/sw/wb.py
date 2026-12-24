@@ -115,8 +115,8 @@ def reboot(wb, bootloader=False, *, ask_s=3, back_s=20):
     c = memory_map().constants
     at = port(wb.dev)
     usb.util.dispose_resources(wb.dev)
-    ask = _ask(at, registers()["Reboot"],
-               c["REBOOT_KEY_BOOTLOADER" if bootloader else "REBOOT_KEY_REBOOT"])
+    ask = _ask(at, registers()["SysReboot"],
+               c["SYS_REBOOT_KEY_BOOTLOADER" if bootloader else "SYS_REBOOT_KEY_REBOOT"])
     start, left, back = time.monotonic(), False, None
     try:
         while back is None and (t := time.monotonic() - start) < back_s:
@@ -176,7 +176,7 @@ def main():
         reboot(bridge, args.bootloader)
     else:
         for name, addr in regs.items():
-            if name == "Reboot":
+            if name == "SysReboot":
                 continue
             print(f"{addr:#010x}  {name:8s} {bridge.read(addr):#010x}")
 

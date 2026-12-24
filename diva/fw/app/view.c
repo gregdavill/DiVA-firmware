@@ -704,13 +704,13 @@ void view_poll(void)
         uint32_t every = 3 * gfx_layout_cycles;
         if (every < 30u * CYCLES_MS)
             every = 30u * CYCLES_MS;
-        if (UPTIME - widgets_drawn >= every && gfx_ready()) {
-            widgets_drawn = UPTIME;
+        if (TIMER_UPTIME - widgets_drawn >= every && gfx_ready()) {
+            widgets_drawn = TIMER_UPTIME;
             dirty = 1;
         }
     } else if (model()->status == STATUS_DEBUG) {   /* a longer scene, slower values */
-        if (UPTIME - debug_drawn >= 250u * CYCLES_MS) {   /* right however old, unlike a deadline */
-            debug_drawn = UPTIME;
+        if (TIMER_UPTIME - debug_drawn >= 250u * CYCLES_MS) {   /* right however old, unlike a deadline */
+            debug_drawn = TIMER_UPTIME;
             dirty = 1;
         }
     /* The status panel, every frame: drawn for each frame start (the scene takes a few ms). */

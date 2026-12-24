@@ -32,7 +32,7 @@ volatile uint32_t ticks;
 
 /* The output modes: CEA-861 720p at 74.18 MHz (the lower rates by a longer front porch, so
  * one pixel clock serves all of them), and VESA 800x600 at 39.80 MHz. `div` is its
- * PixelDiv: 4896 MHz / pclk. */
+ * RasterPixelDiv: 4896 MHz / pclk. */
 struct output {
     uint16_t h[4], v[4];        /* active, front porch, sync, back porch */
     uint32_t div;
@@ -107,9 +107,9 @@ void trap(void)
         buttons_tick();
         boson_tick();
         /* Blue while the camera has the USB; else green, blinking. */
-        LEDS = LEDS_MANUAL(1) | LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
-        if ((int32_t)(UPTIME - TIMER_CMP) > (int32_t)TICK)
-            TIMER_CMP = UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
+        SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
+        if ((int32_t)(TIMER_UPTIME - TIMER_CMP) > (int32_t)TICK)
+            TIMER_CMP = TIMER_UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
     } else if (cause == 0x8000000Bu) {   /* machine external: the SoC's IrqPending */
         uint32_t p = IRQ_PENDING;
         IRQ_CLEAR = p;
@@ -120,7 +120,7 @@ void trap(void)
         __asm__ volatile ("csrr %0, mepc" : "=r"(epc));
         __asm__ volatile ("csrr %0, mtval" : "=r"(tval));
         LOG("trap: cause %u at %x (%x)", cause, epc, tval);
-        LEDS = LEDS_MANUAL(1) | LEDS_RGB(1);
+        SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(1);
         USB_CTRL = 0;
         for (;;)
             ;
@@ -135,7 +135,7 @@ static void raster_setup(void)
     RASTER_H1 = RASTER_H1_SYNC(o->h[2]) | RASTER_H1_BACK(o->h[3]) | RASTER_H1_POSITIVE(1);
     RASTER_V0 = RASTER_V0_ACTIVE(o->v[0]) | RASTER_V0_FRONT(o->v[1]);
     RASTER_V1 = RASTER_V1_SYNC(o->v[2]) | RASTER_V1_BACK(o->v[3]) | RASTER_V1_POSITIVE(1);
-    PIXEL_DIV = o->div;
+    RASTER_PIXEL_DIV = o->div;
     RASTER_COMMIT = 1;
 }
 
@@ -248,7 +248,7 @@ static int output_choose(void)
 
 /* ---- Flat field corrections ---- */
 
-/* Milliseconds from the 100 Hz tick (UPTIME wraps every 71 s; this, after 497 days). */
+/* Milliseconds from the 100 Hz tick (TIMER_UPTIME wraps every 71 s; this, after 497 days). */
 static uint32_t now_ms(void) { return ticks * 10u; }
 
 static uint32_t ffc_seen_frame, ffc_seen_ms, ffc_asked_ms, ffc_poll_ms;
@@ -388,9 +388,9 @@ static void apply_averager(void)
 /* a / b in thousandths, without a 64-bit divide: b up to 4.29 million. */
 static uint32_t milli(uint32_t a, uint32_t b) { return b ? a / b * 1000u + a % b * 1000u / b : 0; }
 
-/* The video PLL's reference is 1440 MHz / PixelDiv, and the pixel clock 17 / 5 of it. */
-uint32_t app_ref_hz(void) { return 1440000000u / pixel_div_div_get(); }
-uint32_t app_pixel_hz(void) { return 2448000000u / pixel_div_div_get() * 2; }
+/* The video PLL's reference is 1440 MHz / RasterPixelDiv, and the pixel clock 17 / 5 of it. */
+uint32_t app_ref_hz(void) { return 1440000000u / raster_pixel_div_div_get(); }
+uint32_t app_pixel_hz(void) { return 2448000000u / raster_pixel_div_div_get() * 2; }
 
 static uint32_t h_total(void)
 {
@@ -407,7 +407,7 @@ static uint32_t v_total(void)
 uint32_t app_line_hz(void) { uint32_t h = h_total(); return h ? app_pixel_hz() / h : 0; }
 uint32_t app_display_mhz(void) { return milli(app_pixel_hz(), h_total() * v_total()); }
 
-/* The output's frame rate measured: the frame interrupts of about a second against UPTIME. */
+/* The output's frame rate measured: the frame interrupts of about a second against TIMER_UPTIME. */
 static uint32_t meas_frame, meas_at, meas_mhz;
 static int meas_on;
 
@@ -506,14 +506,14 @@ int main(void)
     LOG("app: start\n");
     __asm__ volatile ("csrw mtvec, %0" :: "r"(&trap));
     USB_CTRL = 0;                        /* (the CPU alone may have been restarted) */
-    TIMER_CMP = UPTIME + TICK;
+    TIMER_CMP = TIMER_UPTIME + TICK;
     TIMER_CTRL = 1;
     __asm__ volatile ("csrs mie, %0" :: "r"(1u << 7));     /* MTIE */
     __asm__ volatile ("csrw 0xBC0, %0" :: "r"(1u));         /* VexRiscv's external mask: 0 */
     __asm__ volatile ("csrs mie, %0" :: "r"(1u << 11));    /* MEIE */
     __asm__ volatile ("csrs mstatus, %0" :: "r"(1u << 3)); /* MIE */
 
-    splash_print("DiVA gateware %08x, 60 MHz VexRiscv", GIT_REV);
+    splash_print("DiVA gateware %08x, 60 MHz VexRiscv", SYS_GIT_REV);
     board_read();
     splash_print("board: %s", board_id);
     LOG("board: %x %x, UUID %u\n", (uint32_t)board_id[0], (uint32_t)board_short()[0], board_has_uuid);
@@ -524,7 +524,7 @@ int main(void)
         splash_print("hyperram: %u KiB tested, 0 errors", HR_TEST_LENGTH / 256);
 
     /* The settings: saved ones, unless B is held at start (as the LiteX firmware did). */
-    int reset = buttons_b_get();
+    int reset = sys_buttons_b_get();
     model_load(reset);
 
     if (display_start(now_ms()))

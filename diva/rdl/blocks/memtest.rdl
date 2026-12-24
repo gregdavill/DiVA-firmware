@@ -1,0 +1,21 @@
+// The memory test (diva/blocks/memtest.py).
+addrmap memtest_regs {
+    default regwidth = 32;
+
+    // An xorshift32 sequence from Seed over Length words from word Base, written and/or read
+    // back, by an engine beside the memory's controller. Writing Ctrl with start set begins a
+    // test; Status.busy is set until it ends, then Errors counts the words that read back
+    // wrong, and First is the first of them.
+    reg {
+        default sw = w;
+        field {} start[1] = 0;    // [0]
+        field {} write[1] = 0;    // [1] write the sequence
+        field {} read[1] = 0;     // [2] read it back and compare
+    } Ctrl @ 0x00;
+    reg { default sw = rw; field {} value[21] = 0; } Base @ 0x04;
+    reg { default sw = rw; field {} value[22] = 0; } Length @ 0x08;
+    reg { default sw = rw; field {} value[32] = 1; } Seed @ 0x0C;
+    reg { default sw = r; field {} busy[1] = 0; } Status @ 0x10;
+    reg { default sw = r; field {} count[32] = 0; } Errors @ 0x14;
+    reg { default sw = r; field {} value[21] = 0; } First @ 0x18;
+};

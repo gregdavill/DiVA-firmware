@@ -1,0 +1,43 @@
+// The video pipeline (diva/blocks/video/pipeline.py, diva/sw/video.py).
+addrmap video_regs {
+    default regwidth = 32;
+
+    // Settings take a frame or so to
+    // reach their clock domains; change them with Ctrl.enable clear.
+    reg {
+        default sw = rw;
+        field {} enable[1] = 0;        // [0] capture into the frame buffers and show them
+        field {} source[1] = 0;        // [1] 0: test pattern, 1: the Boson
+        field {} pattern_mode[2] = 0;  // [3:2] 0: x/y (y[7:0] << 8 | x[7:0]), 1: ramp
+        field {} smooth[5:5] = 1;      // [5] the scaler's cubic filter (else nearest)
+        field {} bars[6:6] = 0;        // [6] colour bars around the picture (else black)
+    } Ctrl @ 0x00;
+    reg {
+        default sw = rw;
+        field {} width[10:0] = 640;    // [10:0]  the camera's frame (and the pattern's)
+        field {} height[26:16] = 512;  // [26:16]
+    } Size @ 0x04;
+    reg {
+        default sw = rw;
+        field {} x0[11:0] = 320;       // [11:0]  where the frame is drawn in the raster
+        field {} y0[27:16] = 104;      // [27:16]
+    } Window @ 0x08;
+    // The test pattern's frame period, in hr cycles (72 MHz).
+    reg { default sw = rw; field {} cycles[32] = 1200000; } PatternPeriod @ 0x0C;
+    // Palette (256 x 24, initially grey): a write sets entry `addr` to `rgb`.
+    reg {
+        default sw = w;
+        field {} rgb[24] = 0;          // [23:0] 0xRRGGBB
+        field {} addr[8] = 0;          // [31:24]
+    } Palette @ 0x10;
+    // Counters (16 bit, wrapping; synchronised from their domains, so a read can tear).
+    reg { default sw = r; field {} good[16] = 0; field {} bad[16] = 0; } Ingest @ 0x14;
+    reg { default sw = r; field {} written[16] = 0; field {} dropped[16] = 0; } Write @ 0x18;
+    reg { default sw = r; field {} frames[16] = 0; field {} abandoned[16] = 0; } Read @ 0x1C;
+    reg { default sw = r; field {} shown[16] = 0; field {} late[16] = 0; } Show @ 0x20;
+    reg { default sw = r; field {} restarts[16] = 0; } Restarts @ 0x24;
+    // Frames between the camera and the display: complete frames replaced before they were
+    // shown, and display frames that showed the last one again (none new). Both stay still
+    // while the camera's rate is locked to the display's (external sync).
+    reg { default sw = r; field {} skipped[16] = 0; field {} repeated[16] = 0; } Cadence @ 0x28;
+};

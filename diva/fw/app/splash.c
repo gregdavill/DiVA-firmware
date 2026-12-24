@@ -96,7 +96,7 @@ int splash_poll(void)
         return 1;
     }
     if (ending) {
-        uint32_t s = (end_at - UPTIME) / (1000u * CYCLES_MS) + 1;
+        uint32_t s = (end_at - TIMER_UPTIME) / (1000u * CYCLES_MS) + 1;
         if (s >= left)
             return 0;
         left = s;

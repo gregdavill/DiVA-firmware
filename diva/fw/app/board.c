@@ -12,10 +12,10 @@ static inline __attribute__((always_inline)) uint32_t spi(uint32_t out)
 {
     uint32_t in = 0;
     for (int i = 7; i >= 0; i--) {
-        uint32_t v = FLASH_ENABLE(1) | FLASH_CS(1) | FLASH_MOSI(out >> i & 1);
-        FLASH = v;
-        FLASH = v | FLASH_CLK(1);
-        in = in << 1 | (FLASH_IN & 1u);
+        uint32_t v = SPI_OUT_ENABLE(1) | SPI_OUT_CS(1) | SPI_OUT_MOSI(out >> i & 1);
+        SPI_OUT = v;
+        SPI_OUT = v | SPI_OUT_CLK(1);
+        in = in << 1 | (SPI_IN & 1u);
     }
     return in;
 }
@@ -27,10 +27,10 @@ static FAST void security_read(uint32_t reg, volatile uint8_t *b, uint32_t n)
     uint32_t mstatus;
     __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
     /* An instruction line may still be on its way from the flash: let it land. */
-    uint32_t t = UPTIME;
-    while (UPTIME - t < 6000) {}
-    FLASH = FLASH_ENABLE(1);
-    FLASH = FLASH_ENABLE(1) | FLASH_CS(1);
+    uint32_t t = TIMER_UPTIME;
+    while (TIMER_UPTIME - t < 6000) {}
+    SPI_OUT = SPI_OUT_ENABLE(1);
+    SPI_OUT = SPI_OUT_ENABLE(1) | SPI_OUT_CS(1);
     spi(READ_SECURITY);
     spi(0);
     spi(reg);
@@ -38,9 +38,9 @@ static FAST void security_read(uint32_t reg, volatile uint8_t *b, uint32_t n)
     spi(0);                                 /* a dummy byte */
     for (uint32_t i = 0; i < n; i++)
         b[i] = (uint8_t)spi(0);
-    FLASH = FLASH_ENABLE(1);
-    FLASH = 0;
-    (void)FLASH;                            /* written, before anything is fetched from it */
+    SPI_OUT = SPI_OUT_ENABLE(1);
+    SPI_OUT = 0;
+    (void)SPI_OUT;                          /* written, before anything is fetched from it */
     __asm__ volatile ("fence.i");
     __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
 }

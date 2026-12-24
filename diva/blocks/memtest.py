@@ -7,6 +7,8 @@ and to `ctrl_domain`. Set `base`, `length` (words), `seed` and the `write`/`read
 pulse `start`; `busy` stays high until it has finished, and `errors` and `first_error` (the word
 address of the first mismatch) then hold until the next start. A pass may be left out: write
 once, then read many times, to look for decay or disturbance.
+
+`MemtestRegisters` is the CPU's side of it: the registers in `memtest.rdl`, driving `ctrl`.
 """
 
 from amaranth import *
@@ -15,7 +17,9 @@ from amaranth.lib.cdc import FFSynchronizer
 from amaranth.lib.wiring import In, Out
 from amaranth_soc import wishbone
 
-__all__ = ["Memtest", "MemtestControl", "xorshift32"]
+from diva.blocks.rdl import RdlPeripheral
+
+__all__ = ["Memtest", "MemtestControl", "MemtestRegisters", "xorshift32"]
 
 
 class MemtestControl(wiring.Signature):
@@ -32,6 +36,33 @@ class MemtestControl(wiring.Signature):
             "errors":      In(32),
             "first_error": In(addr_width),
         })
+
+
+class MemtestRegisters(RdlPeripheral):
+    def __init__(self, *, addr_width):
+        super().__init__("memtest.rdl",
+                         {"ctrl": Out(MemtestControl(addr_width))})
+
+    def elaborate(self, platform):
+        m = super().elaborate(platform)
+        t, r = self.ctrl, self.regs
+        # The parameters are latched with the start, so a test runs with what was asked even if
+        # the registers are written while it is busy.
+        c = r.ctrl.f
+        start = c.start.w_stb & c.start.w_data
+        with m.If(start & ~t.busy):
+            m.d.sync += [
+                t.write.eq(c.write.w_data), t.read.eq(c.read.w_data),
+                t.base.eq(r.base.f.value.data), t.length.eq(r.length.f.value.data),
+                t.seed.eq(r.seed.f.value.data),
+            ]
+        m.d.sync += t.start.eq(start)
+        m.d.comb += [
+            r.status.f.busy.r_data.eq(t.busy | t.start),
+            r.errors.f.count.r_data.eq(t.errors),
+            r.first.f.value.r_data.eq(t.first_error),
+        ]
+        return m
 
 
 def xorshift32(x):

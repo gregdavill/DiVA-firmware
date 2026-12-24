@@ -1,0 +1,14 @@
+// The blitter (diva/blocks/video/blitter.py).
+addrmap blit_regs {
+    default regwidth = 32;
+
+    // A write here runs the descriptor chain at `addr`, a byte offset in the
+    // HyperRAM (see diva/blocks/video/blitter.py for the descriptor).
+    reg { default sw = w; field {} addr[22:0] = 0; } Head @ 0x00;
+    reg {
+        default sw = r;
+        field {} busy[0:0] = 0;
+        field {} error[1:1] = 0;       // a descriptor of the last chain was skipped
+        field {} count[31:16] = 0;     // descriptors run
+    } Status @ 0x04;
+};

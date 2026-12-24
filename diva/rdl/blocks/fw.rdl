@@ -1,0 +1,36 @@
+// The host's mailbox to the firmware: plain registers, no gateware behind them.
+addrmap fw_regs {
+    default regwidth = 32;
+
+    // Set by the host tools while they drive the video and the camera: the firmware then
+    // leaves both alone (a button press hands control back to it).
+    // `buttons`, for testing without a finger: button events for the firmware to take as its
+    // own (bit 4 A press, 5 B press, 6 A hold, 7 B hold); it clears them as it takes them.
+    reg {
+        default sw = rw;
+        field {} host[0:0] = 0;
+        field {} buttons[7:4] = 0;
+    } Ctrl @ 0x00;
+    // The host's commands to the firmware's settings (fw/app/command.c, sw/settings.py). The
+    // host writes `op` (not 0) and its arguments; the firmware carries it out, writes Reply,
+    // then clears `op` and says in `failed` whether it could not.
+    enum fw_op {
+        COUNT = 1;      // how many values `item` has (0: no such item)
+        GET = 2;        // its value
+        SET = 3;        // to `value`, applied at once; not saved
+        LABEL = 4;      // the address of its name (NUL-ended)
+        NAME = 5;       // the address of the name of `value`
+        SAVE = 6;       // keep the settings over a restart
+        DEFAULTS = 7;   // set them all to the defaults; not saved
+        FFC = 8;        // run a flat field correction
+        BOARD = 9;      // the address of the board's ID (fw/app/board.h)
+    };
+    reg {
+        default sw = rw;
+        field {} value[7:0] = 0;
+        field {} item[15:8] = 0;
+        field {} failed[16:16] = 0;
+        field { encode = fw_op; } op[31:24] = 0;
+    } Cmd @ 0x04;
+    reg { default sw = rw; field {} data[32] = 0; } Reply @ 0x08;
+};

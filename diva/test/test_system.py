@@ -1,15 +1,20 @@
 """The system bus as the USB bridge sees it: through the Wishbone CDC from `usb` (12 MHz)
 into `sync` (60 MHz)."""
 
+import gc
 import unittest
+import warnings
 
 from amaranth import *
 from amaranth.lib import wiring
 from amaranth.sim import Simulator
 
+from diva.blocks.memtest import MemtestRegisters
+from diva.blocks.rdl import RdlPeripheral
 from diva.blocks.wishbone_cdc import WishboneCDC
-from diva.soc.system import (DiVASystem, CSR_BASE, BOARD_ID, REBOOT_KEY, BOOTLOADER_KEY,
-                             HYPERRAM_BASE)
+from diva.soc.memory_map import memory_map, RDL_PATH
+from diva.soc.system import (DiVASystem, BOARD_ID, REBOOT_KEY, BOOTLOADER_KEY, HYPERRAM_BASE,
+                             HYPERRAM_SIGNATURE)
 from diva.sw.wb import registers
 
 REG = registers()
@@ -22,12 +27,21 @@ class Harness(Elaboratable):
     def __init__(self):
         self.cdc = WishboneCDC(addr_width=30, i_domain="usb", o_domain="sync")
         self.system = DiVASystem(git_rev=0x1234567, boot_image=BOOT_IMAGE)
+        # The memory test's peripheral, and the others' registers with nothing behind them.
+        self.hr_test = MemtestRegisters(addr_width=HYPERRAM_SIGNATURE.addr_width)
+        self.peripherals = {"hr_test": self.hr_test} | {
+            name: RdlPeripheral(RDL_PATH, top=p.type)
+            for name, p in self.system.missing.items() if name != "hr_test"}
+        for name, p in self.peripherals.items():
+            self.system.add(name, p)
 
     def elaborate(self, platform):
         m = Module()
         m.domains.usb = ClockDomain()
         m.submodules.cdc = self.cdc
         m.submodules.system = self.system
+        for name, p in self.peripherals.items():
+            m.submodules[name] = p
         wiring.connect(m, self.cdc.sub_bus, self.system.bus)
         return m
 
@@ -91,21 +105,21 @@ class SystemBusTest(unittest.TestCase):
 
     def test_id_and_rev(self):
         async def tb(ctx, bus):
-            self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
-            self.assertEqual(await access(ctx, bus, REG["GitRev"]), 0x1234567)
+            self.assertEqual(await access(ctx, bus, REG["SysId"]), BOARD_ID)
+            self.assertEqual(await access(ctx, bus, REG["SysGitRev"]), 0x1234567)
         self.run_sim(tb)
 
     def test_scratch(self):
         async def tb(ctx, bus):
             for value in (0xDEADBEEF, 0x00000000, 0x12345678):
-                await access(ctx, bus, REG["Scratch"], write=value)
-                self.assertEqual(await access(ctx, bus, REG["Scratch"]), value)
+                await access(ctx, bus, REG["SysScratch"], write=value)
+                self.assertEqual(await access(ctx, bus, REG["SysScratch"]), value)
         self.run_sim(tb)
 
     def test_uptime_counts(self):
         async def tb(ctx, bus):
-            a = await access(ctx, bus, REG["Uptime"])
-            b = await access(ctx, bus, REG["Uptime"])
+            a = await access(ctx, bus, REG["TimerUptime"])
+            b = await access(ctx, bus, REG["TimerUptime"])
             self.assertGreater(b, a)
         self.run_sim(tb)
 
@@ -114,37 +128,76 @@ class SystemBusTest(unittest.TestCase):
             wait = DiVASystem.TIMEOUT + 100
             self.assertEqual(await access(ctx, bus, 0x1000_0000, max_cycles=wait), 0)
             await access(ctx, bus, 0x2000_0000, write=1, max_cycles=wait)
-            self.assertEqual(await access(ctx, bus, REG["BusErrors"]), 2)
+            self.assertEqual(await access(ctx, bus, REG["SysBusErrors"]), 2)
             # The bus still works afterwards.
-            self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
+            self.assertEqual(await access(ctx, bus, REG["SysId"]), BOARD_ID)
         self.run_sim(tb)
 
     def test_reboot_keys(self):
         pulses = {"reboot": 0, "bootloader": 0}
         async def tb(ctx, bus):
-            await access(ctx, bus, REG["Reboot"], write=0x12)          # wrong key
-            await access(ctx, bus, REG["Reboot"], write=REBOOT_KEY)
-            await access(ctx, bus, REG["Reboot"], write=BOOTLOADER_KEY)
-            await access(ctx, bus, REG["Reboot"], write=BOOTLOADER_KEY)
+            await access(ctx, bus, REG["SysReboot"], write=0x12)          # wrong key
+            await access(ctx, bus, REG["SysReboot"], write=REBOOT_KEY)
+            await access(ctx, bus, REG["SysReboot"], write=BOOTLOADER_KEY)
+            await access(ctx, bus, REG["SysReboot"], write=BOOTLOADER_KEY)
         self.run_sim(tb, pulses)
         self.assertEqual(pulses, {"reboot": 1, "bootloader": 2})
 
     def test_usb_switch(self):
         async def tb(ctx, bus):
-            system = self.dut.system
-            self.assertEqual(ctx.get(system.usb_to_boson), 0)       # the FPGA's from reset
+            usb = self.dut.peripherals["usb"].regs
+            to_boson, status = usb.ctrl.f.boson.data, usb.status.f
+            self.assertEqual(ctx.get(to_boson), 0)                  # the FPGA's from reset
             self.assertEqual(await access(ctx, bus, REG["UsbStatus"]), 0)
-            ctx.set(system.usb_has_switch, 1)
+            ctx.set(status.has_switch.r_data, 1)
             await access(ctx, bus, REG["UsbCtrl"], write=1)
-            self.assertEqual(ctx.get(system.usb_to_boson), 1)
-            ctx.set(system.usb_on_boson, 1)
+            self.assertEqual(ctx.get(to_boson), 1)
+            ctx.set(status.boson.r_data, 1)
             self.assertEqual(await access(ctx, bus, REG["UsbStatus"]), 0b11)
         self.run_sim(tb)
+
+    def test_every_register_is_where_the_rdl_has_it(self):
+        """The read-write ones hold their reset values, then each a value of its own."""
+        regs = [r for r in memory_map().registers.values()
+                if r.name != "SysCpuCtrl" and all(f.readable and f.writable
+                                                  for f in r.fields.values())]
+        self.assertGreater(len(regs), 30)
+
+        def value(r, of):
+            return sum((of(f) & f.mask) << f.lsb for f in r.fields.values())
+
+        def own(r):
+            return value(r, lambda f: (r.address // 4 * 0x9E3779B1 & 0xFFFF_FFFF) >> f.lsb)
+
+        async def tb(ctx, bus):
+            for r in regs:
+                self.assertEqual(await access(ctx, bus, r.address), value(r, lambda f: f.reset),
+                                 r.name)
+            for r in regs:
+                await access(ctx, bus, r.address, write=own(r))
+            for r in regs:
+                self.assertEqual(await access(ctx, bus, r.address), own(r), r.name)
+            self.assertEqual(await access(ctx, bus, REG["SysBusErrors"]), 0)
+        self.run_sim(tb)
+
+    def test_peripherals_must_match_the_rdl(self):
+        system = DiVASystem()
+        i2c = RdlPeripheral(RDL_PATH, top="i2c_regs")
+        for name in ("spi", "nothing", "timer"):        # another's, unknown, there already
+            with self.subTest(name), self.assertRaises(ValueError):
+                system.add(name, i2c)
+        system.add("i2c", i2c)
+        self.assertNotIn("i2c", system.missing)
+        with self.assertRaisesRegex(ValueError, "not added: .*ddc"):
+            system.elaborate(None)
+        with warnings.catch_warnings(action="ignore"):      # (never used, on purpose)
+            del system, i2c
+            gc.collect()
 
     def test_leds(self):
         dut = Harness()
         async def tb(ctx):
-            await access(ctx, dut.cdc.bus, REG["Leds"], write=0b1101)   # manual, R + B
+            await access(ctx, dut.cdc.bus, REG["SysLeds"], write=0b1101)   # manual, R + B
             self.assertEqual(ctx.get(dut.system.led), 0b101)
         sim = Simulator(dut)
         sim.add_clock(1 / 60e6, domain="sync")
@@ -159,7 +212,7 @@ class SystemBusTest(unittest.TestCase):
             await access(ctx, bus, HYPERRAM_BASE + 0x40, write=0xDEADBEEF)
             await access(ctx, bus, HYPERRAM_BASE + (8 << 20) - 4, write=0x5A5A5A5A)
             self.assertEqual(await access(ctx, bus, HYPERRAM_BASE + 0x40), 0xDEADBEEF)
-            self.assertEqual(await access(ctx, bus, REG["BusErrors"]), 0)
+            self.assertEqual(await access(ctx, bus, REG["SysBusErrors"]), 0)
         self.run_sim(tb, hyperram=mem)
         self.assertEqual(mem, {0x10: 0xDEADBEEF, (2 << 20) - 1: 0x5A5A5A5A})
 
@@ -176,7 +229,7 @@ class SystemBusTest(unittest.TestCase):
     def test_timer_irq(self):
         irq = []
         async def tb(ctx, bus):
-            now = await access(ctx, bus, REG["Uptime"])
+            now = await access(ctx, bus, REG["TimerUptime"])
             await access(ctx, bus, REG["TimerCmp"], write=now + 2000)
             await access(ctx, bus, REG["TimerCtrl"], write=1)
             irq.append(ctx.get(self.dut.system.timer_irq))
@@ -208,7 +261,7 @@ class SystemBusTest(unittest.TestCase):
             ctx.set(ibus.stb, 0)
         async def tb(ctx, bus):
             for _ in range(3):
-                self.assertEqual(await access(ctx, bus, REG["Id"]), BOARD_ID)
+                self.assertEqual(await access(ctx, bus, REG["SysId"]), BOARD_ID)
         self.run_sim(tb, extra=cpu)
         self.assertEqual(got, BOOT_IMAGE)
 
@@ -217,7 +270,7 @@ class SystemBusTest(unittest.TestCase):
         seen = []
         async def engine(ctx, dut):
             # Stands in for the engine: busy for a while after each start.
-            t = dut.system.hr_test
+            t = dut.hr_test.ctrl
             while True:
                 _, _, start, write, read, base, length, seed = await ctx.tick("sync").sample(
                     t.start, t.write, t.read, t.base, t.length, t.seed)

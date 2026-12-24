@@ -1,0 +1,10 @@
+// The camera's telemetry rows (diva/blocks/video/pipeline.py).
+addrmap telem_regs {
+    default regwidth = 32;
+
+    // With the telemetry on (TELEMETRY_SETSTATE), the first `rows` rows of each frame are kept
+    // apart from the picture; their words are read through Index / Data.
+    reg { default sw = rw; field {} rows[1:0] = 0; } Ctrl @ 0x00;
+    reg { default sw = rw; field {} index[10:0] = 0; } Index @ 0x04;
+    reg { default sw = r; field {} value[15:0] = 0; } Data @ 0x08;
+};

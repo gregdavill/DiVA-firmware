@@ -1,0 +1,35 @@
+// The HyperRAM's PHY and controller (diva/blocks/hyperram).
+addrmap hr_regs {
+    default regwidth = 32;
+
+    // PHY tuning, for calibration (diva/sw/hyperram.py). These are levels: the
+    // PLL, DELAYF and CLKDIVF act on their edges, so toggle a bit to make a step.
+    reg {
+        default sw = rw;
+        field {} io_loadn[1] = 1;     // [0]  0: DQ/RWDS input delays to 0 taps
+        field {} io_move[1] = 0;      // [1]  rising edge: one 25 ps tap
+        field {} io_dir[1] = 0;       // [2]  0: more delay, 1: less
+        field {} clk_loadn[1] = 1;    // [3]  CK output delay: as io_loadn
+        field {} clk_move[1] = 0;     // [4]
+        field {} clk_dir[1] = 0;      // [5]
+        field {} slip_hr[1] = 0;      // [6]  rising edge: slip hr by one hr2x cycle
+        field {} slip_hr90[1] = 0;    // [7]  likewise hr_90 (the CK registers)
+        field {} phase_sel[2] = 0;    // [9:8] PLL output to step: 0 = hr2x_90 (CK)
+        field {} phase_dir[1] = 0;    // [10]
+        field {} phase_step[1] = 0;   // [11] each edge: one eighth of a VCO period
+        field {} phase_load[1] = 0;   // [12]
+    } Phy @ 0x00;
+    reg {
+        default sw = r;
+        field {} locked[1] = 0;       // [0] the video/HyperRAM PLL has locked (it stays set)
+        field {} lock_losses[15:8] = 0;  // dips of its LOCK since (counted, to 255)
+    } Status @ 0x04;
+    // Reads that saw no RWDS (acked with junk). Counted in `hr`: a read can tear while it changes.
+    reg { default sw = r;  field {} count[16] = 0; } Timeouts @ 0x08;
+    reg {
+        default sw = rw;
+        // [0] 1: the HyperRAM window reaches the device's registers (word address = register
+        // address: ID0 0x0, ID1 0x1, CR0 0x800, CR1 0x801; value in bits 15:0)
+        field {} reg_space[1] = 0;
+    } Ctrl @ 0x0C;
+};

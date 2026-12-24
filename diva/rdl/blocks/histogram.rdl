@@ -1,0 +1,24 @@
+// The histogram of each captured frame (diva/blocks/video/histogram.py).
+addrmap hist_regs {
+    default regwidth = 32;
+
+    // 256 bins of clamp((raw - lo) >> shift, 0, 255). Write Index, read Count; read the bins
+    // soon after Frames.frames changes (the next frame's swap reuses the bank).
+    reg {
+        default sw = rw;
+        field {} lo[16] = 0;           // [15:0]
+        field {} shift[4] = 8;         // [19:16]
+    } Ctrl @ 0x00;
+    reg { default sw = rw; field {} index[8] = 0; } Index @ 0x04;
+    reg { default sw = r; field {} count[20] = 0; } Count @ 0x08;
+    reg { default sw = r; field {} frames[16] = 0; field {} missed[16] = 0; } Frames @ 0x0C;
+    reg { default sw = r; field {} min[16] = 0; field {} max[16] = 0; } Range @ 0x10;
+    // Where Range.max is in its frame (the first pixel that has it): y * width + x. And the
+    // frame buffer the display is reading (at VIDEO_FRAME_BASE + buffer * VIDEO_FRAME_STRIDE,
+    // 16 bits a pixel, packed), to read pixels from: it is not written while it is shown.
+    reg {
+        default sw = r;
+        field {} index[18:0] = 0;
+        field {} buffer[25:24] = 0;
+    } Peak @ 0x14;
+};

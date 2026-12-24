@@ -15,12 +15,17 @@ from luna.usb2 import USBDevice
 from amaranth_soc import wishbone
 
 from diva.blocks.cpu import VexRiscv
-from diva.blocks.memtest import Memtest
+from diva.blocks.i2c import BitbangI2C
+from diva.blocks.irq import InterruptController
+from diva.blocks.memtest import Memtest, MemtestRegisters
+from diva.blocks.rdl import RdlPeripheral
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
+from diva.blocks.display.raster import RasterControl
 from diva.blocks.display.refdiv import ECP5ReferenceDivider
 from diva.blocks.reentry import BootloaderReentry, RebootTimer
+from diva.blocks.video.boson import BosonControl
 from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
@@ -45,12 +50,14 @@ class DiVASoC(Elaboratable):
     linger_delay = 0.02     # s still on the bus after a request to leave it, to answer the host
     detach_delay = 0.1      # s off the bus before reconfiguring, or giving the camera the USB
 
-    # The rasters to start with, until the firmware sets one: those at the clock PixelDiv resets to.
+    # The rasters to start with, until the firmware sets one: those at the clock RasterPixelDiv
+    # resets to.
     VIDEO_MODES = {"720p": VIDEO_720P60} | {
         name: t for name, t in VIDEO_MODES.items() if t.pixel_clock == VIDEO_720P60.pixel_clock}
 
     # The video PLL's reference is made in steps of 1 / 720 MHz (the system
-    # PLL's VCO / 2, both edges), with a period of PixelDiv half steps: pixels at x17 / 5 of it.
+    # PLL's VCO / 2, both edges), with a period of RasterPixelDiv half steps: pixels at x17 / 5
+    # of it.
     # 74.25 and 40 MHz exactly would take long patterns, whose slow jitter displays do not
     # hold, and 800x600 at 40 MHz (60.32 Hz) is faster than a Boson follows. These are within
     # 0.5 % of them and under 60.06 Hz.
@@ -97,17 +104,28 @@ class DiVASoC(Elaboratable):
 
         m.submodules.system = system = DiVASystem(git_rev=git_rev(), boot_image=self.boot_image)
 
+        def peripheral(name, p):
+            """Put a peripheral on the system bus, by its name in the memory map (diva.rdl)."""
+            m.submodules[f"{name}_regs"] = p
+            system.add(name, p)
+            return p
+
+        peripheral("fw", RdlPeripheral("fw.rdl"))
+        irq = peripheral("irq", InterruptController())
+
         # The connector is the FPGA's, until the firmware gives it to the camera.
         m.submodules.usb_switch = usb_switch = USBSwitch(
             freq=usb_hz, attach_delay=self.attach_delay, detach_delay=self.detach_delay,
             linger_delay=self.linger_delay)
+        usb_regs = peripheral("usb", RdlPeripheral("usb.rdl")).regs
         if ("usb_sw", 0) in platform.resources:         # (r0.2 has no switch)
             usb_sw = platform.request("usb_sw", 0)
             m.submodules.usb_to_boson_sync = FFSynchronizer(
-                system.usb_to_boson, usb_switch.to_boson, o_domain="usb")
-            m.submodules.usb_on_boson_sync = FFSynchronizer(~usb_switch.sel, system.usb_on_boson)
+                usb_regs.ctrl.f.boson.data, usb_switch.to_boson, o_domain="usb")
+            m.submodules.usb_on_boson_sync = FFSynchronizer(
+                ~usb_switch.sel, usb_regs.status.f.boson.r_data)
             m.d.comb += [usb_sw.sel.o.eq(usb_switch.sel), usb_sw.oe.o.eq(1),
-                         system.usb_has_switch.eq(1)]
+                         usb_regs.status.f.has_switch.r_data.eq(1)]
 
         # The CPU boots from the boot RAM (0x0); its debug port is at 0xF00F_0000.
         m.submodules.cpu = cpu = VexRiscv(reset_vector=0)
@@ -120,19 +138,21 @@ class DiVASoC(Elaboratable):
         cpu_hold = Signal()
         m.d.comb += [
             cpu.timer_irq.eq(system.timer_irq),
-            cpu.irq.eq(system.irq),
+            cpu.irq.eq(irq.irq),
             cpu.reset.eq(system.cpu_reset | cpu_hold),
         ]
 
-        # The configuration flash: XIP reads at 0x2000_0000, the FLASH register's bit-bang
+        # The configuration flash: XIP reads at 0x2000_0000, the `spi` registers' bit-bang
         # port, and the bootloader re-entry's WREN when it reboots.
         m.submodules.flash = flash = SPIFlash()
         m.submodules.flash_pins = SPIFlashPins(flash)
         wiring.connect(m, system.flash, flash.bus)
+        spi = peripheral("spi", RdlPeripheral("spiflash.rdl")).regs
+        spi_out, spi_in = getattr(spi, "out").f, getattr(spi, "in").f
         m.d.comb += [
-            flash.bb_en.eq(system.flash_bb[0]), flash.bb_cs.eq(system.flash_bb[1]),
-            flash.bb_clk.eq(system.flash_bb[2]), flash.bb_mosi.eq(system.flash_bb[3]),
-            system.flash_miso.eq(flash.bb_miso),
+            flash.bb_en.eq(spi_out.enable.data), flash.bb_cs.eq(spi_out.cs.data),
+            flash.bb_clk.eq(spi_out.clk.data), flash.bb_mosi.eq(spi_out.mosi.data),
+            spi_in.miso.r_data.eq(flash.bb_miso),
         ]
 
         bridge = VendorWishboneBridge(addr_width=30)
@@ -152,14 +172,15 @@ class DiVASoC(Elaboratable):
         # --- Video ----------------------------------------------------------------------
 
         # DVI (720p60 by default): the second PLL makes the 5x bit clock (ECLK) from a reference
-        # divided from 360 MHz by PixelDiv, at run time; the pixel stream runs in `sclk`
+        # divided from 360 MHz by RasterPixelDiv, at run time; the pixel stream runs in `sclk`
         # (ECLK / 2 = 2.5x the pixel clock).
         # `clock_ref` sorts before `hdmi`: nextpnr gives out a bank's edge clocks in the order of
         # the cells' names, and the bridge in it reaches ECLK0 only.
+        raster = peripheral("raster", RasterControl())
         m.submodules.clock_ref = ref_div = ECP5ReferenceDivider(
             platform.request("ref_loop", 0, dir="-"), clocks.ref, clocks.lock,
             freq=platform.REF_HZ, init=self.REF_DIV_720P)
-        m.d.comb += ref_div.div.eq(system.pixel_div)
+        m.d.comb += ref_div.div.eq(raster.pixel_div)
         ref_freq = platform.REF_HZ * 4 / self.REF_DIV_720P
         platform.add_clock_constraint(ref_div.out, ref_freq)
         m.submodules.hdmi = hdmi = ECP5DVITransmitter(
@@ -168,12 +189,12 @@ class DiVASoC(Elaboratable):
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
         # The raster's timing from the registers, into `sclk`: the commit toggle crosses a
         # stage behind the (held) values, so they have settled when it arrives.
-        raster_s = Signal(len(system.raster.as_value()))
+        raster_s = Signal(len(raster.params.as_value()))
         commit_d = Signal()
         commit_s = Signal()
-        m.submodules.raster_sync = FFSynchronizer(system.raster.as_value(), raster_s,
+        m.submodules.raster_sync = FFSynchronizer(raster.params.as_value(), raster_s,
                                                   o_domain="sclk")
-        m.d.sync += commit_d.eq(system.raster_commit)
+        m.d.sync += commit_d.eq(raster.commit)
         m.submodules.raster_commit_sync = FFSynchronizer(commit_d, commit_s, o_domain="sclk",
                                                          stages=3)
         m.d.comb += [hdmi.core.params.eq(raster_s), hdmi.core.commit.eq(commit_s),
@@ -182,35 +203,26 @@ class DiVASoC(Elaboratable):
         # The camera's pixel clock (27 MHz while a Boson is attached; none otherwise).
         # The camera's reset and external sync are left undriven, as the LiteX design left
         # them (driving reset low would hold the camera in reset).
-        # The I2C bus, open drain: a line is driven (low) while its output bit is 0.
-        i2c = platform.request("i2c", 0)
-        m.d.comb += [
-            i2c.scl.o.eq(0), i2c.scl.oe.eq(~system.i2c_scl_o),
-            i2c.sda.o.eq(0), i2c.sda.oe.eq(~system.i2c_sda_o),
-        ]
-        m.submodules.i2c_sync = FFSynchronizer(Cat(i2c.scl.i, i2c.sda.i),
-                                               Cat(system.i2c_scl_i, system.i2c_sda_i),
-                                               init=0b11)
-        # The HDMI connector's DDC bus, the same way (level shifted to 5 V on the board).
-        ddc = platform.request("hdmi_i2c", 0)
-        m.d.comb += [
-            ddc.scl.o.eq(0), ddc.scl.oe.eq(~system.ddc_scl_o),
-            ddc.sda.o.eq(0), ddc.sda.oe.eq(~system.ddc_sda_o),
-        ]
-        m.submodules.ddc_sync = FFSynchronizer(Cat(ddc.scl.i, ddc.sda.i),
-                                               Cat(system.ddc_scl_i, system.ddc_sda_i),
-                                               init=0b11)
+        # The board's I2C bus, and the HDMI connector's DDC (level shifted to 5 V on the board).
+        for name, resource in (("i2c", "i2c"), ("ddc", "hdmi_i2c")):
+            bus = peripheral(name, BitbangI2C())
+            pins = platform.request(resource, 0)
+            m.d.comb += [
+                pins.scl.o.eq(0), pins.scl.oe.eq(bus.scl_oe), bus.scl_i.eq(pins.scl.i),
+                pins.sda.o.eq(0), pins.sda.oe.eq(bus.sda_oe), bus.sda_i.eq(pins.sda.i),
+            ]
 
         boson = platform.request("boson", 0, dir={"reset": "-", "ext_sync": "-"})
+        cam = peripheral("boson", BosonControl(sync_hz=sync_hz))
         # The camera's reset, open drain: pulled low only while BosonCtrl.reset is set.
         m.submodules.boson_reset = boson_reset = io.Buffer("o", boson.reset)
-        m.d.comb += [boson_reset.o.eq(0), boson_reset.oe.eq(system.boson_reset)]
+        m.d.comb += [boson_reset.o.eq(0), boson_reset.oe.eq(cam.reset)]
         # External sync: a pulse over the first 4 lines of each output frame, so the camera
         # runs at the display's rate. Undriven until enabled (the camera, in master mode,
         # drives it).
         m.submodules.ext_sync = ext_sync = io.Buffer("o", boson.ext_sync)
         sync_en = Signal(2)
-        m.submodules.ext_sync_en = FFSynchronizer(system.boson_ext_sync, sync_en,
+        m.submodules.ext_sync_en = FFSynchronizer(cam.ext_sync, sync_en,
                                                   o_domain="sclk")
         pulse = Signal()
         t = hdmi.core.timing
@@ -238,8 +250,13 @@ class DiVASoC(Elaboratable):
         # Camera (or pattern) → HyperRAM frame buffers → tone map → a window in the raster,
         # over the colour bars.
         m.submodules.video = video = VideoPipeline(self.video)
+        for name, p in video.peripherals.items():       # (its submodules)
+            system.add(name, p)
+        wiring.connect(m, cam.rx, video.boson)
         m.d.comb += [
-            boson.tx.o.eq(system.boson_tx), system.boson_rx.eq(boson.rx.i),
+            boson.tx.o.eq(cam.uart_tx), cam.uart_rx.eq(boson.rx.i),
+            irq.frame.eq(video.frame_event), irq.blit.eq(video.blit_event),
+            irq.hist.eq(video.hist_event),
             video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),
             video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),
@@ -247,7 +264,6 @@ class DiVASoC(Elaboratable):
         ]
 
         m.d.comb += hdmi.core.pixels.eq(video.raster_o)
-        wiring.connect(m, system.video, video.ctrl)
 
         # --- HyperRAM -------------------------------------------------------------------
 
@@ -262,6 +278,7 @@ class DiVASoC(Elaboratable):
             platform.request("hyperram", 0, dir="-"), hr_clk)
         # The memory test shares the controller with the system bus, in `hr`.
         aw = system.hyperram.adr.shape().width
+        hr_test_regs = peripheral("hr_test", MemtestRegisters(addr_width=aw))
         m.submodules.hr_test = hr_test = Memtest(addr_width=aw, domain="hr", ctrl_domain="sync",
                                                  burst=64)
         m.submodules.hr_arbiter = hr_arbiter = DomainRenamer("hr")(
@@ -275,23 +292,28 @@ class DiVASoC(Elaboratable):
         hr_arbiter.add(video.blit_bus)
         wiring.connect(m, system.hyperram, hr_cdc.bus)
         wiring.connect(m, hr_arbiter.bus, hr_core.bus)
-        wiring.connect(m, system.hr_test, hr_test.ctrl)
+        wiring.connect(m, hr_test_regs.ctrl, hr_test.ctrl)
         wiring.connect(m, hr_core.phy, hr_phy.phy)
 
-        m.submodules.hr_reg_space_sync = FFSynchronizer(system.hr_reg_space, hr_core.reg_space,
+        hr = peripheral("hr", RdlPeripheral("hyperram.rdl")).regs
+        m.submodules.hr_reg_space_sync = FFSynchronizer(hr.ctrl.f.reg_space.data, hr_core.reg_space,
                                                         o_domain="hr")
-        ctl = system.hr_phy
+        for name, value, field in (
+                ("locked", clocks.lock, hr.status.f.locked),
+                ("lock_losses", clocks.lock_losses, hr.status.f.lock_losses),
+                ("timeouts", hr_core.timeouts, hr.timeouts.f.count)):
+            m.submodules[f"hr_{name}_sync"] = FFSynchronizer(value, field.r_data)
+        tune = hr.phy.f
         m.d.comb += [
-            hr_phy.io_delay.loadn.eq(ctl[0]), hr_phy.io_delay.move.eq(ctl[1]),
-            hr_phy.io_delay.direction.eq(ctl[2]),
-            hr_phy.clk_delay.loadn.eq(ctl[3]), hr_phy.clk_delay.move.eq(ctl[4]),
-            hr_phy.clk_delay.direction.eq(ctl[5]),
-            hr_clk.slip_hr2x.eq(ctl[6]), hr_clk.slip_hr2x90.eq(ctl[7]),
-            clocks.phase.sel.eq(ctl[8:10]), clocks.phase.dir.eq(ctl[10]),
-            clocks.phase.step.eq(ctl[11]), clocks.phase.load.eq(ctl[12]),
-            system.hr_locked.eq(clocks.lock),
-            system.hr_lock_losses.eq(clocks.lock_losses),
-            system.hr_timeouts.eq(hr_core.timeouts),
+            hr_phy.io_delay.loadn.eq(tune.io_loadn.data),
+            hr_phy.io_delay.move.eq(tune.io_move.data),
+            hr_phy.io_delay.direction.eq(tune.io_dir.data),
+            hr_phy.clk_delay.loadn.eq(tune.clk_loadn.data),
+            hr_phy.clk_delay.move.eq(tune.clk_move.data),
+            hr_phy.clk_delay.direction.eq(tune.clk_dir.data),
+            hr_clk.slip_hr2x.eq(tune.slip_hr.data), hr_clk.slip_hr2x90.eq(tune.slip_hr90.data),
+            clocks.phase.sel.eq(tune.phase_sel.data), clocks.phase.dir.eq(tune.phase_dir.data),
+            clocks.phase.step.eq(tune.phase_step.data), clocks.phase.load.eq(tune.phase_load.data),
         ]
 
         # --- Reconfiguration -----------------------------------------------------------

@@ -1,0 +1,29 @@
+// The interrupt controller (diva/blocks/irq.py).
+addrmap irq_regs {
+    default regwidth = 32;
+
+    // An event sets its bit in Pending; the CPU's external interrupt 0 is raised while a
+    // pending bit is enabled in Enable. A 1 written to Clear clears it.
+    //   frame  the display's vertical blanking has started: the frame requested, so overlay
+    //          and video settings written from here are taken at the next frame's start
+    //   blit   the blitter has finished a chain
+    //   hist   a camera frame's histogram is complete (the AGC's moment)
+    reg {
+        default sw = r;
+        field {} frame[0:0] = 0;
+        field {} blit[1:1] = 0;
+        field {} hist[2:2] = 0;
+    } Pending @ 0x00;
+    reg {
+        default sw = rw;
+        field {} frame[0:0] = 0;
+        field {} blit[1:1] = 0;
+        field {} hist[2:2] = 0;
+    } Enable @ 0x04;
+    reg {
+        default sw = w;
+        field {} frame[0:0] = 0;
+        field {} blit[1:1] = 0;
+        field {} hist[2:2] = 0;
+    } Clear @ 0x08;
+};

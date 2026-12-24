@@ -1,0 +1,34 @@
+// The system control registers (diva/soc/system.py). Id and Reboot stay where they are: the host
+// tools find them there on a board with any gateware.
+addrmap sys_regs {
+    default regwidth = 32;
+
+    // Keys for Reboot.key.
+    enum reboot_key {
+        reboot     = 0xAC { desc = "reboot into the application"; };
+        bootloader = 0xB0 { desc = "reboot and stay in the bootloader (DiVA-bootloader only)"; };
+    };
+
+    reg { default sw = r;  field {} value[32] = 0xD1FA0001; } Id @ 0x00;  // the board's ID
+    reg { default sw = r;  field {} value[32] = 0; } GitRev @ 0x04;  // build commit, 7 hex digits
+    reg { default sw = rw; field {} value[32] = 0; } Scratch @ 0x08;
+    reg {
+        default sw = rw;
+        field {} reset[1] = 0;    // [0] 1: hold the CPU in reset (e.g. to load the boot RAM)
+    } CpuCtrl @ 0x0C;
+    reg {
+        default sw = rw;
+        field {} rgb[3]   = 0;    // [2:0] R/G/B
+        field {} manual[1] = 0;   // [3]   1: the LED shows rgb; 0: the status blink
+    } Leds @ 0x10;
+    reg {
+        default sw = r;
+        field {} a[1] = 0;        // [0] top button, 1 = pressed
+        field {} b[1] = 0;        // [1] second button, 1 = pressed
+    } Buttons @ 0x14;
+    // Write 0xAC to reboot into the application, 0xB0 to reboot and stay in the bootloader
+    // (needs the DiVA-bootloader; foboot boots the application either way).
+    reg { default sw = w;  field { encode = reboot_key; } key[8] = 0; } Reboot @ 0x18;
+    // Wishbone accesses that no target acknowledged (timed out, read as 0).
+    reg { default sw = r;  field {} count[16] = 0; } BusErrors @ 0x1C;
+};

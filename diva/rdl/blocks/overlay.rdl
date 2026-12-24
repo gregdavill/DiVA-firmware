@@ -1,0 +1,35 @@
+// The overlay (diva/blocks/video/pipeline.py): an indexed plane (a byte a pixel, packed) in
+// HyperRAM, drawn through a 256-entry ARGB palette over the picture.
+addrmap overlay_regs {
+    default regwidth = 32;
+
+    // `buffer` is the plane shown, taken at the start of a frame: plane 0 is at
+    // HYPERRAM_BASE + 0x100000, plane 1 2 MiB above.
+    reg {
+        default sw = rw;
+        field {} enable[0:0] = 0;
+        field {} buffer[1:1] = 0;
+    } Ctrl @ 0x00;
+    reg {
+        default sw = rw;
+        field {} width[10:0] = 0;      // ≤ 1920
+        field {} height[26:16] = 0;
+    } Size @ 0x04;
+    reg {
+        default sw = rw;
+        field {} x0[11:0] = 0;
+        field {} y0[27:16] = 0;
+    } Pos @ 0x08;
+    // The palette: a write to PalAddr sets the entry the next PalData write
+    // goes to; each PalData write (0xAARRGGBB, alpha 255 opaque) moves it on by one.
+    reg { default sw = w; field {} addr[7:0] = 0; } PalAddr @ 0x0C;
+    reg { default sw = w; field {} argb[31:0] = 0; } PalData @ 0x10;
+    reg {
+        default sw = r;
+        field {} frames[15:0] = 0;     // frames drawn whole
+        field {} late[31:16] = 0;      // lines not ready in time (not drawn)
+    } Status @ 0x14;
+    // The overlay buffer the display took at the last frame start (Ctrl.buffer is taken
+    // there): once it is the one last written, the other is free to draw.
+    reg { default sw = r; field {} buffer[0:0] = 0; } Shown @ 0x18;
+};

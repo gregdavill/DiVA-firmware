@@ -314,7 +314,7 @@ static void run(int first)
     __asm__ volatile ("" ::: "memory");           /* the descriptors written first */
     blit_running = 1;
     gfx_blits = (uint32_t)(first + n_desc);
-    t_run = UPTIME;
+    t_run = TIMER_UPTIME;
     BLIT_HEAD = BLIT_HEAD_ADDR(hr(head));
     cur ^= 1;
     n_desc = 0;
@@ -380,7 +380,7 @@ static void flip(void)
     if (on && !overlay_ctrl_enable_get())
         OVERLAY_POS = POS_OFF;          /* the rest of this frame: nothing has been read for it */
     pos_wait = on;
-    flip_at = UPTIME;
+    flip_at = TIMER_UPTIME;
     flip_event = frame_events;
     OVERLAY_CTRL = flip_ctrl;
 }
@@ -388,10 +388,10 @@ static void flip(void)
 void gfx_irq(uint32_t pending)
 {
     if (pending & IRQ_PENDING_FRAME_MASK) {
-        frame_at = UPTIME;
+        frame_at = TIMER_UPTIME;
         frame_events++;
         /* (A flip just before this may or may not have been in time; if not, the next.) */
-        if (pos_wait && (UPTIME - flip_at > TAKEN_CYCLES
+        if (pos_wait && (TIMER_UPTIME - flip_at > TAKEN_CYCLES
                          || (OVERLAY_POS != POS_OFF
                              && overlay_shown_buffer_get() == (uint32_t)shown_plane))) {
             OVERLAY_POS = 0;
@@ -400,7 +400,7 @@ void gfx_irq(uint32_t pending)
     }
     if (pending & IRQ_PENDING_BLIT_MASK) {
         blit_running = 0;
-        gfx_blit_cycles = UPTIME - t_run;
+        gfx_blit_cycles = TIMER_UPTIME - t_run;
         if (flip_pending) {
             flip();
             flip_pending = 0;
@@ -412,7 +412,7 @@ void gfx_poll(void)
 {
     /* No frame interrupts while the picture is off (the boot screen), but the display takes the
      * overlay's planes all the same: long since, so any moment will do. */
-    if (pos_wait && UPTIME - flip_at > 100u * CYCLES_MS) {
+    if (pos_wait && TIMER_UPTIME - flip_at > 100u * CYCLES_MS) {
         OVERLAY_POS = 0;
         pos_wait = 0;
     }
@@ -447,7 +447,7 @@ void gfx_begin(void)
     while (!gfx_ready() && !time_after(end)) {}
     n_scene = 0;
     overflow = 0;
-    t_begin = UPTIME;
+    t_begin = TIMER_UPTIME;
 }
 
 static int same(const struct rect *a, const struct rect *b)
@@ -477,7 +477,7 @@ void gfx_end(void)
         LOG("gfx: more than %u blits in a scene", (uint32_t)MAX_DESC);
     /* Show it when drawn (nothing at all: the overlay off, its memory bandwidth saved). */
     int shown = n_scene != 0;
-    gfx_layout_cycles = UPTIME - t_begin;
+    gfx_layout_cycles = TIMER_UPTIME - t_begin;
     flip_ctrl = OVERLAY_CTRL_ENABLE(shown) | OVERLAY_CTRL_BUFFER(back);
     if (shown)
         shown_plane = back;

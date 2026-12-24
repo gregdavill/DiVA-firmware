@@ -43,11 +43,11 @@ def find_uuid(data):
 
 
 class Flash:
-    """The configuration flash, by its pins (the Flash and FlashIn registers)."""
+    """The configuration flash, by its pins (the SpiOut and SpiIn registers)."""
 
     def __init__(self, wb):
         r = registers()
-        self.wb, self.out, self.inp, self.cpu = wb, r["Flash"], r["FlashIn"], r["CpuCtrl"]
+        self.wb, self.out, self.inp, self.cpu = wb, r["SpiOut"], r["SpiIn"], r["SysCpuCtrl"]
 
     def __enter__(self):
         self.wb.write(self.cpu, 1)      # it runs from this flash

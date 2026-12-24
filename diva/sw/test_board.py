@@ -9,12 +9,12 @@ from diva.sw import board, wb
 
 
 class Pins:
-    """An SPI flash's security registers behind the Flash / FlashIn registers."""
+    """An SPI flash's security registers behind the SpiOut / SpiIn registers."""
 
     def __init__(self):
         r = wb.registers()
         self.out, self.inp, self.cpu, self.reboot = (r[n] for n in
-                                                     ("Flash", "FlashIn", "CpuCtrl", "Reboot"))
+                                                     ("SpiOut", "SpiIn", "SysCpuCtrl", "SysReboot"))
         self.regs = {n: bytearray(b"\xff" * 256) for n in range(4)}
         self.pins, self.bits, self.wel, self.halted, self.rebooted = 0, [], False, False, False
 

@@ -1,0 +1,36 @@
+// The display's output raster and pixel clock (diva/blocks/display/raster.py).
+addrmap raster_regs {
+    default regwidth = 32;
+
+    // The output raster (pixels and lines), changeable at run time at the pixel clock the
+    // gateware was built for: write all four, then Commit; the change is taken at the
+    // end of the frame being sent. The values here are 720p60's. Not read back from the
+    // display: the values written are those in force once taken.
+    reg {
+        default sw = rw;
+        field {} active[12:0] = 1280;
+        field {} front[28:16] = 110;
+    } H0 @ 0x00;
+    reg {
+        default sw = rw;
+        field {} sync[12:0] = 40;
+        field {} back[28:16] = 220;
+        field {} positive[31:31] = 1;  // the sync pulse's polarity
+    } H1 @ 0x04;
+    reg {
+        default sw = rw;
+        field {} active[10:0] = 720;
+        field {} front[26:16] = 5;
+    } V0 @ 0x08;
+    reg {
+        default sw = rw;
+        field {} sync[10:0] = 5;
+        field {} back[26:16] = 20;
+        field {} positive[31:31] = 1;
+    } V1 @ 0x0C;
+    reg { default sw = w; field {} commit[0:0] = 0; } Commit @ 0x10;
+    // The pixel clock (diva/blocks/display/refdiv.py): the period of the video PLL's reference,
+    // in half steps of 1 / 720 MHz; the pixel clock is 4896 MHz / div. 66: 74.182 MHz (720p,
+    // 1080p30 and 24), the fastest timing is met for; 123: 39.805 MHz (800x600).
+    reg { default sw = rw; field {} div[7:0] = 66; } PixelDiv @ 0x14;
+};

@@ -21,7 +21,7 @@ import time
 from diva.soc.system import HYPERRAM_BASE, HYPERRAM_SIZE
 from diva.sw.wb import Bridge, registers
 
-# HrPhy fields (registers.rdl).
+# HrPhy fields (rdl/blocks/hyperram.rdl).
 IO_LOADN, IO_MOVE, IO_DIR, CLK_LOADN, CLK_MOVE, CLK_DIR, SLIP_HR, SLIP_HR90 = range(8)
 PHASE_SEL, PHASE_DIR, PHASE_STEP, PHASE_LOAD = 8, 10, 11, 12
 

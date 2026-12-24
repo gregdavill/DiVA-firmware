@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include "regs.h"
 
-/* Leds: [2:0] R, G, B; [3] manual (else the status blink). */
+/* SysLeds: [2:0] R, G, B; [3] manual (else the status blink). */
 #define LED_R      1u
 #define LED_G      2u
 #define LED_B      4u

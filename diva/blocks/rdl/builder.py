@@ -10,7 +10,7 @@ the owning peripheral as `owner.regs.<snake_case_name>` (the registers) and
 
 Usage inside a `wiring.Component.__init__`::
 
-    rdl = RdlBuilder(self, Path(__file__).parent / "timer.rdl")
+    rdl = RdlBuilder(self, RDL_BLOCKS / "timer.rdl")
     self._bridge = csr.Bridge(rdl.as_memory_map())
 
 Storing register definitions in this way is intended to assist with creating a

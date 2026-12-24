@@ -39,7 +39,7 @@ void gfx_irq(uint32_t pending);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */
 void gfx_poll(void);        /* from the main loop */
 uint32_t gfx_frames(void);
-/* The same, with the time (UPTIME) of the last one. */
+/* The same, with the time (TIMER_UPTIME) of the last one. */
 uint32_t gfx_frame_time(uint32_t *at);
 extern volatile uint32_t gfx_layout_cycles;     /* the CPU's time for the last scene */
 int gfx_ready(void);        /* whether gfx_begin has nothing to wait for (up to a frame or two) */

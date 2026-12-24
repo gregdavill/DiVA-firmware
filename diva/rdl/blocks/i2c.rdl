@@ -1,0 +1,17 @@
+// A bit-banged I2C bus (diva/blocks/i2c.py).
+addrmap i2c_regs {
+    default regwidth = 32;
+
+    // Each line is driven low while its bit is 0, released (pulled up) while 1; In reads the
+    // lines.
+    reg {
+        default sw = rw;
+        field {} scl[0:0] = 1;
+        field {} sda[1:1] = 1;
+    } Out @ 0x00;
+    reg {
+        default sw = r;
+        field {} scl[0:0] = 0;
+        field {} sda[1:1] = 0;
+    } In @ 0x04;
+};

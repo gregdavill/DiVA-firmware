@@ -6,8 +6,8 @@
 
 static void wait(void)
 {
-    uint32_t t = UPTIME + HALF;
-    while ((int32_t)(UPTIME - t) < 0) {}
+    uint32_t t = TIMER_UPTIME + HALF;
+    while ((int32_t)(TIMER_UPTIME - t) < 0) {}
 }
 
 /* The board's own bus (the settings EEPROM) and the HDMI connector's DDC: their registers are

@@ -1,11 +1,16 @@
-"""DiVA's memory map, registers and constants, from `registers.rdl`: the one place they are
-written down. The gateware (system.py), the host tools and the firmware's header
-(`python -m diva.sw.header`) all take them from here.
+"""DiVA's memory map, registers and constants, from `diva/rdl/diva.rdl` and the peripherals' files it
+includes: the one place they are written down. The gateware (system.py), the host tools and the
+firmware's header (`python -m diva.sw.header`) all take them from here.
 
     from diva.soc.memory_map import memory_map
     mm = memory_map()
-    mm.blocks["hyperram"].base, mm.registers["Leds"].address, mm.registers["Leds"].fields["rgb"]
-    mm.constants["REBOOT_KEY_BOOTLOADER"]
+    mm.blocks["hyperram"].base, mm.registers["TimerCmp"].address
+    mm.registers["SysLeds"].fields["rgb"]
+    mm.peripherals["timer"].base, mm.peripherals["timer"].registers["Cmp"]
+    mm.constants["SYS_REBOOT_KEY_BOOTLOADER"]
+
+A register in `registers` is named for its peripheral's instance and itself: `Cmp` of `timer` is
+`TimerCmp`, `Base` of `hr_test` is `HrTestBase`.
 
 Constants (`constants`, the names the C header uses): `<BLOCK>_BASE` / `<BLOCK>_SIZE` for each
 block of the memory map, `<REG>_<FIELD>_RESET` for each field's reset value, and
@@ -21,7 +26,7 @@ from systemrdl.node import AddrmapNode, MemNode, RegNode
 
 __all__ = ["RDL_PATH", "memory_map", "snake"]
 
-RDL_PATH = Path(__file__).with_name("registers.rdl")
+RDL_PATH = Path(__file__).parents[1] / "rdl" / "diva.rdl"
 
 
 def snake(name):
@@ -63,8 +68,17 @@ class Block:
 
 
 @dataclass
+class Peripheral:
+    name: str             # its instance's
+    type: str             # its RDL addrmap's
+    base: int             # the byte address, in the whole memory map
+    registers: dict = field(default_factory=dict)    # name in the peripheral → Register
+
+
+@dataclass
 class MemoryMap:
     blocks: dict = field(default_factory=dict)       # name → Block
+    peripherals: dict = field(default_factory=dict)  # name → Peripheral, those of `csr`
     registers: dict = field(default_factory=dict)    # name → Register
     constants: dict = field(default_factory=dict)    # C name → value
 
@@ -81,9 +95,14 @@ def memory_map(path=RDL_PATH, top="diva"):
                                               node.is_sw_writable)
         elif isinstance(node, AddrmapNode):
             mm.blocks[node.inst_name] = Block(node.inst_name, node.absolute_address, node.size)
-            for reg in node.children(unroll=True):
-                if isinstance(reg, RegNode):
-                    mm.registers[reg.inst_name] = _register(reg)
+            for sub in node.children():
+                mm.peripherals[sub.inst_name] = p = Peripheral(
+                    sub.inst_name, sub.inst.original_def.type_name, sub.absolute_address)
+                prefix = "".join(w.capitalize() for w in sub.inst_name.split("_"))
+                for reg in sub.children(unroll=True):
+                    if isinstance(reg, RegNode):
+                        r = _register(prefix + reg.inst_name, reg)
+                        p.registers[reg.inst_name] = mm.registers[r.name] = r
     for b in mm.blocks.values():
         mm.constants[f"{b.name.upper()}_BASE"] = b.base
         mm.constants[f"{b.name.upper()}_SIZE"] = b.size
@@ -96,7 +115,7 @@ def memory_map(path=RDL_PATH, top="diva"):
     return mm
 
 
-def _register(node):
+def _register(name, node):
     fields = {}
     for f in node.fields():
         enc = f.get_property("encode")
@@ -105,6 +124,6 @@ def _register(node):
             f.get_property("reset") or 0,
             {m.name: m.value for m in enc} if enc else {},
             f.get_property("desc") or "")
-    return Register(node.inst_name, node.absolute_address, fields,
+    return Register(name, node.absolute_address, fields,
                     any(f.readable for f in fields.values()),
                     any(f.writable for f in fields.values()))

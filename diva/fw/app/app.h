@@ -21,7 +21,7 @@ extern int have_camera;
 void app_apply(uint32_t item);           /* an M_ item of the model has changed */
 /* Seconds since the camera's last flat field correction; -1 if none seen. */
 int32_t app_ffc_age_s(void);
-/* The output's clocks and rates as set: from the raster registers and PixelDiv. */
+/* The output's clocks and rates as set: from the raster registers and RasterPixelDiv. */
 uint32_t app_ref_hz(void);               /* the video PLL's reference */
 uint32_t app_pixel_hz(void);
 uint32_t app_line_hz(void);

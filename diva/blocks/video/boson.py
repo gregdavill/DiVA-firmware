@@ -19,15 +19,73 @@ camera that has stopped, whether it repeats a picture, its frame number, or send
 All of this is in `domain` (the camera clock); `width`, `height` are expected to be held
 stable (they are synchronised in from the CPU's registers), and the counters are free-running
 for the CPU to sample.
+
+`BosonControl` is the CPU's side: the registers in `boson.rdl`, with the camera's control UART
+and its reset and external sync pins, and in `rx` the counters above and `drop_repeats`
+(`BosonRxControl`, in `sync`).
 """
 
 from amaranth import *
 from amaranth.lib import wiring
 from amaranth.lib.wiring import In, Out
 
+from diva.blocks.rdl import RdlPeripheral
+from diva.blocks.uart import UART
+
 from .stream import raw_stream
 
-__all__ = ["BosonRx"]
+__all__ = ["BosonRx", "BosonControl", "BosonRxControl"]
+
+BAUD = 921600
+
+
+class BosonRxControl(wiring.Signature):
+    """A `BosonRx`'s setting and counters, synchronised, as its initiator sees them."""
+    def __init__(self):
+        super().__init__({
+            "drop_repeats": Out(1),
+            **{name: In(16) for name in ("frames", "overflow", "short", "long", "repeats",
+                                         "fresh")},
+            "hash": In(32),
+        })
+
+
+class BosonControl(RdlPeripheral):
+    def __init__(self, *, sync_hz):
+        self._sync_hz = sync_hz
+        super().__init__("boson.rdl", {
+            "uart_tx":  Out(1, init=1),
+            "uart_rx":  In(1, init=1),
+            "reset":    Out(1),
+            "ext_sync": Out(2),         # [0] drive the pulses, [1] two a frame
+            "rx":       Out(BosonRxControl()),
+        })
+
+    def elaborate(self, platform):
+        m = super().elaborate(platform)
+        r, rx = self.regs, self.rx
+        c = r.ctrl.f
+        m.d.comb += [
+            self.reset.eq(c.reset.data),
+            self.ext_sync.eq(Cat(c.ext_sync.data, c.double_rate.data)),
+            rx.drop_repeats.eq(c.drop_repeats.data),
+            r.status.f.frames.r_data.eq(rx.frames), r.status.f.overflow.r_data.eq(rx.overflow),
+            r.errors.f.short.r_data.eq(rx.short), r.errors.f.long.r_data.eq(rx.long),
+            r.repeats.f.repeats.r_data.eq(rx.repeats), r.fresh.f.frames.r_data.eq(rx.fresh),
+            Cat(r.hash.f.lo.r_data, r.hash.f.hi.r_data).eq(rx.hash),
+        ]
+
+        m.submodules.uart = uart = UART(divider=round(self._sync_hz / BAUD))
+        tx, got, us = r.tx.f, r.rx.f, r.uart.f
+        m.d.comb += [
+            self.uart_tx.eq(uart.tx), uart.rx.eq(self.uart_rx),
+            uart.tx_we.eq(tx.data.w_stb), uart.tx_data.eq(tx.data.w_data),
+            got.data.r_data.eq(uart.rx_data), got.valid.r_data.eq(uart.rx_valid),
+            uart.rx_pop.eq(got.data.r_stb & uart.rx_valid),
+            us.tx_full.r_data.eq(uart.tx_full), us.rx_valid.r_data.eq(uart.rx_valid),
+            us.overruns.r_data.eq(uart.overruns), us.framing.r_data.eq(uart.framing),
+        ]
+        return m
 
 
 class BosonRx(wiring.Component):

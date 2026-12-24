@@ -9,7 +9,7 @@ static volatile uint32_t events;
 
 void buttons_tick(void)
 {
-    uint32_t b = BUTTONS;
+    uint32_t b = SYS_BUTTONS;
     for (int i = 0; i < 2; i++) {
         if ((b >> i) & 1u) {
             if (down[i] < 0xFFFFu)

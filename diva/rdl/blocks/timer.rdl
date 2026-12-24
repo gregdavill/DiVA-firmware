@@ -1,0 +1,10 @@
+// The machine timer (diva/blocks/timer.py).
+addrmap timer_regs {
+    default regwidth = 32;
+
+    reg { default sw = r;  field {} value[32] = 0; } Uptime @ 0x00;  // sync cycles since reset
+    // The CPU's timer interrupt is pending while enabled and Uptime has reached Cmp (compared
+    // as a signed difference, so it survives the wrap).
+    reg { default sw = rw; field {} value[32] = 0; } Cmp @ 0x04;
+    reg { default sw = rw; field {} enable[1] = 0; } Ctrl @ 0x08;
+};

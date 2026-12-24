@@ -42,7 +42,7 @@ volatile uint32_t *sim_reg(uint32_t addr)
     else if (addr == HIST_FRAMES_ADDRESS) slot = HIST_FRAMES_FRAMES(hist_frames);
     else if (addr == HIST_RANGE_ADDRESS) slot = HIST_RANGE_MIN(hmin) | HIST_RANGE_MAX(hmax);
     else if (addr == HIST_CTRL_ADDRESS) slot = hist_ctrl;
-    else if (addr == UPTIME_ADDRESS) slot = uptime += 1000;
+    else if (addr == TIMER_UPTIME_ADDRESS) slot = uptime += 1000;
     else if (addr == TONE_STATUS_ADDRESS) slot = 0;
     pending = 1; pend_addr = addr;
     return &slot;

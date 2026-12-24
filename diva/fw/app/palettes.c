@@ -69,5 +69,5 @@ uint32_t palette_colour(uint32_t n, uint32_t i)
 void palette_load(uint32_t n)
 {
     for (uint32_t i = 0; i < 256; i++)
-        PALETTE = PALETTE_RGB(palette_colour(n, i)) | PALETTE_ADDR(i);
+        VIDEO_PALETTE = VIDEO_PALETTE_RGB(palette_colour(n, i)) | VIDEO_PALETTE_ADDR(i);
 }

@@ -112,7 +112,7 @@ class Video:
 
     def palette(self, colours):
         for n, (r, g, b) in enumerate(colours):
-            self.write("Palette", b | g << 8 | r << 16 | n << 24)
+            self.write("VideoPalette", b | g << 8 | r << 16 | n << 24)
 
     def histogram(self, *, lo=None, shift=None):
         """(bins, lo, shift, min, max) of the latest frame; sets the bins' range first if
@@ -209,12 +209,12 @@ def _raster_modes():
     return VIDEO_MODES
 
 
-PIXEL_DIVS = (66, 123)          # PixelDiv's: 74.182 and 39.805 MHz
+PIXEL_DIVS = (66, 123)          # RasterPixelDiv's: 74.182 and 39.805 MHz
 
 
 def pixel_div(pixel_clock):
-    """PixelDiv for a pixel clock (4896 MHz over it), and the clock it gives; None if neither is
-    within 0.5 %."""
+    """RasterPixelDiv for a pixel clock (4896 MHz over it), and the clock it gives; None if
+    neither is within 0.5 %."""
     for div in PIXEL_DIVS:
         if abs(4896e6 / div / pixel_clock - 1) < 0.005:
             return div, 4896e6 / div
@@ -260,7 +260,7 @@ def main():
         v.write("RasterH1", t.h_sync | t.h_back << 16 | int(t.h_sync_pos) << 31)
         v.write("RasterV0", t.v_active | t.v_front << 16)
         v.write("RasterV1", t.v_sync | t.v_back << 16 | int(t.v_sync_pos) << 31)
-        v.write("PixelDiv", div)
+        v.write("RasterPixelDiv", div)
         v.write("RasterCommit", 1)
         print(f"{t.name}: {t.h_total}x{t.v_total}, "
               f"{clock / (t.h_total * t.v_total):.3f} Hz at {clock / 1e6:.3f} MHz")

@@ -19,6 +19,7 @@ LDFLAGS := --gc-sections
 
 COMMON   := common/console.c common/lib.c
 HDR      := $(BUILD)/regs.h
+RDL      := $(wildcard ../rdl/*.rdl ../rdl/blocks/*.rdl)
 BOOT_SRC := boot/crt0.S boot/main.c $(COMMON)
 APP_SRC  := app/crt0.S $(wildcard app/*.c) $(COMMON)
 
@@ -82,7 +83,7 @@ settings-test: test/settings_test.c app/settings.c app/settings.h app/model.h $(
 
 .PHONY: camera-test agc-test edid-test model-test text-test i2c-test histogram-test settings-test widgets-test
 
-$(HDR): ../soc/registers.rdl ../soc/memory_map.py ../sw/header.py ../platform.py \
+$(HDR): $(RDL) ../soc/memory_map.py ../sw/header.py ../platform.py \
         ../blocks/video/pipeline.py
 	@mkdir -p $(BUILD)
 	$(PYTHON) -m diva.sw.header > $@

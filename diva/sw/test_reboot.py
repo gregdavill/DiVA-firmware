@@ -33,7 +33,8 @@ def run(monkeypatch, seen, bootloader, *, hangs=False):
         wb.reboot(SimpleNamespace(dev=dev), bootloader, ask_s=0.3, back_s=1)
     finally:
         (at, addr, value, process), = asked
-        assert (at, addr, value) == ("3-1.4", wb.registers()["Reboot"], 0xB0 if bootloader else 0xAC)
+        assert (at, addr, value) == ("3-1.4", wb.registers()["SysReboot"],
+                                     0xB0 if bootloader else 0xAC)
         assert process.poll() is not None           # nothing left running
 
 

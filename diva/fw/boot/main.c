@@ -7,7 +7,7 @@
 #include "console.h"
 #include "diva.h"
 
-/* HrPhy bits (registers.rdl). */
+/* HrPhy bits (rdl/blocks/hyperram.rdl). */
 enum {
     IO_LOADN = 1u << 0, IO_MOVE = 1u << 1, IO_DIR = 1u << 2,
     CLK_LOADN = 1u << 3, CLK_MOVE = 1u << 4, CLK_DIR = 1u << 5,
@@ -150,8 +150,8 @@ static int hyperram_search(void)
 int main(void)
 {
     console_init();
-    LEDS = LED_MANUAL | LED_B;
-    LOG("boot: DiVA %08x\n", GIT_REV);
+    SYS_LEDS = LED_MANUAL | LED_B;
+    LOG("boot: DiVA %08x\n", SYS_GIT_REV);
 
     int ok = HR_STATUS & 1;
     if (ok && HR_CAL_SETTING >= 0 && hyperram_preset()) {
@@ -165,26 +165,26 @@ int main(void)
         hyperram_centre();
     if (!ok) {
         LOG("hyperram: calibration failed\n");
-        LEDS = LED_MANUAL | LED_R;
+        SYS_LEDS = LED_MANUAL | LED_R;
         for (;;) {}
     }
     /* All of the memory (nothing is in it yet), twice, with different data. The registers
      * keep the last test's result, for
      * the application's boot screen: stop at one that fails. */
     static const uint32_t SEEDS[] = { 0x2545F491u, 0x9E3779B9u };
-    uint32_t t = UPTIME, errors = 0;
+    uint32_t t = TIMER_UPTIME, errors = 0;
     for (int i = 0; i < 2 && !errors; i++)
         errors = hw_memtest(0, HYPERRAM_SIZE / 4, SEEDS[i]);
     LOG("hyperram: %u MiB tested in %u ms, %u errors, the first at %x\n", HYPERRAM_SIZE >> 20,
-        (UPTIME - t) / 60000u, errors, errors ? HR_TEST_FIRST * 4 : 0);
+        (TIMER_UPTIME - t) / 60000u, errors, errors ? HR_TEST_FIRST * 4 : 0);
 
     const struct app_header *app = (const struct app_header *)APP_BASE;
     if (app->magic == APP_MAGIC) {
         LOG("boot: app at %08x\n", (uint32_t)app->entry);
-        LEDS = 0;
+        SYS_LEDS = 0;
         app->entry();
     }
     LOG("boot: no app; waiting for a debugger\n");
-    LEDS = LED_MANUAL | LED_B | LED_G;
+    SYS_LEDS = LED_MANUAL | LED_B | LED_G;
     for (;;) {}
 }

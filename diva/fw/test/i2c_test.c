@@ -59,7 +59,7 @@ volatile uint32_t *sim_reg(uint32_t a)
     device();
     if (a == DDC_OUT_ADDRESS) return &out;
     if (a == DDC_IN_ADDRESS) { in = (out & 1) | (uint32_t)((out >> 1 & 1) && !pull) << 1; return &in; }
-    if (a == UPTIME_ADDRESS) { uptime += 100; return &uptime; }
+    if (a == TIMER_UPTIME_ADDRESS) { uptime += 100; return &uptime; }
     return &other;
 }
 

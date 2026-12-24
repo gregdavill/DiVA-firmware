@@ -5,12 +5,12 @@
 reached as `self.regs.<name>` (snake_case of the RDL instance names), and `rdl_type` is the name
 of the RDL's addrmap.
 
-A peripheral with logic of its own subclasses it, with the RDL file beside its module and its
-other ports in `members`::
+A peripheral with logic of its own subclasses it, naming its RDL file in `diva/rdl/blocks`, with
+its other ports in `members`::
 
     class Timer(RdlPeripheral):
         def __init__(self):
-            super().__init__(Path(__file__).with_name("timer.rdl"), {"irq": Out(1)})
+            super().__init__("timer.rdl", {"irq": Out(1)})
 
         def elaborate(self, platform):
             m = super().elaborate(platform)
@@ -19,10 +19,12 @@ other ports in `members`::
 
 One with none is used as it is, its registers read and driven by the parent module::
 
-    m.submodules.usb_regs = usb = RdlPeripheral(Path(...) / "switch.rdl")
+    m.submodules.usb_regs = usb = RdlPeripheral("usb.rdl")
     to_boson = usb.regs.ctrl.f.boson.data                 # stored value of an `rw` field
     m.d.comb += usb.regs.status.f.boson.r_data.eq(...)    # read value of an `r` field
 """
+
+from pathlib import Path
 
 from amaranth import *
 from amaranth.lib import wiring
@@ -33,12 +35,16 @@ from diva.blocks.rdl.builder import RdlBuilder
 
 __all__ = ["RdlPeripheral"]
 
+RDL_BLOCKS = Path(__file__).parents[2] / "rdl" / "blocks"
+
 
 class RdlPeripheral(wiring.Component):
     def __init__(self, rdl_path, members=None, *, data_width=8, parameters=None, top=None):
-        """`members`: the component's ports besides `csr`. `top`: the addrmap to build (by its
-        definition's name), else the file's last."""
-        rdl = RdlBuilder(self, rdl_path, data_width=data_width, parameters=parameters, top=top)
+        """`rdl_path`: in `diva/rdl/blocks`, unless absolute. `members`: the component's
+        ports besides `csr`. `top`: the addrmap to build (by its definition's name), else the
+        file's last."""
+        rdl = RdlBuilder(self, RDL_BLOCKS / rdl_path, data_width=data_width,
+                         parameters=parameters, top=top)
         self.rdl_type = rdl.rdl_type
         self._bridge = csr.Bridge(rdl.as_memory_map())
         super().__init__({"csr": In(self._bridge.bus.signature.flip()), **(members or {})})

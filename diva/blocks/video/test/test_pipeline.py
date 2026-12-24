@@ -9,6 +9,7 @@ from amaranth.sim import Simulator
 
 from diva.blocks.display.timing import VideoTiming, TimingGenerator
 from diva.blocks.video.pipeline import VideoPipeline, FRAME_BASE, FRAME_STRIDE, OVERLAY_BASE
+from diva.soc.memory_map import memory_map
 
 TIMING = VideoTiming("small", 1e6, 32, 2, 2, 4, 20, 1, 1, 2)
 W, H = 8, 6
@@ -60,6 +61,41 @@ def memory(bus, mem, rng):
     return proc
 
 
+def _register(video, name):
+    """A register by its name in the memory map: its peripheral's bus, its offset, its fields."""
+    for p in memory_map().peripherals.values():
+        for r in p.registers.values():
+            if r.name == name:
+                return video.peripherals[p.name].csr, r.address - p.base, r.fields
+    raise KeyError(name)
+
+
+async def csr_write(ctx, video, name, **values):
+    """Write a register over its peripheral's CSR bus, a byte a cycle."""
+    bus, offset, fields = _register(video, name)
+    word = sum((v & fields[f].mask) << fields[f].lsb for f, v in values.items())
+    ctx.set(bus.w_stb, 1)
+    for n in range(4):
+        ctx.set(bus.addr, offset + n)
+        ctx.set(bus.w_data, word >> (8 * n) & 0xFF)
+        await ctx.tick()
+    ctx.set(bus.w_stb, 0)
+    await ctx.tick()
+
+
+async def csr_read(ctx, video, name):
+    """Read a register's fields the same way."""
+    bus, offset, fields = _register(video, name)
+    word = 0
+    ctx.set(bus.r_stb, 1)
+    for n in range(4):
+        ctx.set(bus.addr, offset + n)
+        await ctx.tick()
+        word |= ctx.get(bus.r_data) << (8 * n)
+    ctx.set(bus.r_stb, 0)
+    return {f.name: word >> f.lsb & f.mask for f in fields.values()}
+
+
 @pytest.mark.parametrize("scale", [1, 2])
 def test_pipeline(scale):
     dut = Harness()
@@ -95,83 +131,73 @@ def test_pipeline(scale):
     counts = {}
 
     async def tb(ctx):
-        c = v.ctrl
-        ctx.set(c.width, W)
-        ctx.set(c.height, H)
-        ctx.set(c.x0, X0)
-        ctx.set(c.y0, Y0)
+        async def write(name, **fields):
+            await csr_write(ctx, v, name, **fields)
+
+        async def read(name):
+            return await csr_read(ctx, v, name)
+
+        await write("VideoSize", width=W, height=H)
+        await write("VideoWindow", x0=X0, y0=Y0)
         # Whole multiples, nearest pixel: the start rounds (half a step on, less half a pixel).
         step = 65536 // scale
-        ctx.set(c.out_w, W * scale)
-        ctx.set(c.out_h, H * scale)
-        ctx.set(c.h_step, step)
-        ctx.set(c.v_step, step)
-        ctx.set(c.h_start, (step - 65536) // 2 + 32768)
-        ctx.set(c.v_start, (step - 65536) // 2 + 32768)
-        ctx.set(c.smooth, 0)
-        ctx.set(c.gain, 64)
-        ctx.set(c.hist_shift, 8)
-        ctx.set(c.frame_cycles, int(frame_s * 72e6 * 1.1))  # the camera a bit slower
-        await ctx.tick().repeat(10)
+        start = (step - 65536) // 2 + 32768
+        await write("ScaleOut", out_w=W * scale, out_h=H * scale)
+        await write("ScaleHStep", step=step)
+        await write("ScaleVStep", step=step)
+        await write("ScaleHStart", start=start)
+        await write("ScaleVStart", start=start)
+        await write("VideoCtrl", smooth=0)
+        await write("ToneRange", lo=0, gain=64)
+        await write("HistCtrl", lo=0, shift=8)
+        await write("VideoPatternPeriod",
+                    cycles=int(frame_s * 72e6 * 1.1))       # the camera a bit slower
         # A palette entry written from `sync`: row 2 drawn red.
-        ctx.set(c.pal_we, 1)
-        ctx.set(c.pal_addr, 2)
-        ctx.set(c.pal_data, 0xFF0000)
-        await ctx.tick()
-        ctx.set(c.pal_we, 0)
-        for idx, argb in OV_PALETTE.items():
-            ctx.set(c.ov_pal_we, 1)
-            ctx.set(c.ov_pal_addr, idx)
-            ctx.set(c.ov_pal_data, argb)
-            await ctx.tick()
-        ctx.set(c.ov_pal_we, 0)
-        ctx.set(c.ov_width, OW)
-        ctx.set(c.ov_height, OH)
-        ctx.set(c.ov_x0, OX0)
-        ctx.set(c.ov_y0, OY0)
-        ctx.set(c.ov_enable, 1)
-        ctx.set(c.enable, 1)
+        await write("VideoPalette", addr=2, rgb=0xFF0000)
+        await write("OverlayPalAddr", addr=min(OV_PALETTE))
+        for _, argb in sorted(OV_PALETTE.items()):          # (the address moves on by itself)
+            await write("OverlayPalData", argb=argb)
+        await write("OverlaySize", width=OW, height=OH)
+        await write("OverlayPos", x0=OX0, y0=OY0)
+        await write("OverlayCtrl", enable=1)
+        await write("VideoCtrl", smooth=0, enable=1)
         await ctx.delay(10 * frame_s)
-        for name in ("ingest_good", "ingest_bad", "written", "dropped", "read_frames",
-                     "abandoned", "shown", "late", "restarts", "hist_frames", "hist_missed",
-                     "hist_min", "hist_max", "hist_max_at", "ov_frames", "ov_late"):
-            counts[name] = ctx.get(getattr(c, name))
+        for name in ("VideoIngest", "VideoWrite", "VideoRead", "VideoShow", "VideoRestarts",
+                     "HistFrames", "HistRange", "HistPeak", "OverlayStatus"):
+            for field, value in (await read(name)).items():
+                counts[f"{name}.{field}"] = value
         # The histogram (shift 8): bin y holds the W pixels of row y.
         bins = []
         for n in range(8):
-            ctx.set(c.hist_addr, n)
+            await write("HistIndex", index=n)
             await ctx.tick().repeat(3)
-            bins.append(ctx.get(c.hist_count))
+            bins.append((await read("HistCount"))["count"])
         counts["bins"] = bins
         # A tone change (with a bank swap) is pending until the next frame's start.
-        counts["pending_before"] = ctx.get(c.tone_pending)
-        ctx.set(c.tone_swap, 1)
-        ctx.set(c.tone_commit, 1)
-        await ctx.tick()
-        ctx.set(c.tone_commit, 0)
+        counts["pending_before"] = (await read("ToneStatus"))["pending"]
+        await write("ToneCtrl", swap=1)
         await ctx.tick().repeat(8)
-        counts["pending_after"] = ctx.get(c.tone_pending)
+        counts["pending_after"] = (await read("ToneStatus"))["pending"]
         await ctx.delay(2 * frame_s)
-        counts["pending_later"] = ctx.get(c.tone_pending)
-        counts["bank"] = ctx.get(c.tone_bank)
+        counts["later"] = await read("ToneStatus")
     sim.add_testbench(tb)
     sim.run()
 
-    assert counts["ingest_bad"] == 0 and counts["dropped"] == 0
-    assert counts["written"] >= 7
-    assert counts["abandoned"] == 0 and counts["restarts"] == 0
-    assert counts["shown"] >= 7
+    assert counts["VideoIngest.bad"] == 0 and counts["VideoWrite.dropped"] == 0
+    assert counts["VideoWrite.written"] >= 7
+    assert counts["VideoRead.abandoned"] == 0 and counts["VideoRestarts.restarts"] == 0
+    assert counts["VideoShow.shown"] >= 7
     # Late lines only in the frames drawn before the first frame was written.
-    assert counts["late"] <= 3 * H * scale         # (output lines, as the scaler counts)
+    assert counts["VideoShow.late"] <= 3 * H * scale         # (output lines, as the scaler counts)
     assert all(FRAME_BASE <= a < FRAME_BASE + 3 * FRAME_STRIDE for a in mem)
-    assert counts["hist_frames"] >= 7 and counts["hist_missed"] == 0
-    assert (counts["hist_min"], counts["hist_max"]) == (0, (H - 1) << 8 | (W - 1))
-    assert counts["hist_max_at"] == W * H - 1
+    assert counts["HistFrames.frames"] >= 7 and counts["HistFrames.missed"] == 0
+    assert (counts["HistRange.min"], counts["HistRange.max"]) == (0, (H - 1) << 8 | (W - 1))
+    assert counts["HistPeak.index"] == W * H - 1
     assert counts["bins"] == [W] * H + [0] * (8 - H)
 
-    assert counts["ov_frames"] >= 8 and counts["ov_late"] <= OH
+    assert counts["OverlayStatus.frames"] >= 8 and counts["OverlayStatus.late"] <= OH
     assert (counts["pending_before"], counts["pending_after"]) == (0, 1)
-    assert (counts["pending_later"], counts["bank"]) == (0, 1)
+    assert counts["later"] == {"pending": 0, "bank": 1}
 
     def picture(x, y):
         if X0 <= x < X0 + W * scale and Y0 <= y < Y0 + H * scale:

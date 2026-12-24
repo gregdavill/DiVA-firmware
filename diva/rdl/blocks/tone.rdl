@@ -1,0 +1,27 @@
+// The tone map (`ToneMap`, diva/blocks/video/display.py).
+addrmap tone_regs {
+    default regwidth = 32;
+
+    // Range scaling: clamp((raw - lo) * gain >> 12, 0, 1023), then the tone LUT.
+    reg {
+        default sw = rw;
+        field {} lo[16] = 0;           // [15:0]
+        field {} gain[16] = 64;        // [31:16]
+    } Range @ 0x00;
+    // Tone LUT (1024 x 8, initially n >> 2): a write sets entry `addr` to `value`.
+    reg {
+        default sw = w;
+        field {} value[7:0] = 0;       // [7:0]
+        field {} addr[25:16] = 0;      // [25:16]
+    } Lut @ 0x04;
+    // The tone mapping is changed a frame at a time: Range and Lut's writes (which go
+    // to the LUT bank not in use) take effect at the next frame's start after a write here
+    // (`swap` 1: the LUT banks swap too). Status.pending is set until then: write the LUT
+    // again only once it is clear.
+    reg { default sw = w; field {} swap[0:0] = 0; } Ctrl @ 0x08;
+    reg {
+        default sw = r;
+        field {} pending[0:0] = 0;
+        field {} bank[1:1] = 0;        // the LUT bank in use
+    } Status @ 0x0C;
+};

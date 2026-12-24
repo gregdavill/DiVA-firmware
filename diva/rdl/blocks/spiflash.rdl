@@ -1,0 +1,14 @@
+// The SPI flash's bit-bang port (diva/blocks/spiflash.py).
+addrmap spi_regs {
+    default regwidth = 32;
+
+    // The XIP window reads zero while enabled.
+    reg {
+        default sw = rw;
+        field {} enable[1] = 0;   // [0] the pins follow this register
+        field {} cs[1] = 0;       // [1] 1: selected
+        field {} clk[1] = 0;      // [2]
+        field {} mosi[1] = 0;     // [3]
+    } Out @ 0x00;
+    reg { default sw = r; field {} miso[1] = 0; } In @ 0x04;
+};

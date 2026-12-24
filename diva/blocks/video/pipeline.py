@@ -1,6 +1,8 @@
 """The whole video path: camera (or pattern) → HyperRAM frame buffers → tone map → raster.
 
-Domains: `sync` (the control registers), `boson` (the camera's clock), `hr` (the memory's),
+The registers are the pipeline's own, a peripheral for each of its blocks; `peripherals` has them for the system bus.
+
+Domains: `sync` (the registers), `boson` (the camera's clock), `hr` (the memory's),
 `sclk` (the pixel stream's, 2.5× the pixel clock). Crossings: the camera's pixels through an
 async FIFO into `hr`; grey pixels through the compositor's line buffer (filled in `hr`, read
 in `sclk`, with Gray-coded line counts between); the display's frame request as a toggle
@@ -12,11 +14,13 @@ Frame buffers: three of `FRAME_STRIDE` words from `FRAME_BASE` (word addresses i
 HyperRAM), the memory's last 3 MiB; the overlay's planes, 2 MiB each (1920 x 1080), are below
 them, and the CPU's data has the first MiB.
 
-The overlay: an indexed image (a byte a pixel, `ov_width` × `ov_height` packed, the first
-pixel in a word's low byte) in one of two planes of `OVERLAY_STRIDE` words from
-`OVERLAY_BASE` (`ov_buffer` chooses, taken at the start of a frame), drawn at
-(`ov_x0`, `ov_y0`) through a 256-entry ARGB palette over the picture and the bars.
+The overlay: an indexed image (a byte a pixel, OverlaySize packed, the first pixel in a word's
+low byte) in one of two planes of `OVERLAY_STRIDE` words from `OVERLAY_BASE`
+(OverlayCtrl.buffer chooses, taken at the start of a frame), drawn at OverlayPos through a
+256-entry ARGB palette over the picture and the bars.
 """
+
+from types import SimpleNamespace
 
 from amaranth import *
 from amaranth.lib import wiring
@@ -26,8 +30,9 @@ from amaranth.lib.fifo import AsyncFIFO, SyncFIFOBuffered
 from amaranth.lib.wiring import In, Out
 
 from diva.blocks.display.timing import PixelLayout, RasterInfo
+from diva.blocks.rdl import RdlPeripheral
 
-from .boson import BosonRx
+from .boson import BosonRx, BosonRxControl
 from .scaler import ScaledCompositor
 from .display import ToneMap, Compositor
 from .histogram import Histogram
@@ -35,9 +40,8 @@ from .blitter import Blitter
 from .framebuffer import BufferManager, FrameWriter, FrameReader, Unpack, _bus
 from .monitor import FrameMonitor
 from .pattern import RawPattern
-from .stream import RawPixel, GreyPixel
 
-__all__ = ["VideoControl", "VideoPipeline", "FRAME_BASE", "FRAME_STRIDE", "OVERLAY_BASE",
+__all__ = ["VideoPipeline", "FRAME_BASE", "FRAME_STRIDE", "OVERLAY_BASE",
            "OVERLAY_STRIDE", "OVERLAY_MAX_WIDTH"]
 
 FRAME_BASE = 0x140000
@@ -49,58 +53,34 @@ OVERLAY_MAX_PIXELS = 1920 * 1080
 BURST = 128   # the controller's longest (tCSM); bursts are watermarked at this
 MAX_PIXELS = 640 * 512
 
-_SETTINGS = {
-    "enable": 1, "source": 1, "pattern_mode": 2, "bars": 1,
-    "out_w": 12, "out_h": 11, "h_start": 28, "h_step": 20, "v_start": 28, "v_step": 20,
-    "smooth": 1, "skip_lines": 11,
-    "width": 11, "height": 11, "x0": 12, "y0": 12,
-    "frame_cycles": 32, "lo": 16, "gain": 16,
-    "lut_we": 1, "lut_addr": 10, "lut_data": 8, "tone_commit": 1, "tone_swap": 1,
-    "pal_we": 1, "pal_addr": 8, "pal_data": 24,
-    "hist_lo": 16, "hist_shift": 4, "hist_addr": 8,
-    "ov_enable": 1, "ov_buffer": 1, "ov_width": 11, "ov_height": 11, "ov_x0": 12, "ov_y0": 12,
-    "ov_pal_we": 1, "ov_pal_addr": 8, "ov_pal_data": 32,
-    "blit_start": 1, "blit_head": 23,
-    "telem_rows": 2, "telem_addr": 11, "drop_repeats": 1,
+# The peripherals the pipeline has registers for: name in diva.rdl → RDL file.
+_REGISTERS = {
+    "video":   "video.rdl",
+    "scale":   "scaler.rdl",
+    "tone":    "tone.rdl",
+    "hist":    "histogram.rdl",
+    "overlay": "overlay.rdl",
+    "blit":    "blitter.rdl",
+    "telem":   "telemetry.rdl",
 }
-_COUNTERS = [
-    "ingest_good", "ingest_bad", "written", "dropped", "read_frames", "abandoned",
-    "shown", "late", "restarts", "boson_frames", "boson_overflow", "boson_short",
-    "boson_long", "hist_frames", "hist_missed", "hist_min", "hist_max",
-    "ov_frames", "ov_late", "blit_count", "skipped", "repeated", "port_repeats",
-    "boson_fresh", "boson_hash_lo", "boson_hash_hi",
-]
-
-
-class VideoControl(wiring.Signature):
-    """From the register file's side: settings out, counters in. `lut_we` / `pal_we` are
-    one-cycle write strobes (in `sync`) for the tone and palette LUTs."""
-    def __init__(self):
-        members = {name: Out(width) for name, width in _SETTINGS.items()}
-        members.update({name: In(16) for name in _COUNTERS})
-        members["hist_count"] = In(Histogram.COUNT_BITS)    # in `sync`, from hist_addr
-        members["hist_max_at"] = In(Histogram.INDEX_BITS)
-        members["frame_shown"] = In(2)      # the frame buffer the display is reading
-        members["tone_pending"] = In(1)
-        members["tone_bank"] = In(1)
-        # Events, a pulse each in `sync`: the display's vertical blanking starts (the frame
-        # requests: settings written after it are taken at the next); the blitter's chain has
-        # finished; a camera frame's histogram is complete.
-        members["frame_event"] = In(1)
-        members["blit_event"] = In(1)
-        members["hist_event"] = In(1)
-        members["blit_busy"] = In(1)
-        members["blit_error"] = In(1)
-        members["telem_data"] = In(16)   # in `sync`, from telem_addr (a cycle behind)
-        members["ov_shown"] = In(1)      # the overlay buffer the reader took last
-        super().__init__(members)
 
 
 class VideoPipeline(wiring.Component):
+    """`peripherals`: its register blocks, in `sync` (name in the RDL → RdlPeripheral), for the
+    system's CSR decoder.
+
+    The events are pulses in `sync`: `frame_event`, the display's vertical blanking starts (the
+    frame requests: settings written after it are taken at the next); `blit_event`, the
+    blitter's chain has finished; `hist_event`, a camera frame's histogram is complete.
+    """
     def __init__(self, timing):
         self.timing = timing
+        self.peripherals = {name: RdlPeripheral(file) for name, file in _REGISTERS.items()}
         super().__init__({
-            "ctrl":       In(VideoControl()),
+            "boson":      In(BosonRxControl()),
+            "frame_event": Out(1),
+            "blit_event": Out(1),
+            "hist_event": Out(1),
             "write_bus":  Out(_bus(21)),
             "read_bus":   Out(_bus(21)),
             "overlay_bus": Out(_bus(21)),
@@ -120,7 +100,11 @@ class VideoPipeline(wiring.Component):
 
     def elaborate(self, platform):
         m = Module()
-        c = self.ctrl
+        for name, peripheral in self.peripherals.items():
+            m.submodules[f"{name}_regs"] = peripheral
+        r = SimpleNamespace(**{name: p.regs for name, p in self.peripherals.items()})
+        vc, size, window = r.video.ctrl.f, r.video.size.f, r.video.window.f
+        ov_ctrl, ov_size, ov_pos = r.overlay.ctrl.f, r.overlay.size.f, r.overlay.pos.f
 
         def sync_to(domain, value, name):
             out = Signal.like(value, name=f"{name}_{domain}")
@@ -128,32 +112,39 @@ class VideoPipeline(wiring.Component):
             return out
 
         total = Signal(range(MAX_PIXELS + 1))
-        m.d.sync += total.eq(c.width * c.height)
+        m.d.sync += total.eq(size.width.data * size.height.data)
         # The display reads from line `skip_lines` on (the lines above it are cropped off).
+        skip_lines = Mux(r.scale.skip.f.lines.data < size.height.data, r.scale.skip.f.lines.data, 0)
         skipped = Signal(range(MAX_PIXELS + 1))
         skip = Signal(range(MAX_PIXELS + 1))
-        m.d.sync += [skipped.eq(Mux(c.skip_lines < c.height, c.skip_lines, 0) * c.width),
-                     skip.eq(skipped)]
-        hr = {n: sync_to("hr", v, n) for n, v in (
-            ("enable", c.enable), ("source", c.source), ("mode", c.pattern_mode),
-            ("width", c.width), ("height", c.height), ("total", total), ("skip", skip),
-            ("frame_cycles", c.frame_cycles), ("lo", c.lo), ("gain", c.gain),
-            ("hist_lo", c.hist_lo), ("hist_shift", c.hist_shift))}
-        cam = {n: sync_to("boson", v, n) for n, v in (("width", c.width), ("height", c.height),
-                                                     ("telem_rows", c.telem_rows),
-                                                     ("drop_repeats", c.drop_repeats))}
-        px = {n: sync_to("sclk", v, n) for n, v in (
-            ("enable", c.enable), ("width", c.width), ("height", c.height),
-            ("x0", c.x0), ("y0", c.y0), ("bars", c.bars),
-            ("out_w", c.out_w), ("out_h", c.out_h), ("h_start", c.h_start),
-            ("h_step", c.h_step), ("smooth", c.smooth),
-            ("ov_enable", c.ov_enable), ("ov_width", c.ov_width), ("ov_height", c.ov_height),
-            ("ov_x0", c.ov_x0), ("ov_y0", c.ov_y0))}
+        m.d.sync += [skipped.eq(skip_lines * size.width.data), skip.eq(skipped)]
         ov_total = Signal(range(OVERLAY_MAX_PIXELS + 1))
-        m.d.sync += ov_total.eq(c.ov_width * c.ov_height)
-        hr.update({n: sync_to("hr", v, n) for n, v in (
-            ("ov_enable", c.ov_enable), ("ov_buffer", c.ov_buffer), ("ov_width", c.ov_width),
-            ("ov_height", c.ov_height), ("ov_total", ov_total))})
+        m.d.sync += ov_total.eq(ov_size.width.data * ov_size.height.data)
+        hr = {n: sync_to("hr", v, n) for n, v in (
+            ("enable", vc.enable.data), ("source", vc.source.data), ("mode", vc.pattern_mode.data),
+            ("smooth", vc.smooth.data),
+            ("width", size.width.data), ("height", size.height.data),
+            ("total", total), ("skip", skip), ("skip_lines", skip_lines),
+            ("frame_cycles", r.video.pattern_period.f.cycles.data),
+            ("lo", r.tone.range.f.lo.data), ("gain", r.tone.range.f.gain.data),
+            ("hist_lo", r.hist.ctrl.f.lo.data), ("hist_shift", r.hist.ctrl.f.shift.data),
+            ("out_h", r.scale.out.f.out_h.data),
+            ("v_start", r.scale.v_start.f.start.data), ("v_step", r.scale.v_step.f.step.data),
+            ("ov_enable", ov_ctrl.enable.data), ("ov_buffer", ov_ctrl.buffer.data),
+            ("ov_width", ov_size.width.data), ("ov_height", ov_size.height.data),
+            ("ov_total", ov_total))}
+        cam = {n: sync_to("boson", v, n) for n, v in (
+            ("width", size.width.data), ("height", size.height.data),
+            ("telem_rows", r.telem.ctrl.f.rows.data), ("drop_repeats", self.boson.drop_repeats))}
+        px = {n: sync_to("sclk", v, n) for n, v in (
+            ("enable", vc.enable.data), ("bars", vc.bars.data), ("smooth", vc.smooth.data),
+            ("width", size.width.data), ("height", size.height.data),
+            ("x0", window.x0.data), ("y0", window.y0.data),
+            ("out_w", r.scale.out.f.out_w.data), ("out_h", r.scale.out.f.out_h.data),
+            ("h_start", r.scale.h_start.f.start.data), ("h_step", r.scale.h_step.f.step.data),
+            ("ov_enable", ov_ctrl.enable.data),
+            ("ov_width", ov_size.width.data), ("ov_height", ov_size.height.data),
+            ("ov_x0", ov_pos.x0.data), ("ov_y0", ov_pos.y0.data))}
 
         # --- Sources -------------------------------------------------------------------
         m.submodules.boson = boson = DomainRenamer("boson")(BosonRx(max_pixels=MAX_PIXELS))
@@ -167,8 +158,8 @@ class VideoPipeline(wiring.Component):
         tw = telem.write_port(domain="boson")
         tr = telem.read_port(domain="sync")
         m.d.comb += [tw.en.eq(boson.telem_we), tw.addr.eq(boson.telem_addr),
-                     tw.data.eq(boson.telem_data), tr.addr.eq(c.telem_addr),
-                     c.telem_data.eq(tr.data)]
+                     tw.data.eq(boson.telem_data), tr.addr.eq(r.telem.index.f.index.data),
+                     r.telem.data.f.value.r_data.eq(tr.data)]
         m.submodules.cam_fifo = cam_fifo = AsyncFIFO(width=18, depth=512,
                                                      w_domain="boson", r_domain="hr")
         m.d.comb += [cam_fifo.w_en.eq(boson.o.valid), cam_fifo.w_data.eq(boson.o.payload),
@@ -206,7 +197,8 @@ class VideoPipeline(wiring.Component):
             hist.valid.eq(wi.valid & wi.ready), hist.value.eq(wi.payload.value),
             hist.first.eq(wi.payload.first), hist.last.eq(wi.payload.last),
             hist.lo.eq(hr["hist_lo"]), hist.shift.eq(hr["hist_shift"]),
-            hist.cpu_addr.eq(c.hist_addr), c.hist_count.eq(hist.cpu_count),
+            hist.cpu_addr.eq(r.hist.index.f.index.data),
+            r.hist.count.f.count.r_data.eq(hist.cpu_count),
         ]
 
         # --- Out of them ---------------------------------------------------------------
@@ -234,9 +226,11 @@ class VideoPipeline(wiring.Component):
             tone.i.valid.eq(unpack.o.valid), tone.i.payload.eq(unpack.o.payload),
             unpack.o.ready.eq(tone.i.ready),
             tone.lo.eq(hr["lo"]), tone.gain.eq(hr["gain"]),
-            tone.lut_we.eq(c.lut_we), tone.lut_addr.eq(c.lut_addr), tone.lut_data.eq(c.lut_data),
-            tone.commit.eq(c.tone_commit), tone.swap.eq(c.tone_swap),
-            c.tone_pending.eq(tone.pending), c.tone_bank.eq(tone.bank),
+            tone.lut_we.eq(r.tone.lut.f.value.w_stb), tone.lut_addr.eq(r.tone.lut.f.addr.w_data),
+            tone.lut_data.eq(r.tone.lut.f.value.w_data),
+            tone.commit.eq(r.tone.ctrl.f.swap.w_stb), tone.swap.eq(r.tone.ctrl.f.swap.w_data),
+            r.tone.status.f.pending.r_data.eq(tone.pending),
+            r.tone.status.f.bank.r_data.eq(tone.bank),
             grey.w_en.eq(tone.o_valid), grey.w_data.eq(tone.o_data),
             tone.space.eq(grey.depth - grey.level),
         ]
@@ -245,10 +239,6 @@ class VideoPipeline(wiring.Component):
         m.submodules.compositor = comp = DomainRenamer({"sync": "sclk", "cpu": "sync",
                                                         "fill": "hr"})(
             ScaledCompositor(self.timing, palette_domain="cpu", fill_domain="fill"))
-        hr.update({n: sync_to("hr", v, n) for n, v in (
-            ("out_h", c.out_h), ("v_start", c.v_start), ("v_step", c.v_step),
-            ("smooth", c.smooth),
-            ("skip_lines", Mux(c.skip_lines < c.height, c.skip_lines, 0)))})
         m.d.comb += [
             comp.g.valid.eq(grey.r_rdy), comp.g.payload.eq(grey.r_data),
             grey.r_en.eq(comp.g.ready),
@@ -266,7 +256,9 @@ class VideoPipeline(wiring.Component):
             comp.fill_first.eq(hr["skip_lines"]),
             comp.v_step.eq(hr["v_step"]), comp.fill_smooth.eq(hr["smooth"]),
             comp.fill_start.eq(reader.request),
-            comp.pal_we.eq(c.pal_we), comp.pal_addr.eq(c.pal_addr), comp.pal_data.eq(c.pal_data),
+            comp.pal_we.eq(r.video.palette.f.rgb.w_stb),
+            comp.pal_addr.eq(r.video.palette.f.addr.w_data),
+            comp.pal_data.eq(r.video.palette.f.rgb.w_data),
         ]
         # The frame request, sclk → hr, as a toggle.
         req_toggle = Signal()
@@ -301,6 +293,12 @@ class VideoPipeline(wiring.Component):
             ov_fifo.w_en.eq(ov_unpack.o.valid), ov_fifo.w_data.eq(ov_unpack.o.payload.as_value()),
             ov_unpack.o.ready.eq(ov_fifo.w_rdy),
         ]
+        # The palette's entry: set by PalAddr, on by one each PalData.
+        pal_addr = Signal(8)
+        with m.If(r.overlay.pal_addr.f.addr.w_stb):
+            m.d.sync += pal_addr.eq(r.overlay.pal_addr.f.addr.w_data)
+        with m.Elif(r.overlay.pal_data.f.argb.w_stb):
+            m.d.sync += pal_addr.eq(pal_addr + 1)
         m.submodules.overlay = ov = DomainRenamer({"sync": "sclk", "cpu": "sync",
                                                    "fill": "hr"})(
             Compositor(self.timing, palette_domain="cpu", fill_domain="fill",
@@ -313,8 +311,8 @@ class VideoPipeline(wiring.Component):
             ov.height.eq(px["ov_height"]), ov.x0.eq(px["ov_x0"]), ov.y0.eq(px["ov_y0"]),
             ov.fill_width.eq(hr["ov_width"]), ov.fill_height.eq(hr["ov_height"]),
             ov.fill_start.eq(ov_reader.request),
-            ov.pal_we.eq(c.ov_pal_we), ov.pal_addr.eq(c.ov_pal_addr),
-            ov.pal_data.eq(c.ov_pal_data),
+            ov.pal_we.eq(r.overlay.pal_data.f.argb.w_stb), ov.pal_addr.eq(pal_addr),
+            ov.pal_data.eq(r.overlay.pal_data.f.argb.w_data),
         ]
         ov_toggle = Signal()
         with m.If(ov.request):
@@ -329,7 +327,7 @@ class VideoPipeline(wiring.Component):
         m.submodules.blitter = blit = DomainRenamer("hr")(Blitter(addr_width=21, burst=BURST))
         wiring.connect(m, wiring.flipped(self.blit_bus), blit.bus)
         start_t = Signal()
-        with m.If(c.blit_start):
+        with m.If(r.blit.head.f.addr.w_stb):
             m.d.sync += start_t.eq(~start_t)
         start_hr = Signal()
         m.submodules.sync_blit_start = FFSynchronizer(start_t, start_hr, o_domain="hr",
@@ -337,10 +335,7 @@ class VideoPipeline(wiring.Component):
         start_prev = Signal()
         m.d.hr += start_prev.eq(start_hr)
         m.d.comb += [blit.start.eq(start_hr ^ start_prev),
-                     blit.head.eq(sync_to("hr", c.blit_head, "blit_head"))]
-        m.d.comb += [c.ov_shown.eq(sync_to("sync", ov_reader.current[0], "ov_shown")),
-                     c.blit_busy.eq(sync_to("sync", blit.busy, "blit_busy")),
-                     c.blit_error.eq(sync_to("sync", blit.error, "blit_error"))]
+                     blit.head.eq(sync_to("hr", r.blit.head.f.addr.w_data, "blit_head"))]
 
         # The events: toggles (or a counter's lowest bit) to pulses in `sync`.
         done_t = Signal()
@@ -350,24 +345,35 @@ class VideoPipeline(wiring.Component):
             t = sync_to("sync", toggle, f"{name}_event")
             prev = Signal(name=f"{name}_event_prev")
             m.d.sync += prev.eq(t)
-            m.d.comb += getattr(c, f"{name}_event").eq(t ^ prev)
+            m.d.comb += getattr(self, f"{name}_event").eq(t ^ prev)
 
         # --- Counters back to `sync` --------------------------------------------------------
-        for name, value in (
-                ("ingest_good", ingest.good), ("ingest_bad", ingest.bad),
-                ("written", writer.written), ("dropped", writer.dropped),
-                ("read_frames", reader.frames), ("abandoned", reader.abandoned),
-                ("shown", comp.frames), ("late", comp.late), ("restarts", comp.restarts),
-                ("boson_frames", boson.frames), ("boson_overflow", boson.overflow),
-                ("boson_short", boson.short), ("boson_long", boson.long),
-                ("hist_frames", hist.frames), ("hist_missed", hist.missed),
-                ("hist_min", hist.min), ("hist_max", hist.max),
-                ("hist_max_at", hist.max_at), ("frame_shown", reader.current),
-                ("ov_frames", ov.frames), ("ov_late", ov.late), ("blit_count", blit.count),
-                ("skipped", manager.skipped), ("repeated", manager.repeated),
-                ("port_repeats", boson.repeats),
-                ("boson_fresh", boson.fresh), ("boson_hash_lo", boson.hash[:16]),
-                ("boson_hash_hi", boson.hash[16:])):
-            m.submodules[f"sync_{name}"] = FFSynchronizer(value, getattr(c, name),
-                                                          o_domain="sync")
+        for name, field, value in (
+                ("ingest_good", r.video.ingest.f.good, ingest.good),
+                ("ingest_bad", r.video.ingest.f.bad, ingest.bad),
+                ("written", r.video.write.f.written, writer.written),
+                ("dropped", r.video.write.f.dropped, writer.dropped),
+                ("read_frames", r.video.read.f.frames, reader.frames),
+                ("abandoned", r.video.read.f.abandoned, reader.abandoned),
+                ("shown", r.video.show.f.shown, comp.frames),
+                ("late", r.video.show.f.late, comp.late),
+                ("restarts", r.video.restarts.f.restarts, comp.restarts),
+                ("skipped", r.video.cadence.f.skipped, manager.skipped),
+                ("repeated", r.video.cadence.f.repeated, manager.repeated),
+                ("hist_frames", r.hist.frames.f.frames, hist.frames),
+                ("hist_missed", r.hist.frames.f.missed, hist.missed),
+                ("hist_min", r.hist.range.f.min, hist.min),
+                ("hist_max", r.hist.range.f.max, hist.max),
+                ("hist_max_at", r.hist.peak.f.index, hist.max_at),
+                ("frame_shown", r.hist.peak.f.buffer, reader.current),
+                ("ov_frames", r.overlay.status.f.frames, ov.frames),
+                ("ov_late", r.overlay.status.f.late, ov.late),
+                ("ov_shown", r.overlay.shown.f.buffer, ov_reader.current[0]),
+                ("blit_busy", r.blit.status.f.busy, blit.busy),
+                ("blit_error", r.blit.status.f.error, blit.error),
+                ("blit_count", r.blit.status.f.count, blit.count)):
+            m.submodules[f"sync_{name}"] = FFSynchronizer(value, field.r_data, o_domain="sync")
+        for name in ("frames", "overflow", "short", "long", "repeats", "fresh", "hash"):
+            m.submodules[f"sync_boson_{name}"] = FFSynchronizer(
+                getattr(boson, name), getattr(self.boson, name), o_domain="sync")
         return m

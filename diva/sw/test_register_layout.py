@@ -18,7 +18,7 @@ EXPECTED = {
     "VideoWindow": {"x0": (11, 0), "y0": (27, 16)},
     "ToneRange": {"lo": (15, 0), "gain": (31, 16)},
     "ToneLut": {"value": (7, 0), "addr": (25, 16)},
-    "Palette": {"rgb": (23, 0), "addr": (31, 24)},
+    "VideoPalette": {"rgb": (23, 0), "addr": (31, 24)},
     "HistCtrl": {"lo": (15, 0), "shift": (19, 16)},
     "UsbCtrl": {"boson": (0, 0)},
     "UsbStatus": {"has_switch": (0, 0), "boson": (1, 1)},
@@ -38,6 +38,20 @@ def test_layouts():
         assert regs[name] == fields, name
 
 
+def test_fixed_addresses():
+    """The tools find these on a board whatever its gateware, to identify and update it."""
+    regs = memory_map().registers
+    assert (regs["SysId"].address, regs["SysReboot"].address) == (0xF000_0000, 0xF000_0018)
+
+
+def test_names():
+    """A register's name in the whole map is its peripheral's with its own."""
+    mm = memory_map()
+    assert mm.registers["HrTestBase"] is mm.peripherals["hr_test"].registers["Base"]
+    assert (mm.registers["DdcOut"].address - mm.registers["I2cOut"].address
+            == mm.peripherals["ddc"].base - mm.peripherals["i2c"].base)
+
+
 def test_memory_map():
     """The constants the gateware, the tools and the firmware take from the RDL."""
     c = memory_map().constants
@@ -45,5 +59,5 @@ def test_memory_map():
     assert (c["HYPERRAM_BASE"], c["HYPERRAM_SIZE"]) == (0x1000_0000, 8 << 20)
     assert (c["FLASH_BASE"], c["FLASH_SIZE"]) == (0x2000_0000, 16 << 20)
     assert (c["CSR_BASE"], c["DEBUG_BASE"], c["DEBUG_SIZE"]) == (0xF000_0000, 0xF00F_0000, 256)
-    assert c["ID_VALUE_RESET"] == 0xD1FA0001
-    assert (c["REBOOT_KEY_REBOOT"], c["REBOOT_KEY_BOOTLOADER"]) == (0xAC, 0xB0)
+    assert c["SYS_ID_VALUE_RESET"] == 0xD1FA0001
+    assert (c["SYS_REBOOT_KEY_REBOOT"], c["SYS_REBOOT_KEY_BOOTLOADER"]) == (0xAC, 0xB0)
