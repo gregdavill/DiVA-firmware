@@ -23,7 +23,7 @@ from amaranth_soc.memory import MemoryMap
 from diva.blocks.display.timing import RasterParams
 from diva.blocks.memtest import MemtestControl
 from diva.blocks.ram import WishboneRAM
-from diva.blocks.rdl import RdlRegisters
+from diva.blocks.rdl import RdlPeripheral
 from diva.blocks.video.pipeline import VideoControl
 from diva.blocks.uart import UART
 from diva.platform import DiVAR0_3Platform
@@ -138,10 +138,9 @@ class DiVASystem(wiring.Component):
         # An 8-bit CSR bus, so the Wishbone side of the bridge has byte granularity; the
         # bridge splits each 32-bit access into four, and the CSR multiplexer makes a
         # register's read and write atomic.
-        m.submodules.regs = regs = RdlRegisters(RDL_PATH, addr_width=9, data_width=8,
-                                                top="registers")
+        m.submodules.regs = regs = RdlPeripheral(RDL_PATH, top="registers")
         csr_dec = csr.Decoder(addr_width=9, data_width=8)
-        csr_dec.add(regs.bus, name="sys", addr=0)
+        csr_dec.add(regs.csr, name="sys", addr=0)
         m.submodules.csr_dec = csr_dec
         m.submodules.wb_csr = wb_csr = WishboneCSRBridge(csr_dec.bus, data_width=32)
 

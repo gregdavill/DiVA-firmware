@@ -1,6 +1,6 @@
-"""SystemRDL-backed CSR registers: `RdlBuilder` (parser) + `RdlRegisters` (block)."""
+"""SystemRDL-backed CSR registers: `RdlBuilder` (parser) + `RdlPeripheral` (component)."""
 
 from diva.blocks.rdl.builder import RdlBuilder
-from diva.blocks.rdl.registers import RdlRegisters
+from diva.blocks.rdl.peripheral import RdlPeripheral
 
-__all__ = ["RdlBuilder", "RdlRegisters"]
+__all__ = ["RdlBuilder", "RdlPeripheral"]

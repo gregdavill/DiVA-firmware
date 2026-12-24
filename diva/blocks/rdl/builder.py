@@ -10,7 +10,7 @@ the owning peripheral as `owner.regs.<snake_case_name>` (the registers) and
 
 Usage inside a `wiring.Component.__init__`::
 
-    rdl = RdlBuilder(self, Path(__file__).parent / "registers.rdl", addr_width=4)
+    rdl = RdlBuilder(self, Path(__file__).parent / "timer.rdl")
     self._bridge = csr.Bridge(rdl.as_memory_map())
 
 Storing register definitions in this way is intended to assist with creating a
@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from systemrdl import RDLCompiler
 from systemrdl.node import AddrmapNode, RegNode
 
+from amaranth.utils import ceil_log2
 from amaranth_soc import csr
 
 __all__ = ["RdlBuilder"]
@@ -40,17 +41,16 @@ _ACTION = {
 
 
 class RdlBuilder:
-    def __init__(self, owner, rdl_path, *, addr_width=8, data_width=32, granularity=8,
+    def __init__(self, owner, rdl_path, *, addr_width=None, data_width=32, granularity=8,
                  parameters=None, top=None):
-        self._builder = csr.Builder(addr_width=addr_width, data_width=data_width,
-                                    granularity=granularity)
-        self._data_width = data_width
-
+        """`addr_width`: the register window's, else what the registers need."""
         rdlc = RDLCompiler()
         rdlc.compile_file(str(rdl_path))
         addrmap = next(n for n in rdlc.elaborate(top_def_name=top,
                                                  parameters=parameters or {}).children()
                        if isinstance(n, AddrmapNode))
+
+        self.rdl_type = addrmap.inst.original_def.type_name
 
         # unroll=True expands register arrays (e.g. `clicint[N]`) into one node per
         # element; scalar registers are unaffected.
@@ -60,6 +60,10 @@ class RdlBuilder:
 
         byte_to_unit = 8 // granularity
         word_bytes   = data_width // 8
+        if addr_width is None:
+            addr_width = ceil_log2(addrmap.size // word_bytes)
+        self._builder = csr.Builder(addr_width=addr_width, data_width=data_width,
+                                    granularity=granularity)
         regs, addrs = {}, {}
         for node in reg_nodes:
             fields, access = self._build_fields(node)
