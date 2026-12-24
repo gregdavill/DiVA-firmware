@@ -172,7 +172,7 @@ class DDRX2Clocking(Elaboratable):
 
     def __init__(self, f_in, f_eclk, *, init_domain="sync", max_stages=2, stages=None,
                  clkin=None, step=None):
-        # `stages` and `clkin` (a fabric clock, e.g. an NCO's): a given PLL chain, fed from
+        # `stages` and `clkin` (a fabric clock, e.g. a divider's): a given PLL chain, fed from
         # that rather than `init_domain`'s clock.
         self.stages = stages or ecp5_pll_config(f_in, f_eclk, max_stages=max_stages)
         self.clkin = clkin
@@ -180,7 +180,6 @@ class DDRX2Clocking(Elaboratable):
             self.STEP = step
         self.f_eclk = self.stages[-1].f_out
         self.f_sclk = self.f_eclk / 2
-        self.margin = 1.0       # on the constraints: over 1 where the reference can be set faster
         self.init_domain = init_domain
 
         self.eclk = Signal()
@@ -250,8 +249,8 @@ class DDRX2Clocking(Elaboratable):
                     m.next = "WAIT-LOCK"
 
         if platform is not None:
-            platform.add_clock_constraint(self.eclk, self.f_eclk * self.margin)
-            platform.add_clock_constraint(sclk, self.f_sclk * self.margin)
+            platform.add_clock_constraint(self.eclk, self.f_eclk)
+            platform.add_clock_constraint(sclk, self.f_sclk)
         return m
 
 
@@ -267,21 +266,20 @@ class ECP5DVITransmitter(Elaboratable):
     ``invert`` is per lane, in the order of ``DVICore.lanes`` (channels 0..2, then the clock):
     true for a pair whose P and N are swapped on the board.
     """
-    # With an NCO: one PLL at x16 (CLKOP / 2: the VCO at 32x), so a 12.5-25 MHz reference makes a
-    # 200-400 MHz ECLK, 40-80 MHz pixels. (800x600 is at 39.72, its VCO at 397 MHz: 0.7 % under the
-    # data sheet's 400.)
-    NCO_FB = 16
+    # With a reference set at run time (``ref_clk``): one PLL at x17 (CLKOP / 2: the VCO at 34x).
+    # The phase detector's 10 MHz minimum is a 34 MHz pixel clock, the VCO's 400 MHz one 40 MHz.
+    REF_FB = 17
 
     def __init__(self, pads, timing, *, clkin_freq, init_domain="sync", max_stages=2,
-                 invert=(False, False, False, False), nco_clk=None):
+                 invert=(False, False, False, False), ref_clk=None, ref_freq=None):
         self.pads = pads
         self.timing = timing
         self.invert = tuple(invert)
-        if nco_clk is not None:
-            stage = PLLStage(timing.pixel_clock * 5 / self.NCO_FB, 1, self.NCO_FB, 2)
+        if ref_clk is not None:
+            # `ref_freq` is the fastest it is set to, for the constraints.
+            stage = PLLStage(ref_freq, 1, self.REF_FB, 2)
             self.clocking = DDRX2Clocking(clkin_freq, stage.f_out, init_domain=init_domain,
-                                          stages=[stage], clkin=nco_clk, step=64)
-            self.clocking.margin = 1.001        # for NcoInc set a little fast
+                                          stages=[stage], clkin=ref_clk, step=64)
         else:
             self.clocking = DDRX2Clocking(clkin_freq, timing.pixel_clock * 5,
                                           init_domain=init_domain, max_stages=max_stages)

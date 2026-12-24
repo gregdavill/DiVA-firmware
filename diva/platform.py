@@ -11,7 +11,7 @@ Clocking (`create_clocks`):
 and one EHXPLLL, from the oscillator, with a 720 MHz VCO:
 
 * `sync`, the SoC clock (`SYNC_HZ`);
-* `vref` 11.25 MHz, the reference of the second (video) PLL;
+* 360 MHz, for the reference of the second (video) PLL (blocks/display/refdiv.py);
 * the HyperRAM's 144 MHz DDR clocks, one of them phase-stepped at run time.
 
 Each domain is held in reset until the PLL locks.
@@ -48,7 +48,7 @@ class DiVAR0_3Platform(LatticeECP5Platform):
     SYNC_HZ   = VCO_HZ / 12     # 60 MHz
     USB_IO_HZ = 48e6            # the oscillator
     USB_HZ    = USB_IO_HZ / 4   # 12 MHz
-    VREF_HZ   = VCO_HZ / 64     # 11.25 MHz, the video PLL's reference
+    REF_HZ    = VCO_HZ / 2      # 360 MHz, which the video PLL's reference is divided from
     # The HyperRAM calibration preset into the boot program
     HR_CAL_SETTING = 1
     HR_CAL_PHASE   = 73
@@ -122,6 +122,11 @@ class DiVAR0_3Platform(LatticeECP5Platform):
             Attrs(IO_TYPE="LVCMOS18", SLEWRATE="SLOW"),
         ),
 
+        # A ball that nothing uses, in the HDMI's bank: the video PLL's reference goes out and
+        # back in there (blocks/display/refdiv.py).
+        Resource("ref_loop", 0, Pins("D17", dir="io"),
+                 Attrs(IO_TYPE="LVCMOS33", SLEWRATE="FAST", DRIVE="4", PULLMODE="NONE")),
+
         # Config flash: cs and dq on their balls; the clock only through USRMCLK.
         Resource("spi_flash_4x", 0,
             Subsignal("cs", PinsN("U17", dir="o")),
@@ -132,16 +137,10 @@ class DiVAR0_3Platform(LatticeECP5Platform):
 
     connectors = []
 
-    def __init__(self, *, vref_div=64, **kwargs):
-        # `vref`: 11.25 MHz (the exact video PLL reference), or faster to clock an NCO.
-        self.vref_div = vref_div
-        self.VREF_HZ = self.VCO_HZ / vref_div
-        super().__init__(**kwargs)
-
     def create_clocks(self, m):
-        """Add the `usb_io`, `usb`, `sync` and `vref` domains to `m`, and return the HyperRAM's
-        2x clocks (a `SimpleNamespace`: `hr2x`, `hr2x_90`, the PLL's `lock`, and `phase`, its
-        dynamic phase inputs, which step `hr2x_90`).
+        """Add the `usb_io`, `usb` and `sync` domains to `m`, and return the PLL's fast clocks (a
+        `SimpleNamespace`: the HyperRAM's `hr2x` and `hr2x_90`, the video reference's `ref`, the
+        PLL's `lock`, and `phase`, its dynamic phase inputs, which step `hr2x_90`).
 
         `usb_io` is the 48 MHz oscillator itself and `usb` is it divided by four in the fabric:
         LUNA's full-speed PHY wants the two phase-related.
@@ -149,8 +148,7 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         One EHXPLLL, beside the HyperRAM (an ECP5 PLL reaches the edge clocks of its own side
         only), fed back from CLKOP (144 MHz: CLKI_DIV 1, CLKFB_DIV 3, the phase detector at
         48 MHz), with its VCO at 720 MHz: it divides down to 144 MHz for the HyperRAM, 60 MHz
-        and 11.25 MHz, which the video PLL multiplies by 33 to the 371.25 MHz 720p bit clock
-        (74.25 MHz pixels, exactly).
+        and 360 MHz, for the video PLL's reference.
         """
         clk48 = self.request(self.default_clk, dir="i").i
 
@@ -185,14 +183,15 @@ class DiVAR0_3Platform(LatticeECP5Platform):
         clocks = SimpleNamespace(
             hr2x=Signal(name="hr2x"), hr2x_90=Signal(name="hr2x_90"), lock=lock_once,
             lock_losses=lock_losses,
+            ref=Signal(name="ref_fast"),
             phase=SimpleNamespace(sel=Signal(2), dir=Signal(), step=Signal(), load=Signal()))
         outputs = (                         # (EHXPLLL output, divider from the VCO, clock)
             ("OP",  5,  clocks.hr2x),       # 144 MHz, also the feedback
             ("OS",  5,  clocks.hr2x_90),    # 144 MHz, stepped at run time (PHASESEL 0)
             ("OS2", 12, None),              # 60 MHz, `sync`
-            ("OS3", self.vref_div, None),   # `vref`: 11.25 MHz, or an NCO's clock
+            ("OS3", 2,  clocks.ref),        # 360 MHz
         )
-        domains = {"OS2": "sync", "OS3": "vref"}
+        domains = {"OS2": "sync"}
         params = dict(
             a_FREQUENCY_PIN_CLKI="48.0",
             a_ICP_CURRENT="6",

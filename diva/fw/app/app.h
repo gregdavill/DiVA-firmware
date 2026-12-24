@@ -5,8 +5,7 @@
 #include "edid.h"
 #include "model.h"
 
-/* The output modes on offer: 0 is Auto (named with its choice), then the MODE_s this build can
- * make (800x600 only where the pixel clock is the NCO's). */
+/* The output modes on offer: 0 is Auto (named with its choice), then the MODE_s. */
 uint32_t app_output_count(void);
 const char *app_output_name(uint32_t v);
 /* Whether the display lists output `v` (or has not said what it takes). */
@@ -22,8 +21,8 @@ extern int have_camera;
 void app_apply(uint32_t item);           /* an M_ item of the model has changed */
 /* Seconds since the camera's last flat field correction; -1 if none seen. */
 int32_t app_ffc_age_s(void);
-/* The output's clocks and rates as set: from the raster registers and NcoInc. */
-uint32_t app_nco_hz(void);               /* the NCO's frequency; 0 if this build has none */
+/* The output's clocks and rates as set: from the raster registers and PixelDiv. */
+uint32_t app_ref_hz(void);               /* the video PLL's reference */
 uint32_t app_pixel_hz(void);
 uint32_t app_line_hz(void);
 uint32_t app_display_mhz(void);          /* the frame rate, mHz */

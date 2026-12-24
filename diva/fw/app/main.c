@@ -30,30 +30,30 @@
 
 volatile uint32_t ticks;
 
-/* The output modes: CEA-861 720p at 74.32 MHz (the lower rates by a longer front porch, so
- * one pixel clock serves all of them), and VESA 800x600 at 39.72 MHz where the pixel clock is
- * the NCO's (Features.nco). `inc` is its NcoInc: pclk * 5 / 16 / 180 MHz * 2^32. */
+/* The output modes: CEA-861 720p at 74.18 MHz (the lower rates by a longer front porch, so
+ * one pixel clock serves all of them), and VESA 800x600 at 39.80 MHz. `div` is its
+ * PixelDiv: 4896 MHz / pclk. */
 struct output {
     uint16_t h[4], v[4];        /* active, front porch, sync, back porch */
-    uint32_t inc;
+    uint32_t div;
 };
-/* The NCO's edges are up to half a cycle of 180 MHz off, in a pattern that depends on the fraction
- * of it: the PLL filters that only if it repeats quickly, so these are simple fractions.
- *   720p     4/31: 74.32 MHz pixels, 60.06 Hz
- *   800x600  2/29: no pattern (14.5 cycles), 39.72 MHz, 59.90 Hz
- * Both stay within what a Boson in external sync can follow. The rasters are the standards'
- * exactly, as some displays reject any other. */
-#define INC_720P    554189329u
-#define INC_800X600 296204641u
+/* The video PLL's reference has a period of so many half steps of 1 / 720 MHz.
+ *   720p      66: 74.182 MHz pixels, 59.94 Hz, every period the same
+ *   800x600  123: 39.805 MHz, 60.02 Hz, periods of 61 and 62 steps by turns, which the PLL filters
+ * Both are within 0.5 % of the standards' clocks (800x600 only just), and under 60.06 Hz, the most a
+ * Boson in external sync has been seen to follow without a frame repeated now and then. The rasters
+ * are the standards' exactly, as some displays reject any other. */
+#define DIV_720P    66u
+#define DIV_800X600 123u
 static const struct output OUTPUTS[N_MODES] = {
-    { { 1280,  110, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
-    { { 1280,  440, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
-    { { 1280, 1760, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
-    { { 1280, 2420, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
-    { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, INC_720P },
-    { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, INC_800X600 },
-    { { 1920,   88, 44, 148 }, { 1080, 4, 5, 36 }, INC_720P },      /* (the same clock) */
-    { { 1920,  638, 44, 148 }, { 1080, 4, 5, 36 }, INC_720P },
+    { { 1280,  110, 40, 220 }, { 720, 5, 5, 20 }, DIV_720P },
+    { { 1280,  440, 40, 220 }, { 720, 5, 5, 20 }, DIV_720P },
+    { { 1280, 1760, 40, 220 }, { 720, 5, 5, 20 }, DIV_720P },
+    { { 1280, 2420, 40, 220 }, { 720, 5, 5, 20 }, DIV_720P },
+    { { 1280, 2585, 40, 220 }, { 720, 5, 5, 20 }, DIV_720P },
+    { {  800,   40, 128, 88 }, { 600, 1, 4, 23 }, DIV_800X600 },
+    { { 1920,   88, 44, 148 }, { 1080, 4, 5, 36 }, DIV_720P },      /* (the same clock) */
+    { { 1920,  638, 44, 148 }, { 1080, 4, 5, 36 }, DIV_720P },
 };
 static const char *const AUTO_NAMES[N_MODES] = {
     "Auto: 720p 60", "Auto: 720p 50", "Auto: 720p 30", "Auto: 720p 25", "Auto: 720p 24",
@@ -66,9 +66,7 @@ static const char *const OUTPUT_NAMES[N_MODES] = {
 static uint8_t auto_mode = MODE_720P60;     /* the MODE_ that Auto stands for */
 static int fallback;                        /* and used for the mode set, too (app.h) */
 
-/* The modes on offer: 800x600 needs the NCO, and those after it come with it. */
-static int n_modes(void) { return (FEATURES & FEATURES_NCO_MASK) ? N_MODES : MODE_800X600; }
-uint32_t app_output_count(void) { return 1u + (uint32_t)n_modes(); }
+uint32_t app_output_count(void) { return 1u + N_MODES; }
 const char *app_output_name(uint32_t v) { return v ? OUTPUT_NAMES[v - 1] : AUTO_NAMES[auto_mode]; }
 int app_output_listed(uint32_t v)
 {
@@ -119,7 +117,7 @@ static void raster_setup(void)
     RASTER_H1 = RASTER_H1_SYNC(o->h[2]) | RASTER_H1_BACK(o->h[3]) | RASTER_H1_POSITIVE(1);
     RASTER_V0 = RASTER_V0_ACTIVE(o->v[0]) | RASTER_V0_FRONT(o->v[1]);
     RASTER_V1 = RASTER_V1_SYNC(o->v[2]) | RASTER_V1_BACK(o->v[3]) | RASTER_V1_POSITIVE(1);
-    NCO_INC = o->inc;
+    PIXEL_DIV = o->div;
     RASTER_COMMIT = 1;
 }
 
@@ -224,7 +222,7 @@ static void apply_output(void)
 static int output_choose(void)
 {
     int was = mode_used();
-    auto_mode = (uint8_t)edid_choose(&display.edid, (1u << n_modes()) - 1);
+    auto_mode = (uint8_t)edid_choose(&display.edid, (1u << N_MODES) - 1);
     fallback = model()->output && !edid_takes(&display.edid, model()->output - 1);
     model_touch();
     return mode_used() != was;
@@ -370,19 +368,9 @@ static void apply_averager(void)
 /* a / b in thousandths, without a 64-bit divide: b up to 4.29 million. */
 static uint32_t milli(uint32_t a, uint32_t b) { return b ? a / b * 1000u + a % b * 1000u / b : 0; }
 
-/* inc / 2^32 of `hz`, rounded. */
-static uint32_t nco_of(uint32_t hz)
-{
-    return (uint32_t)(((uint64_t)NCO_INC * hz + 0x80000000u) >> 32);
-}
-
-/* The NCO runs from 180 MHz; the video PLL makes the pixel clock 16 / 5 of it. Without one the
- * pixel clock is the built 74.25 MHz. */
-uint32_t app_nco_hz(void) { return (FEATURES & FEATURES_NCO_MASK) ? nco_of(180000000u) : 0; }
-uint32_t app_pixel_hz(void)
-{
-    return (FEATURES & FEATURES_NCO_MASK) ? nco_of(576000000u) : 74250000u;
-}
+/* The video PLL's reference is 1440 MHz / PixelDiv, and the pixel clock 17 / 5 of it. */
+uint32_t app_ref_hz(void) { return 1440000000u / pixel_div_div_get(); }
+uint32_t app_pixel_hz(void) { return 2448000000u / pixel_div_div_get() * 2; }
 
 static uint32_t h_total(void)
 {

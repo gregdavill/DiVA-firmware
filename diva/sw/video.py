@@ -209,15 +209,15 @@ def _raster_modes():
     return VIDEO_MODES
 
 
-def nco_inc(pixel_clock):
-    """NcoInc for about a pixel clock (-0.7 to +0.1 %, so that a 60 Hz mode is no faster than a
-    Boson follows): of the NCO's 180 MHz in half cycles (its output times 16 / 5 is the pixel
-    clock), the fraction with the smallest denominator, whose jitter the PLL filters best."""
-    want = pixel_clock * 5 / 16 / 360e6
-    for q in range(1, 1000):
-        p = round(want * q)
-        if -0.007 < p / q / want - 1 < 0.001:
-            return round(2**33 * p / q)
+PIXEL_DIVS = (66, 123)          # PixelDiv's: 74.182 and 39.805 MHz
+
+
+def pixel_div(pixel_clock):
+    """PixelDiv for a pixel clock (4896 MHz over it), and the clock it gives; None if neither is
+    within 0.5 %."""
+    for div in PIXEL_DIVS:
+        if abs(4896e6 / div / pixel_clock - 1) < 0.005:
+            return div, 4896e6 / div
 
 
 def main():
@@ -244,7 +244,7 @@ def main():
     hs.add_argument("--shift", type=int)
     ag = sub.add_parser("agc")
     ag.add_argument("--equalise", action="store_true")
-    rs = sub.add_parser("raster", help="the output's timing, at the built pixel clock")
+    rs = sub.add_parser("raster", help="the output's timing and pixel clock")
     rs.add_argument("mode", help="one of: " + ", ".join(_raster_modes()))
     args = ap.parse_args()
 
@@ -253,15 +253,17 @@ def main():
     # tone mapping and camera alone) until `auto` or a button press hands it back.
     if args.cmd == "raster":
         t = _raster_modes()[args.mode]
+        if (found := pixel_div(t.pixel_clock)) is None:
+            raise SystemExit(f"{args.mode}: no {t.pixel_clock / 1e6} MHz pixel clock")
+        div, clock = found
         v.write("RasterH0", t.h_active | t.h_front << 16)
         v.write("RasterH1", t.h_sync | t.h_back << 16 | int(t.h_sync_pos) << 31)
         v.write("RasterV0", t.v_active | t.v_front << 16)
         v.write("RasterV1", t.v_sync | t.v_back << 16 | int(t.v_sync_pos) << 31)
-        # NCO builds: the pixel clock (the PLL at x16 of inc / 2**32 x 180 MHz, pixels at / 5).
-        v.write("NcoInc", nco_inc(t.pixel_clock))
+        v.write("PixelDiv", div)
         v.write("RasterCommit", 1)
         print(f"{t.name}: {t.h_total}x{t.v_total}, "
-              f"{t.pixel_clock / (t.h_total * t.v_total):.3f} Hz at {t.pixel_clock / 1e6} MHz")
+              f"{clock / (t.h_total * t.v_total):.3f} Hz at {clock / 1e6:.3f} MHz")
         return
     if args.cmd not in ("status", "auto"):
         v.write("FwCtrl", v.read("FwCtrl") | 1)

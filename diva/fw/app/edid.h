@@ -3,8 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-/* The output modes, in the order of OUTPUTS[] (main.c); saved by number, so only add at the end.
- * Those from MODE_800X600 on need the NCO, or are offered with it only. */
+/* The output modes, in the order of OUTPUTS[] (main.c); saved by number, so only add at the end. */
 enum { MODE_720P60, MODE_720P50, MODE_720P30, MODE_720P25, MODE_720P24, MODE_800X600,
        MODE_1080P30, MODE_1080P24, N_MODES };
 

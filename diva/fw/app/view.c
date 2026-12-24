@@ -381,10 +381,7 @@ static int debug_readouts(struct readout *r, char bufs[][28])
     ADD("Picture size", fmt_list(bufs[b++], " x ", drawn, 2), 0, R_TEXT);
     ADD("Picture at", fmt_list(bufs[b++], ", ", at, 2), 0, R_TEXT);
     ADD("Pixel clock", fmt_fixed(bufs[b++], app_pixel_hz(), 6, " MHz"), 0, R_TEXT);
-    uint32_t nco = app_nco_hz();
-    ADD("NCO", nco ? fmt_fixed(bufs[b++], nco, 6, " MHz") : "none", 0, R_TEXT);
-    if (nco)
-        ADD("NCO word", fmt_hex(bufs[b++], NCO_INC, 8), 0, R_TEXT);
+    ADD("PLL reference", fmt_fixed(bufs[b++], app_ref_hz(), 6, " MHz"), 0, R_TEXT);
     ADD("Line rate", fmt_fixed(bufs[b++], app_line_hz(), 3, " kHz"), 0, R_TEXT);
     ADD("Frame rate, set", fmt_fixed(bufs[b++], app_display_mhz(), 3, " Hz"), 0, R_TEXT);
     uint32_t m = app_measured_mhz();

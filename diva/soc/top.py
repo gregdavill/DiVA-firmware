@@ -18,8 +18,8 @@ from diva.blocks.cpu import VexRiscv
 from diva.blocks.memtest import Memtest
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
-from diva.blocks.display import VIDEO_720P60, VIDEO_480P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
-from diva.blocks.display.nco import NCO
+from diva.blocks.display import VIDEO_720P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
+from diva.blocks.display.refdiv import ECP5ReferenceDivider
 from diva.blocks.reentry import BootloaderReentry
 from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
@@ -43,12 +43,19 @@ class DiVASoC(Elaboratable):
     attach_delay = 0.5      # s off the bus after start-up, so the host sees a clean replug
     detach_delay = 0.1      # s off the bus after DFU_DETACH before reconfiguring
 
-    VIDEO_MODES = {"720p": VIDEO_720P60, "480p": VIDEO_480P60} | VIDEO_MODES
+    # The rasters to start with, until the firmware sets one: those at the clock PixelDiv resets to.
+    VIDEO_MODES = {"720p": VIDEO_720P60} | {
+        name: t for name, t in VIDEO_MODES.items() if t.pixel_clock == VIDEO_720P60.pixel_clock}
 
-    NCO_HZ = 180e6       # `vref` with an NCO: the system PLL's VCO / 4
+    # The video PLL's reference is made in steps of 1 / 720 MHz (the system
+    # PLL's VCO / 2, both edges), with a period of PixelDiv half steps: pixels at x17 / 5 of it.
+    # 74.25 and 40 MHz exactly would take long patterns, whose slow jitter displays do not
+    # hold, and 800x600 at 40 MHz (60.32 Hz) is faster than a Boson follows. These are within
+    # 0.5 % of them and under 60.06 Hz.
+    REF_DIV_720P = 66           # 33 steps: 74.182 MHz (-0.09 %)
+    REF_DIV_800X600 = 123       # 61 and 62 steps by turns: 39.805 MHz (-0.49 %)
 
-    def __init__(self, *, video="720p", boot_image=(), nco=False):
-        self.nco = nco
+    def __init__(self, *, video="720p", boot_image=()):
         self.video = self.VIDEO_MODES[video]
         self.boot_image = boot_image
 
@@ -134,21 +141,20 @@ class DiVASoC(Elaboratable):
 
         # --- Video ----------------------------------------------------------------------
 
-        # DVI (720p60 by default): the second PLL makes the 5x bit clock (ECLK) from `vref`,
-        # 11.25 MHz x 33 = 371.25 MHz for 720p (74.25 MHz pixels exactly); the pixel stream
-        # runs in `sclk` (ECLK / 2 = 2.5x the pixel clock).
-        nco_clk = None
-        if self.nco:
-            # The pixel clock from an NCO in `vref` (180 MHz), at run time (NcoInc).
-            assert platform.VREF_HZ == self.NCO_HZ
-            m.submodules.nco = nco = DomainRenamer("vref")(NCO())
-            m.submodules.nco_inc = FFSynchronizer(system.nco_inc, nco.inc, o_domain="vref")
-            m.d.comb += system.has_nco.eq(1)
-            nco_clk = nco.out
+        # DVI (720p60 by default): the second PLL makes the 5x bit clock (ECLK) from a reference
+        # divided from 360 MHz by PixelDiv, at run time; the pixel stream runs in `sclk`
+        # (ECLK / 2 = 2.5x the pixel clock).
+        # `clock_ref` sorts before `hdmi`: nextpnr gives out a bank's edge clocks in the order of
+        # the cells' names, and the bridge in it reaches ECLK0 only.
+        m.submodules.clock_ref = ref_div = ECP5ReferenceDivider(
+            platform.request("ref_loop", 0, dir="-"), clocks.ref, clocks.lock,
+            freq=platform.REF_HZ, init=self.REF_DIV_720P)
+        m.d.comb += ref_div.div.eq(system.pixel_div)
+        ref_freq = platform.REF_HZ * 4 / self.REF_DIV_720P
+        platform.add_clock_constraint(ref_div.out, ref_freq)
         m.submodules.hdmi = hdmi = ECP5DVITransmitter(
-            platform.request("hdmi", 0, dir="-"), self.video,
-            clkin_freq=platform.VREF_HZ, init_domain="vref", max_stages=1, invert=HDMI_INVERT,
-            nco_clk=nco_clk)
+            platform.request("hdmi", 0, dir="-"), self.video, clkin_freq=sync_hz,
+            invert=HDMI_INVERT, ref_clk=ref_div.out, ref_freq=ref_freq)
         m.submodules.bars = bars = DomainRenamer("sclk")(ColourBars(self.video))
         # The raster's timing from the registers, into `sclk`: the commit toggle crosses a
         # stage behind the (held) values, so they have settled when it arrives.

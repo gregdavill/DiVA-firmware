@@ -1,5 +1,5 @@
 /* Reads EDIDs from stdin, each a 16-bit length (low byte first) and its bytes; prints a line for
- * each: valid, listed modes, preferred, Auto's choice with and without the NCO, name. */
+ * each: valid, listed modes, preferred, Auto's choice of all and of the 720p modes, name. */
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
 #include <stdio.h>

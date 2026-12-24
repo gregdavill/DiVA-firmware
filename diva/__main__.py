@@ -23,12 +23,10 @@ def main():
     ap.add_argument("--board", choices=("r0.2", "r0.3"), default="r0.3")
     ap.add_argument("--program", action="store_true", help="flash over DFU after building")
     ap.add_argument("--video", choices=sorted(DiVASoC.VIDEO_MODES), default="720p",
-                    help="DVI output mode (default 720p)")
+                    help="DVI output until the firmware sets it (default 720p)")
     ap.add_argument("--seed", type=int, help="nextpnr placement seed")
     ap.add_argument("--allow-timing-fail", action="store_true",
                     help="write the bitstream even if timing fails")
-    ap.add_argument("--nco", action="store_true",
-                    help="pixel clock from an NCO, set at run time (40-80 MHz; jitters)")
     ap.add_argument("--no-build", action="store_true",
                     help="elaborate and write the build files only")
     args = ap.parse_args()
@@ -41,11 +39,14 @@ def main():
     boot_image = [int.from_bytes(boot[i:i + 4], "little") for i in range(0, len(boot), 4)]
 
     board = {"r0.2": DiVAR0_2Platform, "r0.3": DiVAR0_3Platform}[args.board]
-    platform = board(vref_div=4 if args.nco else 64)
-    platform.build(DiVASoC(video=args.video, boot_image=boot_image, nco=args.nco), name="top",
+    platform = board()
+    platform.build(DiVASoC(video=args.video, boot_image=boot_image), name="top",
                    build_dir=args.build_dir, do_build=not args.no_build,
                    nextpnr_opts=" ".join(
                        ([f"--seed {args.seed}"] if args.seed is not None else [])
+                       # The pixel clock divider's 360 MHz has no dedicated route to the edge clock bridge (only a
+                       # PLL's first two outputs do); its skew does not matter there.
+                       + ["--allow-fabric-eclk"]
                        + (["--timing-allow-fail"] if args.allow_timing_fail else [])))
     if args.no_build:
         return

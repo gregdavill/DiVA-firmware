@@ -109,8 +109,7 @@ class DiVASystem(wiring.Component):
     raster_commit: Out(1)
     boson_tx:     Out(1, init=1)
     boson_reset:  Out(1)
-    nco_inc:      Out(32)
-    has_nco:      In(1)
+    pixel_div:    Out(8)
     boson_ext_sync: Out(2)        # [0] drive the pulses, [1] two a frame
     boson_rx:     In(1, init=1)
     i2c_scl_o:    Out(1, init=1)
@@ -328,7 +327,7 @@ class DiVASystem(wiring.Component):
             r.hist_count.f.count.r_data.eq(v.hist_count),
         ]
 
-        m.d.comb += self.nco_inc.eq(r.nco_inc.f.inc.data)
+        m.d.comb += self.pixel_div.eq(r.pixel_div.f.div.data)
         m.d.comb += [self.boson_reset.eq(r.boson_ctrl.f.reset.data),
                      self.boson_ext_sync.eq(Cat(r.boson_ctrl.f.ext_sync.data,
                                                 r.boson_ctrl.f.double_rate.data))]
@@ -377,6 +376,5 @@ class DiVASystem(wiring.Component):
                 (r.boson_hash, (("lo", "boson_hash_lo"), ("hi", "boson_hash_hi")))):
             for field, port in fields:
                 m.d.comb += getattr(reg.f, field).r_data.eq(getattr(v, port))
-        m.d.comb += r.features.f.nco.r_data.eq(self.has_nco)
 
         return m

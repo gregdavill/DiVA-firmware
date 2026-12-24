@@ -326,10 +326,9 @@ addrmap registers {
     // Frames the camera's port sent twice (the same core frame), dropped before capture: the
     // port runs at 60 Hz, the core at the external sync's rate.
     reg { default sw = r; field {} repeats[16] = 0; } BosonRepeats @ 0x12C;
-    // With the NCO pixel clock (`python -m diva --nco`): the video PLL's reference is
-    // inc / 2**32 x 180 MHz, and the pixel clock 16 / 5 of that (40-80 MHz). The value
-    // here is 720p's: 74.32 MHz, 4/31 (see fw/app/main.c).
-    reg { default sw = rw; field {} inc[32] = 554189329; } NcoInc @ 0x130;
+    // The pixel clock (diva/blocks/display/refdiv.py): the period of the video PLL's reference, in half steps of 1 / 720 MHz; the pixel clock is 4896 MHz / div. 66: 74.182 MHz
+    // (720p, 1080p30 and 24), the fastest timing is met for; 123: 39.805 MHz (800x600).
+    reg { default sw = rw; field {} div[7:0] = 66; } PixelDiv @ 0x130;
     // The scaler (diva/blocks/video/scaler.py): the picture drawn out_w x out_h at
     // VideoWindow; output pixel (line) n samples the frame at start + n * step, in 16.16 fixed
     // point (start signed). Each sample's integer part must stay within [-1, size - 1].
@@ -345,8 +344,6 @@ addrmap registers {
     // The first source line the scaler uses (its first output line's top tap): the frame is
     // read from there, so a picture cropped at the top (Fill) is ready in time.
     reg { default sw = rw; field {} lines[10:0] = 0; } ScaleSkip @ 0x14C;
-    // What this build has: nco, a pixel clock set by NcoInc (other rates than 74.25 MHz).
-    reg { default sw = r; field {} nco[0:0] = 0; } Features @ 0x148;
     // The HDMI connector's DDC bus (the display's EDID at 0x50), bit-banged as I2cOut / I2cIn.
     reg {
         default sw = rw;

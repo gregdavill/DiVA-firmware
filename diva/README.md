@@ -14,20 +14,20 @@ git submodule update --init diva/vendor/luna
 nix develop
 python -m diva                  # build/diva/top.bit and top.dfu
 python -m diva --program        # and flash it (the bootloader must be running)
-python -m diva --nco            # the pixel clock from an NCO: every output mode at run time
 python -m diva --seed 2         # nextpnr's seed
 python -m pytest diva/test
 ```
 
 `--allow-timing-fail` keeps a bitstream that misses timing.
 
-The default build clocks pixels from the system PLL at 74.25 MHz exactly: the 720p modes.
-With `--nco`, a numerically controlled oscillator in the fabric (32 bits at 180 MHz) is the
-video PLL's reference, so NcoInc sets the pixel clock at run time (40 to 80 MHz); 800x600
-(40 MHz) is then offered too. The NCO's period jitters by half a 180 MHz cycle (2.8 ns), which
-the video PLL filters if the pattern repeats fast enough: use simple fractions of 180 MHz (720p is
-4/31, 74.32 MHz; 800x600 is 2/29, 39.72 MHz, which has no jitter). Displays can lose
-the picture with others.
+The video PLL (x17) takes its reference from a divider set at run time
+(PixelDiv): 74.182 MHz for 720p and 1080p30 and 24 (0.09 % under), or 39.805 MHz for 800x600
+(0.49 % under, 60.02 Hz). Both are inside the 0.5 % that the standards allow,
+and no faster than a Boson in external sync follows. The reference is made through the I/O cells'
+4:1 gearing at 720 Mb/s, for edges in 1.39 ns steps; that reaches only a pad, so it goes out of ball D17,
+which nothing else uses, and back in. 720p's periods are all the same and 800x600's alternate
+between 61 and 62 steps, fast enough for the PLL to filter. The exact clocks need longer
+patterns, whose slow jitter displays do not hold.
 
 ## Talking to it
 
@@ -78,8 +78,8 @@ outside edge: the smallest that covers the raster, cropped) and Stretch; Smoothi
 nearest pixel.
 
 The output's raster is set at run time (RasterH0..V1, then RasterCommit; taken at the end of
-a frame): 720p at 60, 50, 30, 25 and 24 Hz from one 74.32 MHz clock (longer front porches),
-and with `--nco` 800x600 at 60 Hz, and 1080p at 30 and 24 Hz (74.32 MHz again). The Boson is run in external sync from the output's frame
+a frame): 720p at 60, 50, 30, 25 and 24 Hz from one pixel clock (longer front porches),
+800x600 at 60 Hz, and 1080p at 30 and 24 Hz (720p's clock again). The Boson is run in external sync from the output's frame
 start (one-shot slave), so at every rate each camera frame is shown once: the status panel's
 skipped / repeated counts stay at 0. With the averager on, the camera's core takes every
 other pulse; at 30 Hz and below it is sent two a frame.
@@ -149,7 +149,7 @@ beside is hidden until it closes. Hidden, hold B for the status readout (redrawn
 frame: the display's and the camera's frame counters, the sensor's temperature and the last
 FFC, from the Boson's telemetry row), as a panel or a bar along the top or bottom (the Status
 item). Its Debug setting is a panel of the output's details instead: the raster's timing, the
-picture's size and place, the pixel clock, the NCO's frequency and word, the frame rate as set and
+picture's size and place, the pixel clock, the video PLL's reference, the frame rate as set and
 as measured against the system clock, and the rate the camera is synced to. Its Log setting keeps the boot
 screen's lines there, the last 20 of them, with what has happened since (display changes, output
 changes, corrections, saves). Settings are kept in the board's EEPROM (0x50, 16-bit addresses); holding B at power-on

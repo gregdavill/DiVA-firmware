@@ -83,17 +83,17 @@ class FirmwareHostTestCase(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
             def parse(edids):
-                """(valid, listed modes, preferred, choice, choice without the NCO, name)"""
+                """(valid, listed modes, preferred, choice, choice of the 720p modes, name)"""
                 r = subprocess.run([f"{build}/edid_test"], capture_output=True, timeout=60,
                                    input=b"".join(struct.pack("<H", len(e)) + e for e in edids))
                 self.assertEqual(r.returncode, 0, r.stderr)
                 out = []
                 for line in r.stdout.decode().splitlines():
                     f = line.split(" ", 5)
-                    v, listed, pref, auto, auto_no_nco = map(int, f[:5])
+                    v, listed, pref, auto, auto_720p = map(int, f[:5])
                     out.append((v, {m for i, m in enumerate(MODES) if listed >> i & 1},
                                 MODES[pref] if pref >= 0 else None, MODES[auto],
-                                MODES[auto_no_nco], f[5]))
+                                MODES[auto_720p], f[5]))
                 self.assertEqual(len(out), len(edids))
                 return out
 
