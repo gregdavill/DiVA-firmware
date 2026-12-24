@@ -4,12 +4,13 @@ from amaranth.sim import Simulator
 
 from diva.blocks.usb.switch import USBSwitch
 
-ATTACH, DETACH = 50, 10
+ATTACH, DETACH, LINGER = 50, 10, 5
 
 
 class USBSwitchTest(unittest.TestCase):
     def run_sim(self, testbench):
-        dut = USBSwitch(freq=100, attach_delay=ATTACH / 100, detach_delay=DETACH / 100)
+        dut = USBSwitch(freq=100, attach_delay=ATTACH / 100, detach_delay=DETACH / 100,
+                        linger_delay=LINGER / 100)
         sim = Simulator(dut)
         sim.add_clock(1e-6, domain="usb")
 
@@ -35,7 +36,7 @@ class USBSwitchTest(unittest.TestCase):
             self.assertEqual(ctx.get(dut.sel), 1)           # the FPGA's from the start
             self.assertGreaterEqual(await until(dut.connect, 1), ATTACH)
             ctx.set(dut.to_boson, 1)
-            self.assertLessEqual(await until(dut.connect, 0), 1)
+            self.assertGreaterEqual(await until(dut.connect, 0), LINGER)    # the host answered
             self.assertGreaterEqual(await until(dut.sel, 0), DETACH)
             await ctx.tick("usb").repeat(3 * ATTACH)
             self.assertEqual((ctx.get(dut.sel), ctx.get(dut.connect)), (0, 0))
@@ -48,7 +49,12 @@ class USBSwitchTest(unittest.TestCase):
         async def tb(ctx, dut, until):
             await until(dut.connect, 1)
             ctx.set(dut.to_boson, 1)
-            await ctx.tick("usb").repeat(DETACH // 2)
+            await ctx.tick("usb").repeat(LINGER // 2)
+            ctx.set(dut.to_boson, 0)            # before it has left the bus: it stays
+            await ctx.tick("usb").repeat(ATTACH)
+            self.assertEqual((ctx.get(dut.sel), ctx.get(dut.connect)), (1, 1))
+            ctx.set(dut.to_boson, 1)
+            await ctx.tick("usb").repeat(LINGER + DETACH // 2)
             ctx.set(dut.to_boson, 0)
             await ctx.tick("usb").repeat(2)
             self.assertGreaterEqual(await until(dut.connect, 1), ATTACH - 2)

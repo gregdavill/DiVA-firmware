@@ -17,9 +17,31 @@ requests boot the application.
 from amaranth import *
 from amaranth.lib import io
 
-__all__ = ["BootloaderReentry"]
+__all__ = ["BootloaderReentry", "RebootTimer"]
 
 _WREN = 0x06
+
+
+class RebootTimer(Elaboratable):
+    """The steps of leaving the USB for a reboot. From `leave` going high (it stays high):
+    `linger` cycles still on the bus, for the host to be answered (a request cut off in the
+    middle can hang its USB stack), then `off_bus`; `detach` cycles later `fire`, for a cycle."""
+
+    def __init__(self, *, linger, detach):
+        self.leave   = Signal()
+        self.off_bus = Signal()
+        self.fire    = Signal()
+        self._linger, self._detach = linger, detach
+
+    def elaborate(self, platform):
+        m = Module()
+        end = self._linger + self._detach
+        count = Signal(range(end + 1))
+        with m.If(self.leave & (count != end)):
+            m.d.sync += count.eq(count + 1)
+        m.d.sync += self.off_bus.eq(count >= self._linger)
+        m.d.comb += self.fire.eq(count == end - 1)
+        return m
 
 
 class BootloaderReentry(Elaboratable):

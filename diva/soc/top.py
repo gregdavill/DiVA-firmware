@@ -20,7 +20,7 @@ from diva.blocks.spiflash import SPIFlash, SPIFlashPins
 from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
 from diva.blocks.display.refdiv import ECP5ReferenceDivider
-from diva.blocks.reentry import BootloaderReentry
+from diva.blocks.reentry import BootloaderReentry, RebootTimer
 from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
@@ -42,6 +42,7 @@ class DiVASoC(Elaboratable):
     manufacturer = "GetLabs"
     product      = "Boson DiVA r0.3"
     attach_delay = 0.5      # s off the bus after start-up, so the host sees a clean replug
+    linger_delay = 0.02     # s still on the bus after a request to leave it, to answer the host
     detach_delay = 0.1      # s off the bus before reconfiguring, or giving the camera the USB
 
     # The rasters to start with, until the firmware sets one: those at the clock PixelDiv resets to.
@@ -98,7 +99,8 @@ class DiVASoC(Elaboratable):
 
         # The connector is the FPGA's, until the firmware gives it to the camera.
         m.submodules.usb_switch = usb_switch = USBSwitch(
-            freq=usb_hz, attach_delay=self.attach_delay, detach_delay=self.detach_delay)
+            freq=usb_hz, attach_delay=self.attach_delay, detach_delay=self.detach_delay,
+            linger_delay=self.linger_delay)
         if ("usb_sw", 0) in platform.resources:         # (r0.2 has no switch)
             usb_sw = platform.request("usb_sw", 0)
             m.submodules.usb_to_boson_sync = FFSynchronizer(
@@ -300,8 +302,8 @@ class DiVASoC(Elaboratable):
             flash.ov_clk.eq(reentry.clk), flash.ov_mosi.eq(reentry.mosi),
         ]
 
-        # A reboot (from DFU_DETACH or the Reboot register) drops off the bus, waits
-        # `detach_delay` so the host finishes the request, then reconfigures.
+        # A reboot (from DFU_DETACH or the Reboot register) waits `linger_delay` so the host's
+        # request finishes, drops off the bus for `detach_delay`, then reconfigures.
         detached = Signal()
         m.submodules.detach_sync = FFSynchronizer(dfu.detached, detached)
         to_bootloader = Signal()
@@ -313,19 +315,16 @@ class DiVASoC(Elaboratable):
         leaving = to_bootloader | to_app
         m.d.sync += cpu_hold.eq(leaving)
 
-        detach_cycles = int(sync_hz * self.detach_delay)
-        detach_count = Signal(range(detach_cycles + 1))
-        with m.If(leaving & (detach_count != detach_cycles)):
-            m.d.sync += detach_count.eq(detach_count + 1)
-        fire = detach_count == detach_cycles - 1
+        m.submodules.reboot_timer = reboot_timer = RebootTimer(
+            linger=int(sync_hz * self.linger_delay), detach=int(sync_hz * self.detach_delay))
         m.d.comb += [
-            reentry.bootloader.eq(fire & to_bootloader),
-            reentry.reboot.eq(fire & ~to_bootloader),
+            reboot_timer.leave.eq(leaving),
+            reentry.bootloader.eq(reboot_timer.fire & to_bootloader),
+            reentry.reboot.eq(reboot_timer.fire & ~to_bootloader),
         ]
 
-        # Leave the bus when a reboot is pending.
         leaving_usb = Signal()
-        m.submodules.leaving_sync = FFSynchronizer(leaving, leaving_usb, o_domain="usb")
+        m.submodules.leaving_sync = FFSynchronizer(reboot_timer.off_bus, leaving_usb, o_domain="usb")
         m.d.comb += [
             usb.connect.eq(usb_switch.connect & ~dfu.detached & ~leaving_usb),
             usb.full_speed_only.eq(1),

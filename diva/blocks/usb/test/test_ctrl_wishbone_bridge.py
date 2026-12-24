@@ -3,9 +3,11 @@ flight are NAKed (not left unanswered), and a new SETUP abandons the transfer un
 
 import unittest
 
+from amaranth import *
 from amaranth.sim import Simulator
 from usb_protocol.types import USBRequestType
 
+from diva.blocks.reentry import RebootTimer
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
 
 LATENCY = 40        # cycles the bus takes to ack
@@ -168,6 +170,42 @@ class BridgeTestCase(unittest.TestCase):
         self.assertEqual(res["status"], "data")
         self.assertEqual(res["value"], 0xCAFE)
         self.assertIn(("w", 0xF000_0038 >> 2, 0xCAFE), log)
+
+    def test_reboot_is_answered_before_leaving_the_bus(self):
+        """The write that asks for a reboot gets its status stage with the board still attached."""
+        linger, detach = 240, 100
+        m = Module()
+        m.submodules.bridge = dut = VendorWishboneBridge(addr_width=30)
+        m.submodules.timer = timer = DomainRenamer("usb")(RebootTimer(linger=linger, detach=detach))
+        with m.If(dut.wb.cyc & dut.wb.stb):         # acked, and the reboot asked for, at once
+            m.d.comb += dut.wb.ack.eq(1)
+            m.d.usb += timer.leave.eq(1)
+        res = {}
+
+        async def host(ctx):
+            h = Host(ctx, dut.interface)
+            await h.setup(0xF000_0018, read=False)
+            await h.tick(2)
+            await h.write_data(0xB0)
+            await h.tick(100)                       # a host slow to ask
+            res["leaving"] = ctx.get(timer.leave)
+            res["status"] = await h.token(h.i.status_requested)
+            res["off_at_status"] = ctx.get(timer.off_bus)
+            off = fire = None
+            for n in range(linger + detach + 10):
+                if off is None and ctx.get(timer.off_bus):
+                    off = n
+                if ctx.get(timer.fire):
+                    assert fire is None
+                    fire = n
+                await h.tick()
+            res["gap"] = fire - off
+        sim = Simulator(m)
+        sim.add_clock(1 / 12e6, domain="usb")
+        sim.add_testbench(host)
+        sim.run()
+        self.assertEqual((res["leaving"], res["status"], res["off_at_status"]), (1, "data", 0))
+        self.assertAlmostEqual(res["gap"], detach, delta=2)
 
 
 if __name__ == "__main__":

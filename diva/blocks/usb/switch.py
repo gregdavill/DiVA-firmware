@@ -1,7 +1,7 @@
 """Which device has the USB connector: the FPGA, or the camera (through the board's switch).
 
-A change of hands is a clean replug to the host: the FPGA drops off the bus and stays off for
-`detach_delay` before the connector goes to the camera, and when it comes back the FPGA attaches
+A change of hands is a clean replug to the host: the FPGA stays on the bus for `linger_delay` (the
+request may be the host's own, and has yet to be answered), then drops off it for `detach_delay` before the connector goes to the camera, and when it comes back the FPGA attaches
 `attach_delay` later. It starts with the FPGA, which attaches the same way.
 """
 
@@ -20,14 +20,15 @@ class USBSwitch(wiring.Component):
     sel:      Out(1, init=1)
     connect:  Out(1)
 
-    def __init__(self, *, freq, attach_delay=0.5, detach_delay=0.1):
+    def __init__(self, *, freq, attach_delay=0.5, detach_delay=0.1, linger_delay=0.02):
         self._attach = int(freq * attach_delay)
         self._detach = int(freq * detach_delay)
+        self._linger = int(freq * linger_delay)
         super().__init__()
 
     def elaborate(self, platform):
         m = Module()
-        count = Signal(range(max(self._attach, self._detach)))
+        count = Signal(range(max(self._attach, self._detach, self._linger)))
 
         with m.FSM(domain="usb"):
             with m.State("ATTACHING"):
@@ -40,6 +41,14 @@ class USBSwitch(wiring.Component):
             with m.State("FPGA"):
                 m.d.comb += self.connect.eq(1)
                 with m.If(self.to_boson):
+                    m.d.usb += count.eq(0)
+                    m.next = "LINGERING"
+            with m.State("LINGERING"):
+                m.d.comb += self.connect.eq(1)
+                m.d.usb += count.eq(count + 1)
+                with m.If(~self.to_boson):
+                    m.next = "FPGA"
+                with m.Elif(count == self._linger - 1):
                     m.d.usb += count.eq(0)
                     m.next = "DETACHING"
             with m.State("DETACHING"):
