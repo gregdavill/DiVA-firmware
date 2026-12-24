@@ -16,7 +16,6 @@ from amaranth_soc import wishbone
 
 from diva.blocks.cpu import VexRiscv
 from diva.blocks.i2c import BitbangI2C
-from diva.blocks.irq import InterruptController
 from diva.blocks.memtest import Memtest, MemtestRegisters
 from diva.blocks.rdl import RdlPeripheral
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
@@ -112,7 +111,6 @@ class DiVASoC(Elaboratable):
             return p
 
         peripheral("fw", RdlPeripheral("fw.rdl"))
-        irq = peripheral("irq", InterruptController())
 
         # The connector is the FPGA's, until the firmware gives it to the camera.
         m.submodules.usb_switch = usb_switch = USBSwitch(
@@ -256,8 +254,6 @@ class DiVASoC(Elaboratable):
         wiring.connect(m, cam.rx, video.boson)
         m.d.comb += [
             boson.tx.o.eq(cam.uart_tx), cam.uart_rx.eq(boson.rx.i),
-            irq.frame.eq(video.frame_event), irq.blit.eq(video.blit_event),
-            irq.hist.eq(video.hist_event), irq.boson.eq(cam.rx_event),
             cpu.irq.frame.eq(video.frame_event), cpu.irq.blit.eq(video.blit_event),
             cpu.irq.hist.eq(video.hist_event), cpu.irq.boson.eq(cam.rx_event),
             video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),

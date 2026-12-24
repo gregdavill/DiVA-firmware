@@ -8,7 +8,6 @@
 `include "blocks/fw.rdl"
 `include "blocks/timer.rdl"
 `include "blocks/clic.rdl"
-`include "blocks/irq.rdl"
 `include "blocks/spiflash.rdl"
 `include "blocks/i2c.rdl"
 `include "blocks/memtest.rdl"
@@ -30,7 +29,6 @@
 addrmap csr_map {
     sys_regs     sys     @ 0x0000;
     timer_regs   timer   @ 0x0100;
-    irq_regs     irq     @ 0x0200;
     fw_regs      fw      @ 0x0300;
     spi_regs     spi     @ 0x0400;
     i2c_regs     i2c     @ 0x0500;  // the board's own bus: the settings EEPROM, at 0x50
