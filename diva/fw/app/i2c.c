@@ -1,148 +1,87 @@
 #include "i2c.h"
 #include "diva.h"
-#include "timing.h"
 
-#define HALF 300u      /* cycles: 5 us, half a 100 kHz clock */
+/* The two controllers' registers are laid out alike (rdl/blocks/i2c.rdl). */
+static const uint32_t BASE[] = { [I2C_BOARD] = I2C_DIVIDER_ADDRESS, [I2C_DDC] = DDC_DIVIDER_ADDRESS };
+#define TX(on) REG32(BASE[on] + (I2C_TX_ADDRESS - I2C_DIVIDER_ADDRESS))
+#define RX(on) REG32(BASE[on] + (I2C_RX_ADDRESS - I2C_DIVIDER_ADDRESS))
 
-static void wait(void)
+#define START I2C_TX_START(1)
+#define STOP  I2C_TX_STOP(1)
+#define LINES (I2C_RX_SCL_MASK | I2C_RX_SDA_MASK)
+
+static uint32_t wait(int on)
 {
-    uint32_t t = TIMER_UPTIME + HALF;
-    while ((int32_t)(TIMER_UPTIME - t) < 0) {}
+    uint32_t rx;
+    while ((rx = RX(on)) & I2C_RX_BUSY_MASK) {}
+    return rx;
 }
 
-/* The board's own bus (the settings EEPROM) and the HDMI connector's DDC: their registers are
- * laid out alike. */
-static struct bus {
-    uint32_t out, in;       /* the registers' addresses */
-    uint32_t lines;
-    int stuck;              /* the clock was held low too long: do not wait for it again */
-} BUS[] = {
-    [I2C_BOARD] = { I2C_OUT_ADDRESS, I2C_IN_ADDRESS, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
-    [I2C_DDC]   = { DDC_OUT_ADDRESS, DDC_IN_ADDRESS, I2C_OUT_SCL(1) | I2C_OUT_SDA(1), 0 },
-};
-static struct bus *bus = &BUS[I2C_BOARD];       /* the one in use */
-
-static int in_scl(void) { return (REG32(bus->in) & I2C_IN_SCL_MASK) != 0; }
-static int in_sda(void) { return (REG32(bus->in) & I2C_IN_SDA_MASK) != 0; }
-
-static void scl(int v)
+static uint32_t transfer(int on, uint32_t tx)
 {
-    bus->lines = (bus->lines & ~I2C_OUT_SCL(1)) | I2C_OUT_SCL(v);
-    REG32(bus->out) = bus->lines;
-    if (v && !bus->stuck) {            /* a device may hold it low (clock stretching) */
-        uint32_t t = deadline_ms(2);
-        while (!in_scl())
-            if (time_after(t)) {
-                bus->stuck = 1;
-                break;
-            }
-    }
-    wait();
+    TX(on) = tx;
+    return wait(on);
 }
 
-static void sda(int v)
+/* 0: acknowledged. If not, the bus has been let go. */
+static int put(int on, uint32_t b, uint32_t flags)
 {
-    bus->lines = (bus->lines & ~I2C_OUT_SDA(1)) | I2C_OUT_SDA(v);
-    REG32(bus->out) = bus->lines;
+    uint32_t rx = transfer(on, b | I2C_TX_XFER(1) | flags);
+    if (!(rx & I2C_RX_TIMEOUT_MASK) && (rx & I2C_RX_ACK_MASK))
+        return 0;
+    if (rx & I2C_RX_HELD_MASK)
+        transfer(on, STOP);
+    return -1;
 }
 
-static void start(void) { sda(1); scl(1); sda(0); wait(); scl(0); }
-static void stop(void) { sda(0); scl(1); sda(1); wait(); }
-
-static int put(uint8_t b)              /* 0: acknowledged */
-{
-    for (int i = 7; i >= 0; i--) {
-        sda((b >> i) & 1);
-        scl(1);
-        scl(0);
-    }
-    sda(1);
-    scl(1);
-    int nack = in_sda();
-    scl(0);
-    return nack;
-}
-
-static uint8_t get(int ack)
-{
-    uint8_t b = 0;
-    sda(1);
-    for (int i = 0; i < 8; i++) {
-        scl(1);
-        b = (uint8_t)(b << 1 | in_sda());
-        scl(0);
-    }
-    sda(!ack);
-    scl(1);
-    scl(0);
-    sda(1);
-    return b;
-}
-
-/* Take a bus. A device stopped in the middle of sending a byte (we were restarted while reading
- * it) holds the data line low until it has been clocked on to a 1, or the byte's end: do that,
- * then end the transfer. Returns whether the bus is free. */
+/* Take a bus. We may have been restarted in the middle of using it: end that transfer, and free
+ * the data line if the target was sending a byte and holds it low. Returns whether the bus is
+ * free. */
 static int use(int on)
 {
-    bus = &BUS[on];
-    bus->stuck = 0;
-    if (in_scl() && !in_sda()) {
-        sda(1);
-        for (int i = 0; i < 9 && !in_sda(); i++) {
-            scl(0);
-            scl(1);
-        }
-        if (in_sda()) {             /* now, with no clock: its next bit might be a 0 */
-            wait();
-            sda(0);                 /* a start, which any device listens for */
-            wait();
-            sda(1);                 /* and a stop */
-            wait();
-        }
-    }
-    return in_scl() && in_sda();
+    uint32_t rx = wait(on);
+    if (rx & I2C_RX_HELD_MASK)
+        rx = transfer(on, STOP);
+    if ((rx & LINES) == I2C_RX_SCL_MASK)
+        rx = transfer(on, I2C_TX_CLEAR(1));
+    return (rx & LINES) == LINES;
 }
 
 int i2c_idle(int on) { return use(on); }
 
 /* The register's address: `alen` bytes (1 or 2), high first. */
-static int put_reg(uint8_t dev, uint32_t reg, int alen)
+static int put_reg(int on, uint8_t dev, uint32_t reg, int alen)
 {
-    if (put((uint8_t)(dev << 1)))
+    if (put(on, (uint32_t)dev << 1, START))
         return -1;
-    if (alen == 2 && put((uint8_t)(reg >> 8)))
+    if (alen == 2 && put(on, reg >> 8 & 0xFFu, 0))
         return -1;
-    return put((uint8_t)reg);
+    return put(on, reg & 0xFFu, 0);
 }
 
 int i2c_read_a(int on, uint8_t dev, uint32_t reg, int alen, uint8_t *buf, uint32_t n)
 {
     use(on);
-    start();
-    if (put_reg(dev, reg, alen)) {
-        stop();
+    if (put_reg(on, dev, reg, alen) || put(on, (uint32_t)dev << 1 | 1u, START))
         return -1;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t rx = transfer(on, 0xFFu | I2C_TX_XFER(1) | (i + 1 < n ? I2C_TX_ACK(1) : STOP));
+        if (rx & I2C_RX_TIMEOUT_MASK)
+            return -1;
+        buf[i] = (uint8_t)(rx & I2C_RX_DATA_MASK);
     }
-    start();
-    if (put((uint8_t)(dev << 1 | 1))) {
-        stop();
-        return -1;
-    }
-    for (uint32_t i = 0; i < n; i++)
-        buf[i] = get(i + 1 < n);
-    stop();
-    return bus->stuck ? -1 : 0;
+    return 0;
 }
 
 int i2c_write_a(int on, uint8_t dev, uint32_t reg, int alen, const uint8_t *buf, uint32_t n)
 {
     use(on);
-    start();
-    int bad = put_reg(dev, reg, alen);
-    for (uint32_t i = 0; i < n && !bad; i++)
-        bad = put(buf[i]);
-    stop();
-    return bad || bus->stuck ? -1 : 0;
+    if (put_reg(on, dev, reg, alen))
+        return -1;
+    for (uint32_t i = 0; i < n; i++)
+        if (put(on, buf[i], 0))
+            return -1;
+    return transfer(on, STOP) & I2C_RX_TIMEOUT_MASK ? -1 : 0;
 }
 
 int i2c_read(int on, uint8_t dev, uint8_t reg, uint8_t *buf, uint32_t n)

@@ -15,7 +15,7 @@ from luna.usb2 import USBDevice
 from amaranth_soc import wishbone
 
 from diva.blocks.cpu import VexRiscv
-from diva.blocks.i2c import BitbangI2C
+from diva.blocks.i2c import I2C
 from diva.blocks.memtest import Memtest, MemtestRegisters
 from diva.blocks.rdl import RdlPeripheral
 from diva.blocks.spiflash import SPIFlash, SPIFlashPins
@@ -189,7 +189,7 @@ class DiVASoC(Elaboratable):
         # them (driving reset low would hold the camera in reset).
         # The board's I2C bus, and the HDMI connector's DDC (level shifted to 5 V on the board).
         for name, resource in (("i2c", "i2c"), ("ddc", "hdmi_i2c")):
-            bus = peripheral(name, BitbangI2C())
+            bus = peripheral(name, I2C())
             pins = platform.request(resource, 0)
             m.d.comb += [
                 pins.scl.o.eq(0), pins.scl.oe.eq(bus.scl_oe), bus.scl_i.eq(pins.scl.i),

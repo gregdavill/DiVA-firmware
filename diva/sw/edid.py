@@ -7,7 +7,6 @@
 
 import argparse
 import sys
-import time
 from pathlib import Path
 
 EDID_ADDR = 0x50
@@ -21,69 +20,43 @@ OURS = ("720p60", "720p50", "720p30", "720p25", "720p24", "800x600p60",
 
 
 class DDC:
-    """An I2C master, bit-banged through DdcOut / DdcIn. A line at 1 is released."""
+    """The DDC bus's I2C controller, by its registers (DdcTx and DdcRx: rdl/blocks/i2c.rdl)."""
+
+    START, XFER, ACK, STOP = 1 << 8, 1 << 9, 1 << 10, 1 << 11
+    ACKED, BUSY, TIMEOUT, HELD = 1 << 8, 1 << 9, 1 << 10, 1 << 11
+
     def __init__(self, wb):
         from .wb import registers
         r = registers()
-        self.wb, self.out, self.inp = wb, r["DdcOut"], r["DdcIn"]
-        self.scl_v = self.sda_v = 1
-
-    def _put(self):
-        self.wb.write(self.out, self.scl_v | self.sda_v << 1)
+        self.wb, self.tx, self.rx = wb, r["DdcTx"], r["DdcRx"]
 
     def lines(self):
-        v = self.wb.read(self.inp)
-        return v & 1, v >> 1 & 1
+        v = self.wb.read(self.rx)
+        return v >> 12 & 1, v >> 13 & 1
 
-    def scl(self, v):
-        self.scl_v = v
-        self._put()
-        if v:
-            t0 = time.time()
-            while not self.lines()[0]:             # the display may hold it low
-                if time.time() - t0 > 0.05:
-                    raise OSError("DDC clock held low")
+    def transfer(self, tx):
+        self.wb.write(self.tx, tx)
+        while (v := self.wb.read(self.rx)) & self.BUSY:
+            pass
+        if v & self.TIMEOUT:
+            raise OSError("DDC clock held low")
+        return v
 
-    def sda(self, v):
-        self.sda_v = v
-        self._put()
-
-    def start(self):
-        self.sda(1); self.scl(1); self.sda(0); self.scl(0)
-
-    def stop(self):
-        self.sda(0); self.scl(1); self.sda(1)
-
-    def send(self, b):
+    def send(self, b, flags=0):
         """Returns whether it was acknowledged."""
-        for i in range(7, -1, -1):
-            self.sda(b >> i & 1); self.scl(1); self.scl(0)
-        self.sda(1); self.scl(1)
-        ack = not self.lines()[1]
-        self.scl(0)
-        return ack
-
-    def recv(self, ack):
-        b = 0
-        self.sda(1)
-        for _ in range(8):
-            self.scl(1)
-            b = b << 1 | self.lines()[1]
-            self.scl(0)
-        self.sda(0 if ack else 1); self.scl(1); self.scl(0); self.sda(1)
-        return b
+        return bool(self.transfer(b | self.XFER | flags) & self.ACKED)
 
     def read(self, addr, reg, n):
         try:
-            self.start()
-            if not (self.send(addr << 1) and self.send(reg)):
+            if not (self.send(addr << 1, self.START) and self.send(reg)):
                 raise OSError(f"no answer from {addr:#x}")
-            self.start()
-            if not self.send(addr << 1 | 1):
+            if not self.send(addr << 1 | 1, self.START):
                 raise OSError(f"no answer from {addr:#x} to a read")
-            return bytes(self.recv(i < n - 1) for i in range(n))
+            return bytes(self.transfer(0xFF | self.XFER | (self.ACK if i < n - 1 else self.STOP))
+                         & 0xFF for i in range(n))
         finally:
-            self.stop()
+            if self.wb.read(self.rx) & self.HELD:
+                self.transfer(self.STOP)
 
 
 def read_edid(ddc):

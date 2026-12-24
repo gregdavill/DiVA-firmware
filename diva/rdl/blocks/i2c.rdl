@@ -1,17 +1,28 @@
-// A bit-banged I2C bus (diva/blocks/i2c.py).
+// An I2C bus's controller (diva/blocks/i2c.py): transfers of a START, a byte and a STOP, each if
+// asked for.
 addrmap i2c_regs {
     default regwidth = 32;
 
-    // Each line is driven low while its bit is 0, released (pulled up) while 1; In reads the
-    // lines.
+    // `sync` cycles in a quarter of the bus's clock period, 8 or more: 100 kHz from 60 MHz.
+    reg { default sw = rw; field {} cycles[16] = 150; } Divider @ 0x00;
+    // A write begins a transfer. Written while Rx.busy, it is lost.
     reg {
-        default sw = rw;
-        field {} scl[0:0] = 1;
-        field {} sda[1:1] = 1;
-    } Out @ 0x00;
+        default sw = w;
+        field {} data[8] = 0;     // [7:0] to send; 0xFF to receive
+        field {} start[1] = 0;    // [8]  a START first
+        field {} xfer[1] = 0;     // [9]  the byte, and its acknowledge bit
+        field {} ack[1] = 0;      // [10] acknowledge it (one received, if more are wanted)
+        field {} stop[1] = 0;     // [11] a STOP after
+        field {} clear[1] = 0;    // [12] only free SDA from a target left in the middle of a byte
+    } Tx @ 0x04;
     reg {
         default sw = r;
-        field {} scl[0:0] = 0;
-        field {} sda[1:1] = 0;
-    } In @ 0x04;
+        field {} data[8] = 0;     // [7:0] the byte as it was on the bus: what was received
+        field {} ack[1] = 0;      // [8]  it was acknowledged
+        field {} busy[1] = 0;     // [9]  the transfer is still under way
+        field {} timeout[1] = 0;  // [10] it was given up: a target held SCL low for 2 ms
+        field {} held[1] = 0;     // [11] SCL is held low by us, as after any with no STOP
+        field {} scl[1] = 0;      // [12] the lines
+        field {} sda[1] = 0;      // [13]
+    } Rx @ 0x08;
 };

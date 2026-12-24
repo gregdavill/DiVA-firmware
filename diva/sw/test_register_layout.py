@@ -6,8 +6,12 @@ from diva.soc.memory_map import memory_map
 EXPECTED = {
     "FwCtrl": {"host": (0, 0), "buttons": (7, 4)},
     "FwCmd": {"value": (7, 0), "item": (15, 8), "failed": (16, 16), "op": (31, 24)},
-    "I2cOut": {"scl": (0, 0), "sda": (1, 1)},
-    "DdcOut": {"scl": (0, 0), "sda": (1, 1)},
+    "SpiTx": {"data": (7, 0), "start": (8, 8), "stop": (9, 9)},
+    "SpiRx": {"data": (7, 0), "busy": (8, 8)},
+    "DdcTx": {"data": (7, 0), "start": (8, 8), "xfer": (9, 9), "ack": (10, 10), "stop": (11, 11),
+              "clear": (12, 12)},
+    "DdcRx": {"data": (7, 0), "ack": (8, 8), "busy": (9, 9), "timeout": (10, 10),
+              "held": (11, 11), "scl": (12, 12), "sda": (13, 13)},
     "OverlayCtrl": {"enable": (0, 0), "buffer": (1, 1)},
     "OverlaySize": {"width": (10, 0), "height": (26, 16)},
     "OverlayPos": {"x0": (11, 0), "y0": (27, 16)},
@@ -48,7 +52,7 @@ def test_names():
     """A register's name in the whole map is its peripheral's with its own."""
     mm = memory_map()
     assert mm.registers["HrTestBase"] is mm.peripherals["hr_test"].registers["Base"]
-    assert (mm.registers["DdcOut"].address - mm.registers["I2cOut"].address
+    assert (mm.registers["DdcTx"].address - mm.registers["I2cTx"].address
             == mm.peripherals["ddc"].base - mm.peripherals["i2c"].base)
 
 

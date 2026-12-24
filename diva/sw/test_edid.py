@@ -53,47 +53,44 @@ class DecodeTestCase(unittest.TestCase):
 
 
 class Eeprom:
-    """An I2C EEPROM behind DdcOut / DdcIn, at the level of the two lines."""
-    def __init__(self, data, present=True):
+    """An I2C EEPROM on the bus of DdcTx / DdcRx, a transfer at a time."""
+    def __init__(self, data, present=True, stuck=False):
         from diva.sw.wb import registers
-        self.r, self.data, self.present = registers(), data, present
-        self.scl = self.sda = self.drive = 1
-        self.state, self.bits, self.n, self.ptr, self.rd = "idle", 0, 0, 0, False
+        self.r, self.data, self.present, self.stuck = registers(), data, present, stuck
+        self.state, self.ptr, self.rx, self.busy, self.held = "idle", 0, 0, 0, False
 
     def read(self, addr):
-        assert addr == self.r["DdcIn"]
-        return self.scl | (self.sda & self.drive) << 1
+        assert addr == self.r["DdcRx"]
+        if self.busy:
+            self.busy -= 1
+            return 1 << 9 | 0xEE
+        return self.rx | self.held << 11 | (not self.held) << 12 | 1 << 13
 
     def write(self, addr, v):
-        assert addr == self.r["DdcOut"]
-        scl, sda = v & 1, v >> 1 & 1
-        if self.scl and scl and sda != self.sda:          # start or stop
-            self.state, self.bits, self.n, self.drive = ("idle" if sda else "addr"), 0, 0, 1
-        elif scl and not self.scl:                        # rising: a bit
-            if self.state != "idle" and self.n < 8 and self.state != "send":
-                self.bits = self.bits << 1 | sda
-            elif self.state == "send" and self.n == 8 and sda:
-                self.state = "idle"                       # not acknowledged: the end
-            self.n += 1
-        elif self.scl and not scl:                        # falling: what to drive next
-            self.drive = 1
-            if self.n == 8 and self.state in ("addr", "reg"):
-                ok = self.present and (self.state == "reg" or self.bits >> 1 == 0x50)
-                self.drive = 0 if ok else 1
-                if not ok:
-                    self.state = "idle"
-                elif self.state == "addr":
-                    self.rd = self.bits & 1
-                else:
-                    self.ptr = self.bits
-            elif self.n == 9:
-                self.n = self.bits = 0
-                if self.state == "send":
-                    self.ptr += 1
-                self.state = "send" if self.rd else "reg"
-            if self.state == "send" and self.n < 8:
-                self.drive = self.data[self.ptr % len(self.data)] >> (7 - self.n) & 1
-        self.scl, self.sda = scl, sda
+        assert addr == self.r["DdcTx"] and not self.busy
+        self.busy, self.rx = 2, 0
+        if self.stuck:
+            self.rx, self.held = 1 << 10, False
+            return
+        byte, start, ack, stop = v & 0xFF, v >> 8 & 1, v >> 10 & 1, v >> 11 & 1
+        if start:
+            self.state = "addr"
+        if v >> 9 & 1:
+            if self.state == "addr":
+                ack = self.present and byte >> 1 == 0x50
+                self.state = ("send" if byte & 1 else "reg") if ack else "idle"
+            elif self.state == "reg":
+                self.ptr, ack = byte, 1
+            else:
+                assert self.state == "send" and byte == 0xFF
+                byte = self.data[self.ptr % len(self.data)]
+                self.ptr += 1
+                self.state = "send" if ack else "idle"
+            self.rx = byte | ack << 8
+        if stop:
+            assert self.state != "send"     # it would still hold the line
+            self.state = "idle"
+        self.held = not stop
 
 
 class DDCTestCase(unittest.TestCase):
@@ -103,7 +100,12 @@ class DDCTestCase(unittest.TestCase):
 
     def test_no_display(self):
         with self.assertRaises(OSError):
-            read_edid(DDC(Eeprom(block0(), present=False)))
+            read_edid(DDC(bus := Eeprom(block0(), present=False)))
+        self.assertFalse(bus.held)
+
+    def test_clock_held_low(self):
+        with self.assertRaisesRegex(OSError, "held low"):
+            read_edid(DDC(Eeprom(block0(), stuck=True)))
 
 
 if __name__ == "__main__":
