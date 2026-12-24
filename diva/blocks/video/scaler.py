@@ -391,7 +391,8 @@ class ScaledCompositor(wiring.Component):
         rot = Signal(2)                     # the first tap's RAM
         h_phase = Signal(6)
         base = hint + 1                     # padded x of the first tap: x - 1 + PAD
-        m.d.sync += [b0.eq(base >> 2), b1.eq((base + 4) >> 2), rot.eq(base[:2]),
+        # (b1 is base + 4's word, by an adder of its own: chained, the two did not meet timing)
+        m.d.sync += [b0.eq(base >> 2), b1.eq((hint + 5) >> 2), rot.eq(base[:2]),
                      h_phase.eq(Mux(self.smooth, hpos[10:16], 0))]
         enter = ~h_in & next_x0
         cur_in = i.de & (h_in | enter)
