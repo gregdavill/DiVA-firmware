@@ -1,3 +1,4 @@
+#include "clic.h"
 #include "gfx.h"
 #include "console.h"
 #include "diva.h"
@@ -341,8 +342,8 @@ void gfx_init(void)
     ramp(R_GOOD, PANEL, GOOD);
     ramp(R_WARN, PANEL, WARN);
     OVERLAY_POS = 0;
-    IRQ_CLEAR = IRQ_CLEAR_FRAME(1) | IRQ_CLEAR_BLIT(1);
-    IRQ_ENABLE = IRQ_ENABLE_FRAME(1) | IRQ_ENABLE_BLIT(1);
+    clic_enable(CLIC_FRAME, 1);
+    clic_enable(CLIC_BLIT, 1);
     gfx_resize(gfx_w, gfx_h);
 }
 
@@ -366,7 +367,7 @@ void gfx_resize(int w, int h)
     end = deadline_ms(100);
     while (blit_running && !time_after(end)) {}
     if (blit_running)
-        LOG("gfx: blitter not done: status %x pending %x enable %x", BLIT_STATUS, IRQ_PENDING, IRQ_ENABLE);
+        LOG("gfx: blitter not done: status %x pending %x enable %x", BLIT_STATUS, clic_pending(), clic_enabled());
     blit_running = 0;
     flip_pending = 0;
     back = 1;
@@ -385,26 +386,26 @@ static void flip(void)
     OVERLAY_CTRL = flip_ctrl;
 }
 
-void gfx_irq(uint32_t pending)
+void gfx_frame_irq(void)
 {
-    if (pending & IRQ_PENDING_FRAME_MASK) {
-        frame_at = TIMER_UPTIME;
-        frame_events++;
-        /* (A flip just before this may or may not have been in time; if not, the next.) */
-        if (pos_wait && (TIMER_UPTIME - flip_at > TAKEN_CYCLES
-                         || (OVERLAY_POS != POS_OFF
-                             && overlay_shown_buffer_get() == (uint32_t)shown_plane))) {
-            OVERLAY_POS = 0;
-            pos_wait = 0;
-        }
+    frame_at = TIMER_UPTIME;
+    frame_events++;
+    /* (A flip just before this may or may not have been in time; if not, the next.) */
+    if (pos_wait && (TIMER_UPTIME - flip_at > TAKEN_CYCLES
+                     || (OVERLAY_POS != POS_OFF
+                         && overlay_shown_buffer_get() == (uint32_t)shown_plane))) {
+        OVERLAY_POS = 0;
+        pos_wait = 0;
     }
-    if (pending & IRQ_PENDING_BLIT_MASK) {
-        blit_running = 0;
-        gfx_blit_cycles = TIMER_UPTIME - t_run;
-        if (flip_pending) {
-            flip();
-            flip_pending = 0;
-        }
+}
+
+void gfx_blit_irq(void)
+{
+    blit_running = 0;
+    gfx_blit_cycles = TIMER_UPTIME - t_run;
+    if (flip_pending) {
+        flip();
+        flip_pending = 0;
     }
 }
 

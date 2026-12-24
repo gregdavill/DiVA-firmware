@@ -1,3 +1,4 @@
+#include "clic.h"
 #include "buttons.h"
 #include "diva.h"
 
@@ -26,10 +27,9 @@ void buttons_tick(void)
 
 uint32_t buttons_take(void)
 {
-    uint32_t mstatus;
-    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
+    uint32_t mstatus = irq_off();
     uint32_t e = events;
     events = 0;
-    __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
+    irq_restore(mstatus);
     return e;
 }

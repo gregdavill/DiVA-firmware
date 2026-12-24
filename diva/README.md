@@ -138,10 +138,13 @@ Staying in the bootloader after `dfu-util -e` or `reboot --bootloader` needs the
 DiVA-bootloader (the tinybx-bootloader port), which stays when the flash Write Enable
 Latch is set. foboot only stays when the top button is held.
 
-Interrupts: the timer (MTIP), and the SoC's events on external interrupt 0 through
-`IrqPending`/`IrqEnable`/`IrqClear`: `frame` (the display's vertical blanking starts: the
+Interrupts are a RISC-V CLIC (the `smclic` extension, specification v0.10), in place of
+VexRiscv's own: `diva/blocks/cpu/clic.py`, and the CPU's part in `verilog/clic.patch` beside it.
+There is one interrupt level, so handlers do not nest, and each interrupt has a priority of 0 to 7
+(`clicintctl`) and a trigger (`clicintattr`), reached through the `miselect` and `mireg` CSRs
+(`diva/fw/common/clic.h`). Their numbers are in `diva/rdl/blocks/clic.rdl`: `timer`, `frame` (the display's vertical blanking starts: the
 frame has been requested, so overlay and video settings written now are taken at the next
-frame's start), `blit` (the blitter's chain has finished) `hist` (a camera frame's
+frame's start), `blit` (the blitter's chain has finished), `hist` (a camera frame's
 histogram is complete) and `boson` (16 bytes wait in the camera UART's 64-byte FIFO: the
 firmware moves them to a buffer of its own). An exception stops the application with its cause in the console and
 the LED red, for the debugger.

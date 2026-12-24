@@ -34,8 +34,9 @@ void gfx_init(void);
 void gfx_picture(uint32_t i, uint32_t rgb);
 /* A new screen size: both planes cleared, the overlay sized to it; draw the scene again. */
 void gfx_resize(int w, int h);
-/* From the interrupt handler: IrqPending's bits (frame, blit). */
-void gfx_irq(uint32_t pending);
+/* The interrupts: the display's frame, and the blitter done. */
+void gfx_frame_irq(void);
+void gfx_blit_irq(void);
 /* Frame starts seen (the display's vertical blanking), from the interrupt. */
 void gfx_poll(void);        /* from the main loop */
 uint32_t gfx_frames(void);

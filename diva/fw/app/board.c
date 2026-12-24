@@ -1,3 +1,4 @@
+#include "clic.h"
 #include "board.h"
 #include "diva.h"
 
@@ -24,8 +25,7 @@ static inline __attribute__((always_inline)) uint32_t spi(uint32_t out)
  * boot RAM, with interrupts off, and touches nothing in the flash (its reads would give 0). */
 static FAST void security_read(uint32_t reg, volatile uint8_t *b, uint32_t n)
 {
-    uint32_t mstatus;
-    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
+    uint32_t mstatus = irq_off();
     /* An instruction line may still be on its way from the flash: let it land. */
     uint32_t t = TIMER_UPTIME;
     while (TIMER_UPTIME - t < 6000) {}
@@ -42,7 +42,7 @@ static FAST void security_read(uint32_t reg, volatile uint8_t *b, uint32_t n)
     SPI_OUT = 0;
     (void)SPI_OUT;                          /* written, before anything is fetched from it */
     __asm__ volatile ("fence.i");
-    __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
+    irq_restore(mstatus);
 }
 
 void board_read(void)

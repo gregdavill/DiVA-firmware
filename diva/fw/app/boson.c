@@ -2,6 +2,7 @@
  * arguments, CRC-16 (0x1021, initial 0x1D0F, over the unescaped bytes from the channel on), 0xAE;
  * 0x8E/0xAE/0x9E within a frame are sent as 0x9E and the byte less 0x0D. */
 #include "boson.h"
+#include "clic.h"
 #include "console.h"
 #include "diva.h"
 #include "splash.h"
@@ -52,18 +53,6 @@ static volatile int receiving;
 static volatile int busy;               /* a command is waiting for its reply */
 static volatile int lent;               /* the host has the UART (FwUart) */
 
-static uint32_t irq_off(void)
-{
-    uint32_t mstatus;
-    __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
-    return mstatus;
-}
-
-static void irq_restore(uint32_t mstatus)
-{
-    __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
-}
-
 /* What the camera says outside the protocol's frames, its boot text, found by a command instead
  * of its reply. */
 static uint8_t text[1024];
@@ -102,11 +91,11 @@ void boson_tick(void)
             FW_UART = 0;
         }
         lent = 0;
-        irq_enable_boson_set((uint32_t)receiving);
+        clic_enable(CLIC_BOSON, receiving);
     } else if ((v & FW_UART_REQUEST_MASK) && !busy) {
         ticks = 0;
         lent = 1;
-        irq_enable_boson_set(0);
+        clic_enable(CLIC_BOSON, 0);
         FW_UART = FW_UART_REQUEST(1) | FW_UART_GRANTED(1);
     }
 }
@@ -130,7 +119,7 @@ static void receive(int on)
 {
     uint32_t s = irq_off();
     receiving = on;
-    irq_enable_boson_set(on && !lent);
+    clic_enable(CLIC_BOSON, on && !lent);
     irq_restore(s);
 }
 

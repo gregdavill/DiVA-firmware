@@ -13,6 +13,7 @@
 #include "boson.h"
 #include "buttons.h"
 #include "camera.h"
+#include "clic.h"
 #include "command.h"
 #include "console.h"
 #include "display.h"
@@ -96,39 +97,62 @@ void app_usb_toggle(void)
     USB_CTRL = USB_CTRL_BOSON(boson);
 }
 
-__attribute__((interrupt("machine"), section(".fast")))
+#define FAST __attribute__((section(".fast")))
+
+static FAST void tick_irq(void)
+{
+    TIMER_CMP = TIMER_CMP + TICK;
+    uint32_t t = ++ticks;
+    buttons_tick();
+    boson_tick();
+    /* Blue while the camera has the USB; else green, blinking. */
+    SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
+    if ((int32_t)(TIMER_UPTIME - TIMER_CMP) > (int32_t)TICK)
+        TIMER_CMP = TIMER_UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
+}
+
+/* The handlers (mtvt), by the interrupts' numbers. */
+typedef void (*handler)(void);
+__attribute__((section(".fast.vectors"), aligned(128))) static const handler VECTORS[32] = {
+    [CLIC_TIMER] = tick_irq,
+    [CLIC_FRAME] = gfx_frame_irq,
+    [CLIC_BLIT]  = gfx_blit_irq,
+    [CLIC_BOSON] = boson_receive,
+};
+
+/* Every trap (mtvec, on 64 bytes). mnxti gives each interrupt waiting in turn, by priority, and
+ * clears it if it came by an edge: one that comes while its handler runs is handled again. */
+__attribute__((interrupt("machine"), section(".fast"), aligned(64)))
 void trap(void)
 {
-    uint32_t cause;
-    __asm__ volatile ("csrr %0, mcause" : "=r"(cause));
-    if (cause == 0x80000007u) {          /* machine timer */
-        TIMER_CMP = TIMER_CMP + TICK;
-        uint32_t t = ++ticks;
-        buttons_tick();
-        boson_tick();
-        /* Blue while the camera has the USB; else green, blinking. */
-        SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
-        if ((int32_t)(TIMER_UPTIME - TIMER_CMP) > (int32_t)TICK)
-            TIMER_CMP = TIMER_UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
-    } else if (cause == 0x8000000Bu) {   /* machine external: the SoC's IrqPending */
-        uint32_t p = IRQ_PENDING;
-        IRQ_CLEAR = p & ~IRQ_PENDING_BOSON_MASK;
-        if (p & IRQ_PENDING_BOSON_MASK) {
-            boson_receive();
-            IRQ_CLEAR = IRQ_CLEAR_BOSON(1);     /* now that its level has fallen */
-        }
-        gfx_irq(p);
-    } else if (!(cause & 0x80000000u)) {
+    uint32_t cause = csr_read(mcause);
+    if (!(cause & 0x80000000u)) {
         /* An exception: stopped here, for the debugger (which needs the USB), with the LED red. */
-        uint32_t epc, tval;
-        __asm__ volatile ("csrr %0, mepc" : "=r"(epc));
-        __asm__ volatile ("csrr %0, mtval" : "=r"(tval));
-        LOG("trap: cause %u at %x (%x)", cause, epc, tval);
+        LOG("trap: cause %u at %x (%x)", cause & 0xFFFu, csr_read(mepc), csr_read(mtval));
         SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(1);
         USB_CTRL = 0;
         for (;;)
             ;
     }
+    for (;;) {
+        const handler *next;
+        __asm__ volatile ("csrrci %0, " CSR_NAME(CSR_MNXTI) ", 8" : "=r"(next) :: "memory");
+        if (!next)
+            break;
+        (*next)();
+    }
+}
+
+/* The interrupts' triggers, and their priorities: the camera's UART has the least time. */
+static void irq_setup(void)
+{
+    csr_write(mtvec, (uintptr_t)&trap);
+    csr_write(CSR_MTVT, (uintptr_t)VECTORS);
+    csr_write(CSR_MINTTHRESH, 0);
+    clic_setup(CLIC_BOSON, CLIC_LEVEL, 3);
+    clic_setup(CLIC_FRAME, CLIC_EDGE, 2);
+    clic_setup(CLIC_BLIT, CLIC_EDGE, 1);
+    clic_setup(CLIC_TIMER, CLIC_LEVEL, 0);
 }
 
 /* The raster of the output in use, taken at the end of the frame being sent. */
@@ -508,14 +532,12 @@ static void splash_display(void)
 int main(void)
 {
     LOG("app: start\n");
-    __asm__ volatile ("csrw mtvec, %0" :: "r"(&trap));
+    irq_setup();
     USB_CTRL = 0;                        /* (the CPU alone may have been restarted) */
     TIMER_CMP = TIMER_UPTIME + TICK;
     TIMER_CTRL = 1;
-    __asm__ volatile ("csrs mie, %0" :: "r"(1u << 7));     /* MTIE */
-    __asm__ volatile ("csrw 0xBC0, %0" :: "r"(1u));         /* VexRiscv's external mask: 0 */
-    __asm__ volatile ("csrs mie, %0" :: "r"(1u << 11));    /* MEIE */
-    __asm__ volatile ("csrs mstatus, %0" :: "r"(1u << 3)); /* MIE */
+    clic_enable(CLIC_TIMER, 1);
+    csr_set(mstatus, 1u << 3);           /* MIE */
 
     splash_print("DiVA gateware %08x, 60 MHz VexRiscv", SYS_GIT_REV);
     board_read();
