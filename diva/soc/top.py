@@ -256,7 +256,7 @@ class DiVASoC(Elaboratable):
         m.d.comb += [
             boson.tx.o.eq(cam.uart_tx), cam.uart_rx.eq(boson.rx.i),
             irq.frame.eq(video.frame_event), irq.blit.eq(video.blit_event),
-            irq.hist.eq(video.hist_event),
+            irq.hist.eq(video.hist_event), irq.boson.eq(cam.rx_event),
             video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),
             video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),

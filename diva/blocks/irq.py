@@ -1,5 +1,5 @@
-"""The SoC's interrupt controller: an event (a pulse in `sync`) sets its pending bit, which the
-CPU clears; `irq` is raised while a pending bit is enabled. The events are the fields of the
+"""The SoC's interrupt controller: an event (a pulse in `sync`, or a level) sets its pending bit,
+which the CPU clears (a level still high sets it again); `irq` is raised while a pending bit is enabled. The events are the fields of the
 registers in `irq.rdl`."""
 
 from amaranth import *
@@ -16,6 +16,7 @@ class InterruptController(RdlPeripheral):
             "frame": In(1),
             "blit":  In(1),
             "hist":  In(1),
+            "boson": In(1),
             "irq":   Out(1),
         })
 
@@ -23,7 +24,7 @@ class InterruptController(RdlPeripheral):
         m = super().elaborate(platform)
         r = self.regs
         raised = []
-        for name in ("frame", "blit", "hist"):
+        for name in ("frame", "blit", "hist", "boson"):
             pending = Signal(name=f"{name}_pending")
             clear = getattr(r.clear.f, name)
             m.d.sync += pending.eq((pending & ~(clear.w_stb & clear.w_data))

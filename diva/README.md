@@ -141,8 +141,9 @@ Latch is set. foboot only stays when the top button is held.
 Interrupts: the timer (MTIP), and the SoC's events on external interrupt 0 through
 `IrqPending`/`IrqEnable`/`IrqClear`: `frame` (the display's vertical blanking starts: the
 frame has been requested, so overlay and video settings written now are taken at the next
-frame's start), `blit` (the blitter's chain has finished) and `hist` (a camera frame's
-histogram is complete). An exception stops the application with its cause in the console and
+frame's start), `blit` (the blitter's chain has finished) `hist` (a camera frame's
+histogram is complete) and `boson` (16 bytes wait in the camera UART's 64-byte FIFO: the
+firmware moves them to a buffer of its own). An exception stops the application with its cause in the console and
 the LED red, for the debugger.
 
 The registers are described in SystemRDL, once. Each peripheral has a file of its own in

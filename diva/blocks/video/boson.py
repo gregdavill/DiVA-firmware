@@ -37,6 +37,7 @@ from .stream import raw_stream
 __all__ = ["BosonRx", "BosonControl", "BosonRxControl"]
 
 BAUD = 921600
+RX_IRQ_LEVEL = 16       # bytes waiting; the FIFO has room for 0.5 ms more
 
 
 class BosonRxControl(wiring.Signature):
@@ -56,6 +57,7 @@ class BosonControl(RdlPeripheral):
         super().__init__("boson.rdl", {
             "uart_tx":  Out(1, init=1),
             "uart_rx":  In(1, init=1),
+            "rx_event": Out(1),         # while RX_IRQ_LEVEL bytes or more are waiting
             "reset":    Out(1),
             "ext_sync": Out(2),         # [0] drive the pulses, [1] two a frame
             "rx":       Out(BosonRxControl()),
@@ -82,6 +84,7 @@ class BosonControl(RdlPeripheral):
             uart.tx_we.eq(tx.data.w_stb), uart.tx_data.eq(tx.data.w_data),
             got.data.r_data.eq(uart.rx_data), got.valid.r_data.eq(uart.rx_valid),
             uart.rx_pop.eq(got.data.r_stb & uart.rx_valid),
+            self.rx_event.eq(uart.rx_level >= RX_IRQ_LEVEL),
             us.tx_full.r_data.eq(uart.tx_full), us.rx_valid.r_data.eq(uart.rx_valid),
             us.overruns.r_data.eq(uart.overruns), us.framing.r_data.eq(uart.framing),
         ]

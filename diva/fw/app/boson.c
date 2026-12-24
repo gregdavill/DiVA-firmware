@@ -41,52 +41,80 @@ static void tx_body(uint8_t b)
     }
 }
 
-/* What the camera says outside the protocol's frames: its boot text. Bytes wait in `text`, put
- * there by the tick while listening (bursts at the full 92 a ms: the UART's FIFO holds 22 ms of it) or by a command that finds them instead of its reply. */
-static volatile uint8_t text[8192];
-static volatile uint32_t text_in;
-static uint32_t text_out;
-static volatile int listening, busy;
-static int ready;
+/* The bytes received: moved here from the UART's FIFO (64 bytes, 0.7 ms) by its interrupt, at 16
+ * waiting, and by the tick for the last few; only while listening or in a command. */
+static volatile uint8_t rxq[8192];
+static volatile uint32_t rxq_in;
+static uint32_t rxq_out;
+static volatile int receiving;
+
+/* What the camera says outside the protocol's frames, its boot text, found by a command instead
+ * of its reply. */
+static uint8_t text[1024];
+static uint32_t text_in, text_out;
+static int listening, ready;
 
 static void text_put(uint8_t c)
 {
-    text[text_in % sizeof text] = c;
-    text_in = text_in + 1;
+    text[text_in++ % sizeof text] = c;
+}
+
+/* With interrupts off, or in one. */
+void boson_receive(void)
+{
+    if (!receiving)
+        return;
+    for (uint32_t v; (v = BOSON_RX) & BOSON_RX_VALID_MASK;) {
+        rxq[rxq_in % sizeof rxq] = (uint8_t)v;
+        rxq_in = rxq_in + 1;
+    }
+}
+
+/* The next byte received, or -1. */
+static int take(void)
+{
+    if (rxq_out == rxq_in) {            /* sooner than the interrupt, when it can */
+        uint32_t mstatus;
+        __asm__ volatile ("csrrci %0, mstatus, 8" : "=r"(mstatus));
+        boson_receive();
+        __asm__ volatile ("csrs mstatus, %0" :: "r"(mstatus & 8u));
+        if (rxq_out == rxq_in)
+            return -1;
+    }
+    if (rxq_in - rxq_out > sizeof rxq)
+        rxq_out = rxq_in - sizeof rxq;
+    return rxq[rxq_out++ % sizeof rxq];
+}
+
+static void receive(int on)
+{
+    receiving = on;
+    irq_enable_boson_set((uint32_t)on);
 }
 
 void boson_listen(int on)
 {
     ready = 0;
     text_out = text_in;
+    rxq_out = rxq_in;
     listening = on;
+    receive(on);
 }
 
 int boson_ready(void) { return ready; }
-
-void boson_tick(void)
-{
-    if (!listening || busy)
-        return;
-    for (uint32_t v; (v = BOSON_RX) & BOSON_RX_VALID_MASK;)
-        text_put((uint8_t)v);
-}
 
 void boson_text_poll(void)
 {
     static char line[72];
     static uint32_t n;
     static int in_frame, word;
-    if (listening) {            /* sooner than the tick, when it can: a burst may not wait for it */
-        busy = 1;
-        for (uint32_t v; (v = BOSON_RX) & BOSON_RX_VALID_MASK;)
-            text_put((uint8_t)v);
-        busy = 0;
-    }
     if (text_in - text_out > sizeof text)
         text_out = text_in - sizeof text;
-    while (text_out != text_in) {
-        uint8_t c = text[text_out++ % sizeof text];
+    for (;;) {
+        int next = text_out != text_in ? text[text_out++ % sizeof text] : take();
+        if (next < 0)
+            break;
+        uint8_t c = (uint8_t)next;
         if (c == START || in_frame) {           /* a reply nobody waited for */
             in_frame = c != END;
         } else if (c == '\n' || c == '\r') {
@@ -108,9 +136,9 @@ void boson_text_poll(void)
 static int rx(uint32_t deadline)
 {
     for (;;) {
-        uint32_t v = BOSON_RX;                  /* a read takes the byte */
-        if (v & BOSON_RX_VALID_MASK)
-            return (int)(v & 0xFFu);
+        int c = take();
+        if (c >= 0)
+            return c;
         if (time_after(deadline))
             return -1;
     }
@@ -132,8 +160,8 @@ static int command(uint32_t fn, const uint8_t *args, uint32_t n_args,
     uint8_t body[96];
     if (n_args > sizeof body - 15)
         return -2;
-    for (uint32_t v; (v = BOSON_RX) & BOSON_RX_VALID_MASK;)
-        text_put((uint8_t)v);
+    for (int c; (c = take()) >= 0;)
+        text_put((uint8_t)c);
     seq++;
     body[0] = 0;
     put32(body + 1, seq);
@@ -195,18 +223,18 @@ static int command(uint32_t fn, const uint8_t *args, uint32_t n_args,
 int boson_command(uint32_t fn, const uint8_t *args, uint32_t n_args,
                   uint8_t *reply, uint32_t reply_max, uint32_t *status)
 {
-    busy = 1;                   /* the replies are not the tick's */
+    receive(1);
     int r = command(fn, args, n_args, reply, reply_max, status, REPLY_MS);
-    busy = 0;
+    receive(listening);
     return r;
 }
 
 int boson_answers(void)
 {
     uint8_t b[4];
-    busy = 1;
+    receive(1);
     int r = command(BOSON_GETCAMERASN, 0, 0, b, sizeof b, 0, ASK_MS);
-    busy = 0;
+    receive(listening);
     return r >= 4;
 }
 

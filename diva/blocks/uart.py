@@ -2,8 +2,8 @@
 
 `divider` is clock cycles per bit. RX samples each bit in its middle, timed from the start
 bit's falling edge, and checks the stop bit (a byte with a bad stop bit is dropped, counted in
-`framing`). Bytes arriving while the RX FIFO is full are counted in `overruns`; its 2048 (a block
-RAM) hold 22 ms at 921600 baud, for the firmware to empty at its 10 ms tick.
+`framing`). Bytes arriving while the RX FIFO is full are counted in `overruns`; its 64 hold
+0.7 ms at 921600 baud. `rx_level` is how many are waiting, to interrupt the CPU on.
 """
 
 from amaranth import *
@@ -28,6 +28,7 @@ class UART(wiring.Component):
             "rx_data":  Out(8),
             "rx_valid": Out(1),
             "rx_pop":   In(1),
+            "rx_level": Out(range(rx_depth + 1)),
             "overruns": Out(8),
             "framing":  Out(8),
         })
@@ -60,6 +61,7 @@ class UART(wiring.Component):
         m.submodules.rx_sync = FFSynchronizer(self.rx, rx, init=1)
         m.submodules.rx_fifo = rxf = SyncFIFOBuffered(width=8, depth=self._rx_depth)
         m.d.comb += [self.rx_data.eq(rxf.r_data), self.rx_valid.eq(rxf.r_rdy),
+                     self.rx_level.eq(rxf.level),
                      rxf.r_en.eq(self.rx_pop)]
         rx_sr = Signal(8)
         rx_bits = Signal(range(10))

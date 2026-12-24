@@ -61,9 +61,9 @@ int boson_answers(void);                /* whether it replies to a command (50 m
 int boson_setup(struct boson_info *info);  /* who it is, 16-bit output, telemetry; 0 if done */
 int boson_sync(struct boson_info *info);   /* its frames from the display's pulses; 0 if so */
 
-/* Its text on the UART: listened for (not at other times: the host tools use the UART too) by
- * the 100 Hz tick, and put in the log a line at a time. */
+/* Its text on the UART: listened for (not at other times: the host tools use the UART too), and
+ * put in the log a line at a time. */
 void boson_listen(int on);
-void boson_tick(void);
+void boson_receive(void);               /* for the UART's interrupt and the 100 Hz tick */
 void boson_text_poll(void);
 int boson_ready(void);                  /* its text has reached the end of its boot */

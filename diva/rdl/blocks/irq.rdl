@@ -8,22 +8,27 @@ addrmap irq_regs {
     //          and video settings written from here are taken at the next frame's start
     //   blit   the blitter has finished a chain
     //   hist   a camera frame's histogram is complete (the AGC's moment)
+    //   boson  16 bytes or more wait in the camera UART's FIFO: set again while they do, so
+    //          clear it after reading them
     reg {
         default sw = r;
         field {} frame[0:0] = 0;
         field {} blit[1:1] = 0;
         field {} hist[2:2] = 0;
+        field {} boson[3:3] = 0;
     } Pending @ 0x00;
     reg {
         default sw = rw;
         field {} frame[0:0] = 0;
         field {} blit[1:1] = 0;
         field {} hist[2:2] = 0;
+        field {} boson[3:3] = 0;
     } Enable @ 0x04;
     reg {
         default sw = w;
         field {} frame[0:0] = 0;
         field {} blit[1:1] = 0;
         field {} hist[2:2] = 0;
+        field {} boson[3:3] = 0;
     } Clear @ 0x08;
 };

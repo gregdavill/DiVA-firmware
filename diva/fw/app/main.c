@@ -105,14 +105,18 @@ void trap(void)
         TIMER_CMP = TIMER_CMP + TICK;
         uint32_t t = ++ticks;
         buttons_tick();
-        boson_tick();
+        boson_receive();
         /* Blue while the camera has the USB; else green, blinking. */
         SYS_LEDS = SYS_LEDS_MANUAL(1) | SYS_LEDS_RGB(usb_boson() ? 4 : (t / 50) & 1 ? 2 : 0);
         if ((int32_t)(TIMER_UPTIME - TIMER_CMP) > (int32_t)TICK)
             TIMER_CMP = TIMER_UPTIME + TICK;   /* far behind (a stall): no burst of catch-up ticks */
     } else if (cause == 0x8000000Bu) {   /* machine external: the SoC's IrqPending */
         uint32_t p = IRQ_PENDING;
-        IRQ_CLEAR = p;
+        IRQ_CLEAR = p & ~IRQ_PENDING_BOSON_MASK;
+        if (p & IRQ_PENDING_BOSON_MASK) {
+            boson_receive();
+            IRQ_CLEAR = IRQ_CLEAR_BOSON(1);     /* now that its level has fallen */
+        }
         gfx_irq(p);
     } else if (!(cause & 0x80000000u)) {
         /* An exception: stopped here, for the debugger (which needs the USB), with the LED red. */
