@@ -28,7 +28,7 @@ def main():
     ap.add_argument("--allow-timing-fail", action="store_true",
                     help="write the bitstream even if timing fails")
     ap.add_argument("--no-build", action="store_true",
-                    help="elaborate and write the build files only")
+                    help="build the firmware and elaborate the gateware only")
     args = ap.parse_args()
 
     fw = Path(args.build_dir).resolve() / "fw"
