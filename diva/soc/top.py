@@ -137,8 +137,6 @@ class DiVASoC(Elaboratable):
         # bootloader.
         cpu_hold = Signal()
         m.d.comb += [
-            cpu.timer_irq.eq(system.timer_irq),
-            cpu.irq.eq(irq.irq),
             cpu.reset.eq(system.cpu_reset | cpu_hold),
         ]
 

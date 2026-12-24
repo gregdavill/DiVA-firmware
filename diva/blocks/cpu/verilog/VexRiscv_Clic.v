@@ -1,14 +1,19 @@
 // Generator : SpinalHDL v1.9.4    git head : 270018552577f3bb8e5339ee2583c9c22d324215
 // Component : VexRiscv
-// Git hash  : 8542a5786b26857f3ef830ae9e72eec031df42d3
 
 `timescale 1ns/1ps
 
 module VexRiscv (
   input  wire [31:0]   externalResetVector,
-  input  wire          timerInterrupt,
-  input  wire          softwareInterrupt,
-  input  wire [31:0]   externalInterruptArray,
+  input  wire          clic_valid,
+  input  wire [4:0]    clic_id,
+  input  wire [7:0]    clic_level,
+  output reg           clic_claim,
+  output wire [12:0]   clic_select,
+  output reg  [1:0]    clic_write,
+  output wire [31:0]   clic_writeData,
+  input  wire [31:0]   clic_readData0,
+  input  wire [31:0]   clic_readData1,
   input  wire          debug_bus_cmd_valid,
   output reg           debug_bus_cmd_ready,
   input  wire          debug_bus_cmd_payload_wr,
@@ -447,7 +452,6 @@ module VexRiscv (
   wire       [33:0]   memory_MUL_LH;
   wire       [31:0]   memory_MUL_LL;
   wire                execute_CSR_READ_OPCODE;
-  wire                execute_CSR_WRITE_OPCODE;
   wire                execute_IS_CSR;
   wire       [1:0]    memory_ENV_CTRL;
   wire       [1:0]    _zz_memory_ENV_CTRL;
@@ -455,6 +459,7 @@ module VexRiscv (
   wire       [1:0]    _zz_execute_ENV_CTRL;
   wire       [1:0]    writeBack_ENV_CTRL;
   wire       [1:0]    _zz_writeBack_ENV_CTRL;
+  wire                execute_CSR_WRITE_OPCODE;
   wire       [31:0]   memory_BRANCH_CALC;
   wire                memory_BRANCH_DO;
   wire       [31:0]   execute_PC;
@@ -673,7 +678,6 @@ module VexRiscv (
   wire                CsrPlugin_exceptionPendings_1;
   wire                CsrPlugin_exceptionPendings_2;
   wire                CsrPlugin_exceptionPendings_3;
-  wire                externalInterrupt;
   wire                contextSwitching;
   reg        [1:0]    CsrPlugin_privilege;
   reg                 CsrPlugin_forceMachineWire;
@@ -949,20 +953,21 @@ module VexRiscv (
   reg                 CsrPlugin_mstatus_MIE;
   reg                 CsrPlugin_mstatus_MPIE;
   reg        [1:0]    CsrPlugin_mstatus_MPP;
-  reg                 CsrPlugin_mip_MEIP;
-  reg                 CsrPlugin_mip_MTIP;
-  reg                 CsrPlugin_mip_MSIP;
-  reg                 CsrPlugin_mie_MEIE;
-  reg                 CsrPlugin_mie_MTIE;
-  reg                 CsrPlugin_mie_MSIE;
+  reg        [31:0]   CsrPlugin_mscratch;
   reg                 CsrPlugin_mcause_interrupt;
-  reg        [3:0]    CsrPlugin_mcause_exceptionCode;
+  reg        [11:0]   CsrPlugin_mcause_exceptionCode;
   reg        [31:0]   CsrPlugin_mtval;
   reg        [63:0]   CsrPlugin_mcycle;
   reg        [63:0]   CsrPlugin_minstret;
-  wire                _zz_when_CsrPlugin_l1302;
-  wire                _zz_when_CsrPlugin_l1302_1;
-  wire                _zz_when_CsrPlugin_l1302_2;
+  reg        [24:0]   CsrPlugin_clicCsr_mtvt;
+  reg        [7:0]    CsrPlugin_clicCsr_mil;
+  reg        [7:0]    CsrPlugin_clicCsr_mpil;
+  reg        [7:0]    CsrPlugin_clicCsr_mintthresh;
+  reg        [12:0]   CsrPlugin_clicCsr_miselect;
+  wire                CsrPlugin_clicCsr_taken;
+  wire                CsrPlugin_clicCsr_mnxti_bySavedLevel;
+  wire                CsrPlugin_clicCsr_mnxti_suitable;
+  wire                CsrPlugin_clicCsr_swap;
   reg                 CsrPlugin_exceptionPortCtrl_exceptionValids_decode;
   reg                 CsrPlugin_exceptionPortCtrl_exceptionValids_execute;
   reg                 CsrPlugin_exceptionPortCtrl_exceptionValids_memory;
@@ -977,50 +982,49 @@ module VexRiscv (
   wire       [1:0]    CsrPlugin_exceptionPortCtrl_exceptionTargetPrivilege;
   wire       [1:0]    _zz_CsrPlugin_exceptionPortCtrl_exceptionContext_code;
   wire                _zz_CsrPlugin_exceptionPortCtrl_exceptionContext_code_1;
-  wire                when_CsrPlugin_l1259;
-  wire                when_CsrPlugin_l1259_1;
-  wire                when_CsrPlugin_l1259_2;
-  wire                when_CsrPlugin_l1259_3;
-  wire                when_CsrPlugin_l1272;
+  wire                when_CsrPlugin_l1347;
+  wire                when_CsrPlugin_l1347_1;
+  wire                when_CsrPlugin_l1347_2;
+  wire                when_CsrPlugin_l1347_3;
+  wire                when_CsrPlugin_l1360;
   reg                 CsrPlugin_interrupt_valid;
-  reg        [3:0]    CsrPlugin_interrupt_code /* verilator public */ ;
+  reg        [11:0]   CsrPlugin_interrupt_code /* verilator public */ ;
   reg        [1:0]    CsrPlugin_interrupt_targetPrivilege;
-  wire                when_CsrPlugin_l1296;
-  wire                when_CsrPlugin_l1302;
-  wire                when_CsrPlugin_l1302_1;
-  wire                when_CsrPlugin_l1302_2;
+  reg        [7:0]    CsrPlugin_interrupt_level;
+  wire                when_CsrPlugin_l1401;
   wire                CsrPlugin_exception;
   wire                CsrPlugin_lastStageWasWfi;
   reg                 CsrPlugin_pipelineLiberator_pcValids_0;
   reg                 CsrPlugin_pipelineLiberator_pcValids_1;
   reg                 CsrPlugin_pipelineLiberator_pcValids_2;
   wire                CsrPlugin_pipelineLiberator_active;
-  wire                when_CsrPlugin_l1335;
-  wire                when_CsrPlugin_l1335_1;
-  wire                when_CsrPlugin_l1335_2;
-  wire                when_CsrPlugin_l1340;
+  wire                when_CsrPlugin_l1430;
+  wire                when_CsrPlugin_l1430_1;
+  wire                when_CsrPlugin_l1430_2;
+  wire                when_CsrPlugin_l1435;
   reg                 CsrPlugin_pipelineLiberator_done;
-  wire                when_CsrPlugin_l1346;
+  wire                when_CsrPlugin_l1441;
   wire                CsrPlugin_interruptJump /* verilator public */ ;
   reg                 CsrPlugin_hadException /* verilator public */ ;
   reg        [1:0]    CsrPlugin_targetPrivilege;
-  reg        [3:0]    CsrPlugin_trapCause;
+  reg        [11:0]   CsrPlugin_trapCause;
   wire                CsrPlugin_trapCauseEbreakDebug;
   reg        [1:0]    CsrPlugin_xtvec_mode;
   reg        [29:0]   CsrPlugin_xtvec_base;
   wire                CsrPlugin_trapEnterDebug;
-  wire                when_CsrPlugin_l1390;
-  wire                when_CsrPlugin_l1398;
-  wire                when_CsrPlugin_l1456;
-  wire       [1:0]    switch_CsrPlugin_l1460;
+  wire                when_CsrPlugin_l1485;
+  wire                when_CsrPlugin_l1493;
+  wire                when_CsrPlugin_l1516;
+  wire                when_CsrPlugin_l1555;
+  wire       [1:0]    switch_CsrPlugin_l1559;
   reg                 execute_CsrPlugin_wfiWake;
-  wire                when_CsrPlugin_l1527;
+  wire                when_CsrPlugin_l1627;
   wire                execute_CsrPlugin_blockedBySideEffects;
   reg                 execute_CsrPlugin_illegalAccess;
   reg                 execute_CsrPlugin_illegalInstruction;
-  wire                when_CsrPlugin_l1547;
-  wire                when_CsrPlugin_l1548;
-  wire                when_CsrPlugin_l1555;
+  wire                when_CsrPlugin_l1647;
+  wire                when_CsrPlugin_l1648;
+  wire                when_CsrPlugin_l1655;
   reg                 execute_CsrPlugin_writeInstruction;
   reg                 execute_CsrPlugin_readInstruction;
   wire                execute_CsrPlugin_writeEnable;
@@ -1028,8 +1032,8 @@ module VexRiscv (
   wire       [31:0]   execute_CsrPlugin_readToWriteData;
   wire                switch_Misc_l232_2;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_writeDataSignal;
-  wire                when_CsrPlugin_l1587;
-  wire                when_CsrPlugin_l1591;
+  wire                when_CsrPlugin_l1687;
+  wire                when_CsrPlugin_l1691;
   wire       [11:0]   execute_CsrPlugin_csrAddress;
   reg                 execute_MulPlugin_aSigned;
   reg                 execute_MulPlugin_bSigned;
@@ -1074,9 +1078,6 @@ module VexRiscv (
   wire                _zz_memory_DivPlugin_rs2;
   wire                _zz_memory_DivPlugin_rs1;
   reg        [32:0]   _zz_memory_DivPlugin_rs1_1;
-  reg        [31:0]   externalInterruptArray_regNext;
-  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit;
-  wire       [31:0]   _zz_externalInterrupt;
   reg                 DebugPlugin_firstCycle;
   reg                 DebugPlugin_secondCycle;
   reg                 DebugPlugin_resetIt;
@@ -1244,28 +1245,53 @@ module VexRiscv (
   wire                when_Pipeline_l154_2;
   reg        [2:0]    IBusCachedPlugin_injector_port_state;
   wire                when_Fetcher_l391;
-  wire                when_CsrPlugin_l1669;
+  wire                when_CsrPlugin_l1769;
   reg                 execute_CsrPlugin_csr_3264;
-  wire                when_CsrPlugin_l1669_1;
+  wire                when_CsrPlugin_l1769_1;
   reg                 execute_CsrPlugin_csr_768;
-  wire                when_CsrPlugin_l1669_2;
-  reg                 execute_CsrPlugin_csr_836;
-  wire                when_CsrPlugin_l1669_3;
-  reg                 execute_CsrPlugin_csr_772;
-  wire                when_CsrPlugin_l1669_4;
-  reg                 execute_CsrPlugin_csr_773;
-  wire                when_CsrPlugin_l1669_5;
+  wire                when_CsrPlugin_l1769_2;
   reg                 execute_CsrPlugin_csr_833;
-  wire                when_CsrPlugin_l1669_6;
-  reg                 execute_CsrPlugin_csr_834;
-  wire                when_CsrPlugin_l1669_7;
+  wire                when_CsrPlugin_l1769_3;
+  reg                 execute_CsrPlugin_csr_832;
+  wire                when_CsrPlugin_l1769_4;
   reg                 execute_CsrPlugin_csr_835;
-  wire                when_CsrPlugin_l1669_8;
-  reg                 execute_CsrPlugin_csr_3008;
-  wire                when_CsrPlugin_l1669_9;
-  reg                 execute_CsrPlugin_csr_4032;
+  wire                when_CsrPlugin_l1769_5;
+  reg                 execute_CsrPlugin_csr_772;
+  wire                when_CsrPlugin_l1769_6;
+  reg                 execute_CsrPlugin_csr_836;
+  wire                when_CsrPlugin_l1769_7;
+  reg                 execute_CsrPlugin_csr_773;
+  wire                when_CsrPlugin_l1769_8;
+  reg                 execute_CsrPlugin_csr_775;
+  wire                when_CsrPlugin_l1769_9;
+  reg                 execute_CsrPlugin_csr_834;
+  wire                when_CsrPlugin_l1769_10;
+  reg                 execute_CsrPlugin_csr_4017;
+  wire                when_CsrPlugin_l1769_11;
+  reg                 execute_CsrPlugin_csr_839;
+  wire                when_CsrPlugin_l1769_12;
+  reg                 execute_CsrPlugin_csr_837;
+  wire                when_CsrPlugin_l1769_13;
+  reg                 execute_CsrPlugin_csr_840;
+  wire                when_CsrPlugin_l1769_14;
+  reg                 execute_CsrPlugin_csr_841;
+  wire                when_CsrPlugin_l1769_15;
+  reg                 execute_CsrPlugin_csr_848;
+  wire                when_CsrPlugin_l1769_16;
+  reg                 execute_CsrPlugin_csr_849;
+  wire                when_CsrPlugin_l1769_17;
+  reg                 execute_CsrPlugin_csr_850;
+  wire                when_CsrPlugin_l1769_18;
+  reg                 execute_CsrPlugin_csr_851;
+  wire                when_CsrPlugin_l1769_19;
+  reg                 execute_CsrPlugin_csr_853;
+  wire                when_CsrPlugin_l1769_20;
+  reg                 execute_CsrPlugin_csr_854;
+  wire                when_CsrPlugin_l1769_21;
+  reg                 execute_CsrPlugin_csr_855;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit;
+  wire       [1:0]    switch_CsrPlugin_l1059;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_1;
-  wire       [1:0]    switch_CsrPlugin_l1031;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_2;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_3;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_4;
@@ -1274,12 +1300,25 @@ module VexRiscv (
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_7;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_8;
   reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_9;
-  wire                when_CsrPlugin_l1702;
-  wire       [11:0]   _zz_when_CsrPlugin_l1709;
-  wire                when_CsrPlugin_l1709;
-  reg                 when_CsrPlugin_l1719;
-  wire                when_CsrPlugin_l1717;
-  wire                when_CsrPlugin_l1725;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_10;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_11;
+  wire                when_CsrPlugin_l1111;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_12;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_13;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_14;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_15;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_16;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_17;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_18;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_19;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_20;
+  reg        [31:0]   _zz_CsrPlugin_csrMapping_readDataInit_21;
+  wire                when_CsrPlugin_l1802;
+  wire       [11:0]   _zz_when_CsrPlugin_l1809;
+  wire                when_CsrPlugin_l1809;
+  reg                 when_CsrPlugin_l1819;
+  wire                when_CsrPlugin_l1817;
+  wire                when_CsrPlugin_l1825;
   reg        [2:0]    _zz_iBusWishbone_ADR;
   wire                when_InstructionCache_l239;
   reg                 _zz_iBus_rsp_valid;
@@ -2487,11 +2526,11 @@ module VexRiscv (
   assign memory_MUL_LH = execute_to_memory_MUL_LH;
   assign memory_MUL_LL = execute_to_memory_MUL_LL;
   assign execute_CSR_READ_OPCODE = decode_to_execute_CSR_READ_OPCODE;
-  assign execute_CSR_WRITE_OPCODE = decode_to_execute_CSR_WRITE_OPCODE;
   assign execute_IS_CSR = decode_to_execute_IS_CSR;
   assign memory_ENV_CTRL = _zz_memory_ENV_CTRL;
   assign execute_ENV_CTRL = _zz_execute_ENV_CTRL;
   assign writeBack_ENV_CTRL = _zz_writeBack_ENV_CTRL;
+  assign execute_CSR_WRITE_OPCODE = decode_to_execute_CSR_WRITE_OPCODE;
   assign memory_BRANCH_CALC = execute_to_memory_BRANCH_CALC;
   assign memory_BRANCH_DO = execute_to_memory_BRANCH_DO;
   assign execute_PC = decode_to_execute_PC;
@@ -2502,7 +2541,7 @@ module VexRiscv (
   assign decode_RS1_USE = _zz_decode_IS_RS2_SIGNED[5];
   always @(*) begin
     _zz_decode_RS2 = execute_REGFILE_WRITE_DATA;
-    if(when_CsrPlugin_l1587) begin
+    if(when_CsrPlugin_l1687) begin
       _zz_decode_RS2 = CsrPlugin_csrMapping_readDataSignal;
     end
   end
@@ -2729,7 +2768,7 @@ module VexRiscv (
     if(CsrPlugin_pipelineLiberator_active) begin
       decode_arbitration_haltByOther = 1'b1;
     end
-    if(when_CsrPlugin_l1527) begin
+    if(when_CsrPlugin_l1627) begin
       decode_arbitration_haltByOther = 1'b1;
     end
   end
@@ -2760,7 +2799,7 @@ module VexRiscv (
     if(when_DBusCachedPlugin_l394) begin
       execute_arbitration_haltItself = 1'b1;
     end
-    if(when_CsrPlugin_l1591) begin
+    if(when_CsrPlugin_l1691) begin
       if(execute_CsrPlugin_blockedBySideEffects) begin
         execute_arbitration_haltItself = 1'b1;
       end
@@ -2872,10 +2911,10 @@ module VexRiscv (
     if(DBusCachedPlugin_exceptionBus_valid) begin
       writeBack_arbitration_flushNext = 1'b1;
     end
-    if(when_CsrPlugin_l1390) begin
+    if(when_CsrPlugin_l1485) begin
       writeBack_arbitration_flushNext = 1'b1;
     end
-    if(when_CsrPlugin_l1456) begin
+    if(when_CsrPlugin_l1555) begin
       writeBack_arbitration_flushNext = 1'b1;
     end
   end
@@ -2886,13 +2925,13 @@ module VexRiscv (
   assign lastStageIsFiring = writeBack_arbitration_isFiring;
   always @(*) begin
     IBusCachedPlugin_fetcherHalt = 1'b0;
-    if(when_CsrPlugin_l1272) begin
+    if(when_CsrPlugin_l1360) begin
       IBusCachedPlugin_fetcherHalt = 1'b1;
     end
-    if(when_CsrPlugin_l1390) begin
+    if(when_CsrPlugin_l1485) begin
       IBusCachedPlugin_fetcherHalt = 1'b1;
     end
-    if(when_CsrPlugin_l1456) begin
+    if(when_CsrPlugin_l1555) begin
       IBusCachedPlugin_fetcherHalt = 1'b1;
     end
     if(when_DebugPlugin_l308) begin
@@ -2932,10 +2971,10 @@ module VexRiscv (
 
   always @(*) begin
     CsrPlugin_csrMapping_allowCsrSignal = 1'b0;
-    if(when_CsrPlugin_l1702) begin
+    if(when_CsrPlugin_l1802) begin
       CsrPlugin_csrMapping_allowCsrSignal = 1'b1;
     end
-    if(when_CsrPlugin_l1709) begin
+    if(when_CsrPlugin_l1809) begin
       CsrPlugin_csrMapping_allowCsrSignal = 1'b1;
     end
   end
@@ -2952,21 +2991,21 @@ module VexRiscv (
 
   always @(*) begin
     CsrPlugin_jumpInterface_valid = 1'b0;
-    if(when_CsrPlugin_l1390) begin
+    if(when_CsrPlugin_l1485) begin
       CsrPlugin_jumpInterface_valid = 1'b1;
     end
-    if(when_CsrPlugin_l1456) begin
+    if(when_CsrPlugin_l1555) begin
       CsrPlugin_jumpInterface_valid = 1'b1;
     end
   end
 
   always @(*) begin
     CsrPlugin_jumpInterface_payload = 32'bxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx;
-    if(when_CsrPlugin_l1390) begin
+    if(when_CsrPlugin_l1485) begin
       CsrPlugin_jumpInterface_payload = {CsrPlugin_xtvec_base,2'b00};
     end
-    if(when_CsrPlugin_l1456) begin
-      case(switch_CsrPlugin_l1460)
+    if(when_CsrPlugin_l1555) begin
+      case(switch_CsrPlugin_l1559)
         2'b11 : begin
           CsrPlugin_jumpInterface_payload = CsrPlugin_mepc;
         end
@@ -4103,9 +4142,37 @@ module VexRiscv (
 
   assign CsrPlugin_misa_base = 2'b01;
   assign CsrPlugin_misa_extensions = 26'h0000042;
-  assign _zz_when_CsrPlugin_l1302 = (CsrPlugin_mip_MTIP && CsrPlugin_mie_MTIE);
-  assign _zz_when_CsrPlugin_l1302_1 = (CsrPlugin_mip_MSIP && CsrPlugin_mie_MSIE);
-  assign _zz_when_CsrPlugin_l1302_2 = (CsrPlugin_mip_MEIP && CsrPlugin_mie_MEIE);
+  assign CsrPlugin_clicCsr_taken = (clic_valid && (((CsrPlugin_clicCsr_mil < CsrPlugin_clicCsr_mintthresh) ? CsrPlugin_clicCsr_mintthresh : CsrPlugin_clicCsr_mil) < clic_level));
+  assign CsrPlugin_clicCsr_mnxti_bySavedLevel = ((! execute_INSTRUCTION[14]) && execute_CSR_WRITE_OPCODE);
+  assign CsrPlugin_clicCsr_mnxti_suitable = ((clic_valid && (CsrPlugin_clicCsr_mintthresh < clic_level)) && ((CsrPlugin_clicCsr_mnxti_bySavedLevel ? execute_SRC1[23 : 16] : CsrPlugin_clicCsr_mpil) < clic_level));
+  always @(*) begin
+    clic_claim = 1'b0;
+    if(execute_CsrPlugin_csr_837) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        if(when_CsrPlugin_l1111) begin
+          clic_claim = 1'b1;
+        end
+      end
+    end
+  end
+
+  assign CsrPlugin_clicCsr_swap = ((CsrPlugin_clicCsr_mpil == 8'h00) != (CsrPlugin_clicCsr_mil == 8'h00));
+  assign clic_select = CsrPlugin_clicCsr_miselect;
+  always @(*) begin
+    clic_write = 2'b00;
+    if(execute_CsrPlugin_csr_849) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        clic_write[0] = 1'b1;
+      end
+    end
+    if(execute_CsrPlugin_csr_850) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        clic_write[1] = 1'b1;
+      end
+    end
+  end
+
+  assign clic_writeData = CsrPlugin_csrMapping_writeDataSignal;
   assign CsrPlugin_exceptionPortCtrl_exceptionTargetPrivilegeUncapped = 2'b11;
   assign CsrPlugin_exceptionPortCtrl_exceptionTargetPrivilege = ((CsrPlugin_privilege < CsrPlugin_exceptionPortCtrl_exceptionTargetPrivilegeUncapped) ? CsrPlugin_exceptionPortCtrl_exceptionTargetPrivilegeUncapped : CsrPlugin_privilege);
   assign _zz_CsrPlugin_exceptionPortCtrl_exceptionContext_code = {decodeExceptionPort_valid,IBusCachedPlugin_decodeExceptionPort_valid};
@@ -4150,29 +4217,26 @@ module VexRiscv (
     end
   end
 
-  assign when_CsrPlugin_l1259 = (! decode_arbitration_isStuck);
-  assign when_CsrPlugin_l1259_1 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1259_2 = (! memory_arbitration_isStuck);
-  assign when_CsrPlugin_l1259_3 = (! writeBack_arbitration_isStuck);
-  assign when_CsrPlugin_l1272 = ({CsrPlugin_exceptionPortCtrl_exceptionValids_writeBack,{CsrPlugin_exceptionPortCtrl_exceptionValids_memory,{CsrPlugin_exceptionPortCtrl_exceptionValids_execute,CsrPlugin_exceptionPortCtrl_exceptionValids_decode}}} != 4'b0000);
+  assign when_CsrPlugin_l1347 = (! decode_arbitration_isStuck);
+  assign when_CsrPlugin_l1347_1 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1347_2 = (! memory_arbitration_isStuck);
+  assign when_CsrPlugin_l1347_3 = (! writeBack_arbitration_isStuck);
+  assign when_CsrPlugin_l1360 = ({CsrPlugin_exceptionPortCtrl_exceptionValids_writeBack,{CsrPlugin_exceptionPortCtrl_exceptionValids_memory,{CsrPlugin_exceptionPortCtrl_exceptionValids_execute,CsrPlugin_exceptionPortCtrl_exceptionValids_decode}}} != 4'b0000);
   assign CsrPlugin_exceptionPendings_0 = CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_decode;
   assign CsrPlugin_exceptionPendings_1 = CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_execute;
   assign CsrPlugin_exceptionPendings_2 = CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_memory;
   assign CsrPlugin_exceptionPendings_3 = CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_writeBack;
-  assign when_CsrPlugin_l1296 = (CsrPlugin_mstatus_MIE || (CsrPlugin_privilege < 2'b11));
-  assign when_CsrPlugin_l1302 = ((_zz_when_CsrPlugin_l1302 && 1'b1) && (! 1'b0));
-  assign when_CsrPlugin_l1302_1 = ((_zz_when_CsrPlugin_l1302_1 && 1'b1) && (! 1'b0));
-  assign when_CsrPlugin_l1302_2 = ((_zz_when_CsrPlugin_l1302_2 && 1'b1) && (! 1'b0));
+  assign when_CsrPlugin_l1401 = (CsrPlugin_mstatus_MIE && CsrPlugin_clicCsr_taken);
   assign CsrPlugin_exception = (CsrPlugin_exceptionPortCtrl_exceptionValids_writeBack && CsrPlugin_allowException);
   assign CsrPlugin_lastStageWasWfi = 1'b0;
   assign CsrPlugin_pipelineLiberator_active = ((CsrPlugin_interrupt_valid && CsrPlugin_allowInterrupts) && decode_arbitration_isValid);
-  assign when_CsrPlugin_l1335 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1335_1 = (! memory_arbitration_isStuck);
-  assign when_CsrPlugin_l1335_2 = (! writeBack_arbitration_isStuck);
-  assign when_CsrPlugin_l1340 = ((! CsrPlugin_pipelineLiberator_active) || decode_arbitration_removeIt);
+  assign when_CsrPlugin_l1430 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1430_1 = (! memory_arbitration_isStuck);
+  assign when_CsrPlugin_l1430_2 = (! writeBack_arbitration_isStuck);
+  assign when_CsrPlugin_l1435 = ((! CsrPlugin_pipelineLiberator_active) || decode_arbitration_removeIt);
   always @(*) begin
     CsrPlugin_pipelineLiberator_done = CsrPlugin_pipelineLiberator_pcValids_2;
-    if(when_CsrPlugin_l1346) begin
+    if(when_CsrPlugin_l1441) begin
       CsrPlugin_pipelineLiberator_done = 1'b0;
     end
     if(CsrPlugin_hadException) begin
@@ -4180,7 +4244,7 @@ module VexRiscv (
     end
   end
 
-  assign when_CsrPlugin_l1346 = ({CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_writeBack,{CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_memory,CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_execute}} != 3'b000);
+  assign when_CsrPlugin_l1441 = ({CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_writeBack,{CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_memory,CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_execute}} != 3'b000);
   assign CsrPlugin_interruptJump = ((CsrPlugin_interrupt_valid && CsrPlugin_pipelineLiberator_done) && CsrPlugin_allowInterrupts);
   always @(*) begin
     CsrPlugin_targetPrivilege = CsrPlugin_interrupt_targetPrivilege;
@@ -4192,7 +4256,7 @@ module VexRiscv (
   always @(*) begin
     CsrPlugin_trapCause = CsrPlugin_interrupt_code;
     if(CsrPlugin_hadException) begin
-      CsrPlugin_trapCause = CsrPlugin_exceptionPortCtrl_exceptionContext_code;
+      CsrPlugin_trapCause = {8'd0, CsrPlugin_exceptionPortCtrl_exceptionContext_code};
     end
   end
 
@@ -4220,12 +4284,13 @@ module VexRiscv (
   end
 
   assign CsrPlugin_trapEnterDebug = 1'b0;
-  assign when_CsrPlugin_l1390 = (CsrPlugin_hadException || CsrPlugin_interruptJump);
-  assign when_CsrPlugin_l1398 = (! CsrPlugin_trapEnterDebug);
-  assign when_CsrPlugin_l1456 = (writeBack_arbitration_isValid && (writeBack_ENV_CTRL == EnvCtrlEnum_XRET));
-  assign switch_CsrPlugin_l1460 = writeBack_INSTRUCTION[29 : 28];
+  assign when_CsrPlugin_l1485 = (CsrPlugin_hadException || CsrPlugin_interruptJump);
+  assign when_CsrPlugin_l1493 = (! CsrPlugin_trapEnterDebug);
+  assign when_CsrPlugin_l1516 = (! CsrPlugin_hadException);
+  assign when_CsrPlugin_l1555 = (writeBack_arbitration_isValid && (writeBack_ENV_CTRL == EnvCtrlEnum_XRET));
+  assign switch_CsrPlugin_l1559 = writeBack_INSTRUCTION[29 : 28];
   assign contextSwitching = CsrPlugin_jumpInterface_valid;
-  assign when_CsrPlugin_l1527 = (|{(writeBack_arbitration_isValid && (writeBack_ENV_CTRL == EnvCtrlEnum_XRET)),{(memory_arbitration_isValid && (memory_ENV_CTRL == EnvCtrlEnum_XRET)),(execute_arbitration_isValid && (execute_ENV_CTRL == EnvCtrlEnum_XRET))}});
+  assign when_CsrPlugin_l1627 = (|{(writeBack_arbitration_isValid && (writeBack_ENV_CTRL == EnvCtrlEnum_XRET)),{(memory_arbitration_isValid && (memory_ENV_CTRL == EnvCtrlEnum_XRET)),(execute_arbitration_isValid && (execute_ENV_CTRL == EnvCtrlEnum_XRET))}});
   assign execute_CsrPlugin_blockedBySideEffects = ((|{writeBack_arbitration_isValid,memory_arbitration_isValid}) || 1'b0);
   always @(*) begin
     execute_CsrPlugin_illegalAccess = 1'b1;
@@ -4237,53 +4302,85 @@ module VexRiscv (
     if(execute_CsrPlugin_csr_768) begin
       execute_CsrPlugin_illegalAccess = 1'b0;
     end
-    if(execute_CsrPlugin_csr_836) begin
-      execute_CsrPlugin_illegalAccess = 1'b0;
-    end
-    if(execute_CsrPlugin_csr_772) begin
-      execute_CsrPlugin_illegalAccess = 1'b0;
-    end
-    if(execute_CsrPlugin_csr_773) begin
-      if(execute_CSR_WRITE_OPCODE) begin
-        execute_CsrPlugin_illegalAccess = 1'b0;
-      end
-    end
     if(execute_CsrPlugin_csr_833) begin
       execute_CsrPlugin_illegalAccess = 1'b0;
     end
-    if(execute_CsrPlugin_csr_834) begin
-      if(execute_CSR_READ_OPCODE) begin
-        execute_CsrPlugin_illegalAccess = 1'b0;
-      end
+    if(execute_CsrPlugin_csr_832) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
     end
     if(execute_CsrPlugin_csr_835) begin
       if(execute_CSR_READ_OPCODE) begin
         execute_CsrPlugin_illegalAccess = 1'b0;
       end
     end
-    if(execute_CsrPlugin_csr_3008) begin
+    if(execute_CsrPlugin_csr_772) begin
       execute_CsrPlugin_illegalAccess = 1'b0;
     end
-    if(execute_CsrPlugin_csr_4032) begin
+    if(execute_CsrPlugin_csr_836) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_773) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_775) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_834) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_4017) begin
       if(execute_CSR_READ_OPCODE) begin
         execute_CsrPlugin_illegalAccess = 1'b0;
       end
     end
+    if(execute_CsrPlugin_csr_839) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_837) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_840) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_841) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_848) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_849) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_850) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_851) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_853) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_854) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
+    if(execute_CsrPlugin_csr_855) begin
+      execute_CsrPlugin_illegalAccess = 1'b0;
+    end
     if(CsrPlugin_csrMapping_allowCsrSignal) begin
       execute_CsrPlugin_illegalAccess = 1'b0;
     end
-    if(when_CsrPlugin_l1719) begin
+    if(when_CsrPlugin_l1819) begin
       execute_CsrPlugin_illegalAccess = 1'b1;
     end
-    if(when_CsrPlugin_l1725) begin
+    if(when_CsrPlugin_l1825) begin
       execute_CsrPlugin_illegalAccess = 1'b0;
     end
   end
 
   always @(*) begin
     execute_CsrPlugin_illegalInstruction = 1'b0;
-    if(when_CsrPlugin_l1547) begin
-      if(when_CsrPlugin_l1548) begin
+    if(when_CsrPlugin_l1647) begin
+      if(when_CsrPlugin_l1648) begin
         execute_CsrPlugin_illegalInstruction = 1'b1;
       end
     end
@@ -4291,14 +4388,14 @@ module VexRiscv (
 
   always @(*) begin
     CsrPlugin_selfException_valid = 1'b0;
-    if(when_CsrPlugin_l1555) begin
+    if(when_CsrPlugin_l1655) begin
       CsrPlugin_selfException_valid = 1'b1;
     end
   end
 
   always @(*) begin
     CsrPlugin_selfException_payload_code = 4'bxxxx;
-    if(when_CsrPlugin_l1555) begin
+    if(when_CsrPlugin_l1655) begin
       case(CsrPlugin_privilege)
         2'b00 : begin
           CsrPlugin_selfException_payload_code = 4'b1000;
@@ -4311,19 +4408,19 @@ module VexRiscv (
   end
 
   assign CsrPlugin_selfException_payload_badAddr = execute_INSTRUCTION;
-  assign when_CsrPlugin_l1547 = (execute_arbitration_isValid && (execute_ENV_CTRL == EnvCtrlEnum_XRET));
-  assign when_CsrPlugin_l1548 = (CsrPlugin_privilege < execute_INSTRUCTION[29 : 28]);
-  assign when_CsrPlugin_l1555 = (execute_arbitration_isValid && (execute_ENV_CTRL == EnvCtrlEnum_ECALL));
+  assign when_CsrPlugin_l1647 = (execute_arbitration_isValid && (execute_ENV_CTRL == EnvCtrlEnum_XRET));
+  assign when_CsrPlugin_l1648 = (CsrPlugin_privilege < execute_INSTRUCTION[29 : 28]);
+  assign when_CsrPlugin_l1655 = (execute_arbitration_isValid && (execute_ENV_CTRL == EnvCtrlEnum_ECALL));
   always @(*) begin
     execute_CsrPlugin_writeInstruction = ((execute_arbitration_isValid && execute_IS_CSR) && execute_CSR_WRITE_OPCODE);
-    if(when_CsrPlugin_l1719) begin
+    if(when_CsrPlugin_l1819) begin
       execute_CsrPlugin_writeInstruction = 1'b0;
     end
   end
 
   always @(*) begin
     execute_CsrPlugin_readInstruction = ((execute_arbitration_isValid && execute_IS_CSR) && execute_CSR_READ_OPCODE);
-    if(when_CsrPlugin_l1719) begin
+    if(when_CsrPlugin_l1819) begin
       execute_CsrPlugin_readInstruction = 1'b0;
     end
   end
@@ -4345,8 +4442,8 @@ module VexRiscv (
   end
 
   assign CsrPlugin_csrMapping_writeDataSignal = _zz_CsrPlugin_csrMapping_writeDataSignal;
-  assign when_CsrPlugin_l1587 = (execute_arbitration_isValid && execute_IS_CSR);
-  assign when_CsrPlugin_l1591 = (execute_arbitration_isValid && (execute_IS_CSR || 1'b0));
+  assign when_CsrPlugin_l1687 = (execute_arbitration_isValid && execute_IS_CSR);
+  assign when_CsrPlugin_l1691 = (execute_arbitration_isValid && (execute_IS_CSR || 1'b0));
   assign execute_CsrPlugin_csrAddress = execute_INSTRUCTION[31 : 20];
   assign execute_MulPlugin_a = execute_RS1;
   assign execute_MulPlugin_b = execute_RS2;
@@ -4438,8 +4535,6 @@ module VexRiscv (
     _zz_memory_DivPlugin_rs1_1[31 : 0] = execute_RS1;
   end
 
-  assign _zz_externalInterrupt = (_zz_CsrPlugin_csrMapping_readDataInit & externalInterruptArray_regNext);
-  assign externalInterrupt = (|_zz_externalInterrupt);
   assign when_DebugPlugin_l238 = (DebugPlugin_haltIt && (! DebugPlugin_isPipBusy));
   assign DebugPlugin_allowEBreak = (DebugPlugin_debugUsed && (! DebugPlugin_disableEbreak));
   always @(*) begin
@@ -4627,101 +4722,205 @@ module VexRiscv (
   end
 
   assign when_Fetcher_l391 = (! decode_arbitration_isStuck);
-  assign when_CsrPlugin_l1669 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_1 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_2 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_3 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_4 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_5 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_6 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_7 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_8 = (! execute_arbitration_isStuck);
-  assign when_CsrPlugin_l1669_9 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_1 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_2 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_3 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_4 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_5 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_6 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_7 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_8 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_9 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_10 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_11 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_12 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_13 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_14 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_15 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_16 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_17 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_18 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_19 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_20 = (! execute_arbitration_isStuck);
+  assign when_CsrPlugin_l1769_21 = (! execute_arbitration_isStuck);
   always @(*) begin
-    _zz_CsrPlugin_csrMapping_readDataInit_1 = 32'h00000000;
+    _zz_CsrPlugin_csrMapping_readDataInit = 32'h00000000;
     if(execute_CsrPlugin_csr_3264) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_1[12 : 0] = 13'h1000;
-      _zz_CsrPlugin_csrMapping_readDataInit_1[25 : 20] = 6'h20;
+      _zz_CsrPlugin_csrMapping_readDataInit[12 : 0] = 13'h1000;
+      _zz_CsrPlugin_csrMapping_readDataInit[25 : 20] = 6'h20;
     end
   end
 
-  assign switch_CsrPlugin_l1031 = CsrPlugin_csrMapping_writeDataSignal[12 : 11];
+  assign switch_CsrPlugin_l1059 = CsrPlugin_csrMapping_writeDataSignal[12 : 11];
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_1 = 32'h00000000;
+    if(execute_CsrPlugin_csr_768) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_1[7 : 7] = CsrPlugin_mstatus_MPIE;
+      _zz_CsrPlugin_csrMapping_readDataInit_1[3 : 3] = CsrPlugin_mstatus_MIE;
+      _zz_CsrPlugin_csrMapping_readDataInit_1[12 : 11] = CsrPlugin_mstatus_MPP;
+    end
+  end
+
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_2 = 32'h00000000;
-    if(execute_CsrPlugin_csr_768) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_2[7 : 7] = CsrPlugin_mstatus_MPIE;
-      _zz_CsrPlugin_csrMapping_readDataInit_2[3 : 3] = CsrPlugin_mstatus_MIE;
-      _zz_CsrPlugin_csrMapping_readDataInit_2[12 : 11] = CsrPlugin_mstatus_MPP;
+    if(execute_CsrPlugin_csr_833) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_2[31 : 0] = CsrPlugin_mepc;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_3 = 32'h00000000;
-    if(execute_CsrPlugin_csr_836) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_3[11 : 11] = CsrPlugin_mip_MEIP;
-      _zz_CsrPlugin_csrMapping_readDataInit_3[7 : 7] = CsrPlugin_mip_MTIP;
-      _zz_CsrPlugin_csrMapping_readDataInit_3[3 : 3] = CsrPlugin_mip_MSIP;
+    if(execute_CsrPlugin_csr_832) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_3[31 : 0] = CsrPlugin_mscratch;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_4 = 32'h00000000;
-    if(execute_CsrPlugin_csr_772) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_4[11 : 11] = CsrPlugin_mie_MEIE;
-      _zz_CsrPlugin_csrMapping_readDataInit_4[7 : 7] = CsrPlugin_mie_MTIE;
-      _zz_CsrPlugin_csrMapping_readDataInit_4[3 : 3] = CsrPlugin_mie_MSIE;
+    if(execute_CsrPlugin_csr_835) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_4[31 : 0] = CsrPlugin_mtval;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_5 = 32'h00000000;
-    if(execute_CsrPlugin_csr_833) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_5[31 : 0] = CsrPlugin_mepc;
+    if(execute_CsrPlugin_csr_772) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_5[31 : 0] = 32'h00000000;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_6 = 32'h00000000;
-    if(execute_CsrPlugin_csr_834) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_6[31 : 31] = CsrPlugin_mcause_interrupt;
-      _zz_CsrPlugin_csrMapping_readDataInit_6[3 : 0] = CsrPlugin_mcause_exceptionCode;
+    if(execute_CsrPlugin_csr_836) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_6[31 : 0] = 32'h00000000;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_7 = 32'h00000000;
-    if(execute_CsrPlugin_csr_835) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_7[31 : 0] = CsrPlugin_mtval;
+    if(execute_CsrPlugin_csr_773) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_7[31 : 6] = CsrPlugin_mtvec_base[29 : 4];
+      _zz_CsrPlugin_csrMapping_readDataInit_7[1 : 0] = 2'b11;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_8 = 32'h00000000;
-    if(execute_CsrPlugin_csr_3008) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_8[31 : 0] = _zz_CsrPlugin_csrMapping_readDataInit;
+    if(execute_CsrPlugin_csr_775) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_8[31 : 7] = CsrPlugin_clicCsr_mtvt;
     end
   end
 
   always @(*) begin
     _zz_CsrPlugin_csrMapping_readDataInit_9 = 32'h00000000;
-    if(execute_CsrPlugin_csr_4032) begin
-      _zz_CsrPlugin_csrMapping_readDataInit_9[31 : 0] = _zz_externalInterrupt;
+    if(execute_CsrPlugin_csr_834) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_9[31 : 31] = CsrPlugin_mcause_interrupt;
+      _zz_CsrPlugin_csrMapping_readDataInit_9[27 : 27] = CsrPlugin_mstatus_MPIE;
+      _zz_CsrPlugin_csrMapping_readDataInit_9[23 : 16] = CsrPlugin_clicCsr_mpil;
+      _zz_CsrPlugin_csrMapping_readDataInit_9[11 : 0] = CsrPlugin_mcause_exceptionCode;
+      _zz_CsrPlugin_csrMapping_readDataInit_9[29 : 28] = CsrPlugin_mstatus_MPP;
     end
   end
 
-  assign CsrPlugin_csrMapping_readDataInit = ((((_zz_CsrPlugin_csrMapping_readDataInit_1 | _zz_CsrPlugin_csrMapping_readDataInit_2) | (_zz_CsrPlugin_csrMapping_readDataInit_3 | _zz_CsrPlugin_csrMapping_readDataInit_4)) | ((_zz_CsrPlugin_csrMapping_readDataInit_5 | _zz_CsrPlugin_csrMapping_readDataInit_6) | (_zz_CsrPlugin_csrMapping_readDataInit_7 | _zz_CsrPlugin_csrMapping_readDataInit_8))) | _zz_CsrPlugin_csrMapping_readDataInit_9);
-  assign when_CsrPlugin_l1702 = ((execute_arbitration_isValid && execute_IS_CSR) && (({execute_CsrPlugin_csrAddress[11 : 2],2'b00} == 12'h3a0) || ({execute_CsrPlugin_csrAddress[11 : 4],4'b0000} == 12'h3b0)));
-  assign _zz_when_CsrPlugin_l1709 = (execute_CsrPlugin_csrAddress & 12'hf60);
-  assign when_CsrPlugin_l1709 = (((execute_arbitration_isValid && execute_IS_CSR) && (5'h03 <= execute_CsrPlugin_csrAddress[4 : 0])) && (((_zz_when_CsrPlugin_l1709 == 12'hb00) || (((_zz_when_CsrPlugin_l1709 == 12'hc00) && (! execute_CsrPlugin_writeInstruction)) && (CsrPlugin_privilege == 2'b11))) || ((execute_CsrPlugin_csrAddress & 12'hfe0) == 12'h320)));
   always @(*) begin
-    when_CsrPlugin_l1719 = CsrPlugin_csrMapping_doForceFailCsr;
-    if(when_CsrPlugin_l1717) begin
-      when_CsrPlugin_l1719 = 1'b1;
+    _zz_CsrPlugin_csrMapping_readDataInit_10 = 32'h00000000;
+    if(execute_CsrPlugin_csr_4017) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_10[31 : 24] = CsrPlugin_clicCsr_mil;
     end
   end
 
-  assign when_CsrPlugin_l1717 = (CsrPlugin_privilege < execute_CsrPlugin_csrAddress[9 : 8]);
-  assign when_CsrPlugin_l1725 = ((! execute_arbitration_isValid) || (! execute_IS_CSR));
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_11 = 32'h00000000;
+    if(execute_CsrPlugin_csr_839) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_11[7 : 0] = CsrPlugin_clicCsr_mintthresh;
+    end
+  end
+
+  assign when_CsrPlugin_l1111 = (CsrPlugin_clicCsr_mnxti_suitable && (execute_SRC1[4 : 0] != 5'h00));
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_12 = 32'h00000000;
+    if(execute_CsrPlugin_csr_837) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_12[31 : 0] = ({{CsrPlugin_clicCsr_mtvt,clic_id},2'b00} & (CsrPlugin_clicCsr_mnxti_suitable ? 32'hffffffff : 32'h00000000));
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_13 = 32'h00000000;
+    if(execute_CsrPlugin_csr_840) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_13[31 : 0] = execute_SRC1;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_14 = 32'h00000000;
+    if(execute_CsrPlugin_csr_841) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_14[31 : 0] = (CsrPlugin_clicCsr_swap ? CsrPlugin_mscratch : execute_SRC1);
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_15 = 32'h00000000;
+    if(execute_CsrPlugin_csr_848) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_15[12 : 0] = CsrPlugin_clicCsr_miselect;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_16 = 32'h00000000;
+    if(execute_CsrPlugin_csr_849) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_16[31 : 0] = clic_readData0;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_17 = 32'h00000000;
+    if(execute_CsrPlugin_csr_850) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_17[31 : 0] = clic_readData1;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_18 = 32'h00000000;
+    if(execute_CsrPlugin_csr_851) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_18[31 : 0] = 32'h00000000;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_19 = 32'h00000000;
+    if(execute_CsrPlugin_csr_853) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_19[31 : 0] = 32'h00000000;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_20 = 32'h00000000;
+    if(execute_CsrPlugin_csr_854) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_20[31 : 0] = 32'h00000000;
+    end
+  end
+
+  always @(*) begin
+    _zz_CsrPlugin_csrMapping_readDataInit_21 = 32'h00000000;
+    if(execute_CsrPlugin_csr_855) begin
+      _zz_CsrPlugin_csrMapping_readDataInit_21[31 : 0] = 32'h00000000;
+    end
+  end
+
+  assign CsrPlugin_csrMapping_readDataInit = (((((_zz_CsrPlugin_csrMapping_readDataInit | _zz_CsrPlugin_csrMapping_readDataInit_1) | (_zz_CsrPlugin_csrMapping_readDataInit_2 | _zz_CsrPlugin_csrMapping_readDataInit_3)) | ((_zz_CsrPlugin_csrMapping_readDataInit_4 | _zz_CsrPlugin_csrMapping_readDataInit_5) | (_zz_CsrPlugin_csrMapping_readDataInit_6 | _zz_CsrPlugin_csrMapping_readDataInit_7))) | (((_zz_CsrPlugin_csrMapping_readDataInit_8 | _zz_CsrPlugin_csrMapping_readDataInit_9) | (_zz_CsrPlugin_csrMapping_readDataInit_10 | _zz_CsrPlugin_csrMapping_readDataInit_11)) | ((_zz_CsrPlugin_csrMapping_readDataInit_12 | _zz_CsrPlugin_csrMapping_readDataInit_13) | (_zz_CsrPlugin_csrMapping_readDataInit_14 | _zz_CsrPlugin_csrMapping_readDataInit_15)))) | (((_zz_CsrPlugin_csrMapping_readDataInit_16 | _zz_CsrPlugin_csrMapping_readDataInit_17) | (_zz_CsrPlugin_csrMapping_readDataInit_18 | _zz_CsrPlugin_csrMapping_readDataInit_19)) | (_zz_CsrPlugin_csrMapping_readDataInit_20 | _zz_CsrPlugin_csrMapping_readDataInit_21)));
+  assign when_CsrPlugin_l1802 = ((execute_arbitration_isValid && execute_IS_CSR) && (({execute_CsrPlugin_csrAddress[11 : 2],2'b00} == 12'h3a0) || ({execute_CsrPlugin_csrAddress[11 : 4],4'b0000} == 12'h3b0)));
+  assign _zz_when_CsrPlugin_l1809 = (execute_CsrPlugin_csrAddress & 12'hf60);
+  assign when_CsrPlugin_l1809 = (((execute_arbitration_isValid && execute_IS_CSR) && (5'h03 <= execute_CsrPlugin_csrAddress[4 : 0])) && (((_zz_when_CsrPlugin_l1809 == 12'hb00) || (((_zz_when_CsrPlugin_l1809 == 12'hc00) && (! execute_CsrPlugin_writeInstruction)) && (CsrPlugin_privilege == 2'b11))) || ((execute_CsrPlugin_csrAddress & 12'hfe0) == 12'h320)));
+  always @(*) begin
+    when_CsrPlugin_l1819 = CsrPlugin_csrMapping_doForceFailCsr;
+    if(when_CsrPlugin_l1817) begin
+      when_CsrPlugin_l1819 = 1'b1;
+    end
+  end
+
+  assign when_CsrPlugin_l1817 = (CsrPlugin_privilege < execute_CsrPlugin_csrAddress[9 : 8]);
+  assign when_CsrPlugin_l1825 = ((! execute_arbitration_isValid) || (! execute_IS_CSR));
   assign iBusWishbone_ADR = {_zz_iBusWishbone_ADR_1,_zz_iBusWishbone_ADR};
   assign iBusWishbone_CTI = ((_zz_iBusWishbone_ADR == 3'b111) ? 3'b111 : 3'b010);
   assign iBusWishbone_BTE = 2'b00;
@@ -4787,11 +4986,12 @@ module VexRiscv (
       CsrPlugin_mstatus_MIE <= 1'b0;
       CsrPlugin_mstatus_MPIE <= 1'b0;
       CsrPlugin_mstatus_MPP <= 2'b11;
-      CsrPlugin_mie_MEIE <= 1'b0;
-      CsrPlugin_mie_MTIE <= 1'b0;
-      CsrPlugin_mie_MSIE <= 1'b0;
       CsrPlugin_mcycle <= 64'h0000000000000000;
       CsrPlugin_minstret <= 64'h0000000000000000;
+      CsrPlugin_clicCsr_mil <= 8'h00;
+      CsrPlugin_clicCsr_mpil <= 8'h00;
+      CsrPlugin_clicCsr_mintthresh <= 8'h00;
+      CsrPlugin_clicCsr_miselect <= 13'h0000;
       CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_decode <= 1'b0;
       CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_execute <= 1'b0;
       CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_memory <= 1'b0;
@@ -4803,7 +5003,6 @@ module VexRiscv (
       CsrPlugin_hadException <= 1'b0;
       execute_CsrPlugin_wfiWake <= 1'b0;
       memory_DivPlugin_div_counter_value <= 6'h00;
-      _zz_CsrPlugin_csrMapping_readDataInit <= 32'h00000000;
       execute_arbitration_isValid <= 1'b0;
       memory_arbitration_isValid <= 1'b0;
       writeBack_arbitration_isValid <= 1'b0;
@@ -4907,50 +5106,42 @@ module VexRiscv (
       if(writeBack_arbitration_isFiring) begin
         CsrPlugin_minstret <= (CsrPlugin_minstret + 64'h0000000000000001);
       end
-      if(when_CsrPlugin_l1259) begin
+      if(when_CsrPlugin_l1347) begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_decode <= 1'b0;
       end else begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_decode <= CsrPlugin_exceptionPortCtrl_exceptionValids_decode;
       end
-      if(when_CsrPlugin_l1259_1) begin
+      if(when_CsrPlugin_l1347_1) begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_execute <= (CsrPlugin_exceptionPortCtrl_exceptionValids_decode && (! decode_arbitration_isStuck));
       end else begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_execute <= CsrPlugin_exceptionPortCtrl_exceptionValids_execute;
       end
-      if(when_CsrPlugin_l1259_2) begin
+      if(when_CsrPlugin_l1347_2) begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_memory <= (CsrPlugin_exceptionPortCtrl_exceptionValids_execute && (! execute_arbitration_isStuck));
       end else begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_memory <= CsrPlugin_exceptionPortCtrl_exceptionValids_memory;
       end
-      if(when_CsrPlugin_l1259_3) begin
+      if(when_CsrPlugin_l1347_3) begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_writeBack <= (CsrPlugin_exceptionPortCtrl_exceptionValids_memory && (! memory_arbitration_isStuck));
       end else begin
         CsrPlugin_exceptionPortCtrl_exceptionValidsRegs_writeBack <= 1'b0;
       end
       CsrPlugin_interrupt_valid <= 1'b0;
-      if(when_CsrPlugin_l1296) begin
-        if(when_CsrPlugin_l1302) begin
-          CsrPlugin_interrupt_valid <= 1'b1;
-        end
-        if(when_CsrPlugin_l1302_1) begin
-          CsrPlugin_interrupt_valid <= 1'b1;
-        end
-        if(when_CsrPlugin_l1302_2) begin
-          CsrPlugin_interrupt_valid <= 1'b1;
-        end
+      if(when_CsrPlugin_l1401) begin
+        CsrPlugin_interrupt_valid <= 1'b1;
       end
       if(CsrPlugin_pipelineLiberator_active) begin
-        if(when_CsrPlugin_l1335) begin
+        if(when_CsrPlugin_l1430) begin
           CsrPlugin_pipelineLiberator_pcValids_0 <= 1'b1;
         end
-        if(when_CsrPlugin_l1335_1) begin
+        if(when_CsrPlugin_l1430_1) begin
           CsrPlugin_pipelineLiberator_pcValids_1 <= CsrPlugin_pipelineLiberator_pcValids_0;
         end
-        if(when_CsrPlugin_l1335_2) begin
+        if(when_CsrPlugin_l1430_2) begin
           CsrPlugin_pipelineLiberator_pcValids_2 <= CsrPlugin_pipelineLiberator_pcValids_1;
         end
       end
-      if(when_CsrPlugin_l1340) begin
+      if(when_CsrPlugin_l1435) begin
         CsrPlugin_pipelineLiberator_pcValids_0 <= 1'b0;
         CsrPlugin_pipelineLiberator_pcValids_1 <= 1'b0;
         CsrPlugin_pipelineLiberator_pcValids_2 <= 1'b0;
@@ -4959,23 +5150,28 @@ module VexRiscv (
         CsrPlugin_interrupt_valid <= 1'b0;
       end
       CsrPlugin_hadException <= CsrPlugin_exception;
-      if(when_CsrPlugin_l1390) begin
-        if(when_CsrPlugin_l1398) begin
+      if(when_CsrPlugin_l1485) begin
+        if(when_CsrPlugin_l1493) begin
           case(CsrPlugin_targetPrivilege)
             2'b11 : begin
               CsrPlugin_mstatus_MIE <= 1'b0;
               CsrPlugin_mstatus_MPIE <= CsrPlugin_mstatus_MIE;
               CsrPlugin_mstatus_MPP <= CsrPlugin_privilege;
+              CsrPlugin_clicCsr_mpil <= CsrPlugin_clicCsr_mil;
+              if(when_CsrPlugin_l1516) begin
+                CsrPlugin_clicCsr_mil <= CsrPlugin_interrupt_level;
+              end
             end
             default : begin
             end
           endcase
         end
       end
-      if(when_CsrPlugin_l1456) begin
-        case(switch_CsrPlugin_l1460)
+      if(when_CsrPlugin_l1555) begin
+        case(switch_CsrPlugin_l1559)
           2'b11 : begin
-            CsrPlugin_mstatus_MPP <= 2'b00;
+            CsrPlugin_mstatus_MPP <= 2'b11;
+            CsrPlugin_clicCsr_mil <= CsrPlugin_clicCsr_mpil;
             CsrPlugin_mstatus_MIE <= CsrPlugin_mstatus_MPIE;
             CsrPlugin_mstatus_MPIE <= 1'b1;
           end
@@ -4983,7 +5179,7 @@ module VexRiscv (
           end
         endcase
       end
-      execute_CsrPlugin_wfiWake <= (({_zz_when_CsrPlugin_l1302_2,{_zz_when_CsrPlugin_l1302_1,_zz_when_CsrPlugin_l1302}} != 3'b000) || CsrPlugin_thirdPartyWake);
+      execute_CsrPlugin_wfiWake <= ((1'b0 != 1'b0) || CsrPlugin_thirdPartyWake);
       memory_DivPlugin_div_counter_value <= memory_DivPlugin_div_counter_valueNext;
       if(when_Pipeline_l151) begin
         execute_arbitration_isValid <= 1'b0;
@@ -5030,7 +5226,7 @@ module VexRiscv (
         if(execute_CsrPlugin_writeEnable) begin
           CsrPlugin_mstatus_MPIE <= CsrPlugin_csrMapping_writeDataSignal[7];
           CsrPlugin_mstatus_MIE <= CsrPlugin_csrMapping_writeDataSignal[3];
-          case(switch_CsrPlugin_l1031)
+          case(switch_CsrPlugin_l1059)
             2'b11 : begin
               CsrPlugin_mstatus_MPP <= 2'b11;
             end
@@ -5039,16 +5235,28 @@ module VexRiscv (
           endcase
         end
       end
-      if(execute_CsrPlugin_csr_772) begin
+      if(execute_CsrPlugin_csr_834) begin
         if(execute_CsrPlugin_writeEnable) begin
-          CsrPlugin_mie_MEIE <= CsrPlugin_csrMapping_writeDataSignal[11];
-          CsrPlugin_mie_MTIE <= CsrPlugin_csrMapping_writeDataSignal[7];
-          CsrPlugin_mie_MSIE <= CsrPlugin_csrMapping_writeDataSignal[3];
+          CsrPlugin_mstatus_MPIE <= CsrPlugin_csrMapping_writeDataSignal[27];
+          CsrPlugin_clicCsr_mpil <= CsrPlugin_csrMapping_writeDataSignal[23 : 16];
         end
       end
-      if(execute_CsrPlugin_csr_3008) begin
+      if(execute_CsrPlugin_csr_839) begin
         if(execute_CsrPlugin_writeEnable) begin
-          _zz_CsrPlugin_csrMapping_readDataInit <= CsrPlugin_csrMapping_writeDataSignal[31 : 0];
+          CsrPlugin_clicCsr_mintthresh <= CsrPlugin_csrMapping_writeDataSignal[7 : 0];
+        end
+      end
+      if(execute_CsrPlugin_csr_837) begin
+        if(execute_CsrPlugin_writeEnable) begin
+          CsrPlugin_mstatus_MIE <= (execute_INSTRUCTION[12] ? (CsrPlugin_mstatus_MIE && (! execute_SRC1[3])) : (CsrPlugin_mstatus_MIE || execute_SRC1[3]));
+          if(when_CsrPlugin_l1111) begin
+            CsrPlugin_clicCsr_mil <= clic_level;
+          end
+        end
+      end
+      if(execute_CsrPlugin_csr_848) begin
+        if(execute_CsrPlugin_writeEnable) begin
+          CsrPlugin_clicCsr_miselect <= CsrPlugin_csrMapping_writeDataSignal[12 : 0];
         end
       end
       if(when_InstructionCache_l239) begin
@@ -5097,9 +5305,6 @@ module VexRiscv (
     end
     HazardSimplePlugin_writeBackBuffer_payload_address <= HazardSimplePlugin_writeBackWrites_payload_address;
     HazardSimplePlugin_writeBackBuffer_payload_data <= HazardSimplePlugin_writeBackWrites_payload_data;
-    CsrPlugin_mip_MEIP <= externalInterrupt;
-    CsrPlugin_mip_MTIP <= timerInterrupt;
-    CsrPlugin_mip_MSIP <= softwareInterrupt;
     if(_zz_when) begin
       CsrPlugin_exceptionPortCtrl_exceptionContext_code <= (_zz_CsrPlugin_exceptionPortCtrl_exceptionContext_code_1 ? IBusCachedPlugin_decodeExceptionPort_payload_code : decodeExceptionPort_payload_code);
       CsrPlugin_exceptionPortCtrl_exceptionContext_badAddr <= (_zz_CsrPlugin_exceptionPortCtrl_exceptionContext_code_1 ? IBusCachedPlugin_decodeExceptionPort_payload_badAddr : decodeExceptionPort_payload_badAddr);
@@ -5116,22 +5321,13 @@ module VexRiscv (
       CsrPlugin_exceptionPortCtrl_exceptionContext_code <= DBusCachedPlugin_exceptionBus_payload_code;
       CsrPlugin_exceptionPortCtrl_exceptionContext_badAddr <= DBusCachedPlugin_exceptionBus_payload_badAddr;
     end
-    if(when_CsrPlugin_l1296) begin
-      if(when_CsrPlugin_l1302) begin
-        CsrPlugin_interrupt_code <= 4'b0111;
-        CsrPlugin_interrupt_targetPrivilege <= 2'b11;
-      end
-      if(when_CsrPlugin_l1302_1) begin
-        CsrPlugin_interrupt_code <= 4'b0011;
-        CsrPlugin_interrupt_targetPrivilege <= 2'b11;
-      end
-      if(when_CsrPlugin_l1302_2) begin
-        CsrPlugin_interrupt_code <= 4'b1011;
-        CsrPlugin_interrupt_targetPrivilege <= 2'b11;
-      end
+    CsrPlugin_interrupt_level <= clic_level;
+    if(when_CsrPlugin_l1401) begin
+      CsrPlugin_interrupt_code <= {7'd0, clic_id};
+      CsrPlugin_interrupt_targetPrivilege <= 2'b11;
     end
-    if(when_CsrPlugin_l1390) begin
-      if(when_CsrPlugin_l1398) begin
+    if(when_CsrPlugin_l1485) begin
+      if(when_CsrPlugin_l1493) begin
         case(CsrPlugin_targetPrivilege)
           2'b11 : begin
             CsrPlugin_mcause_interrupt <= (! CsrPlugin_hadException);
@@ -5167,7 +5363,6 @@ module VexRiscv (
       memory_DivPlugin_rs2 <= ((_zz_memory_DivPlugin_rs2 ? (~ execute_RS2) : execute_RS2) + _zz_memory_DivPlugin_rs2_1);
       memory_DivPlugin_div_needRevert <= ((_zz_memory_DivPlugin_rs1 ^ (_zz_memory_DivPlugin_rs2 && (! execute_INSTRUCTION[13]))) && (! (((execute_RS2 == 32'h00000000) && execute_IS_RS2_SIGNED) && (! execute_INSTRUCTION[13]))));
     end
-    externalInterruptArray_regNext <= externalInterruptArray;
     if(when_Pipeline_l124) begin
       decode_to_execute_PC <= decode_PC;
     end
@@ -5357,49 +5552,111 @@ module VexRiscv (
     if(when_Pipeline_l124_62) begin
       memory_to_writeBack_MUL_LOW <= memory_MUL_LOW;
     end
-    if(when_CsrPlugin_l1669) begin
+    if(when_CsrPlugin_l1769) begin
       execute_CsrPlugin_csr_3264 <= (decode_INSTRUCTION[31 : 20] == 12'hcc0);
     end
-    if(when_CsrPlugin_l1669_1) begin
+    if(when_CsrPlugin_l1769_1) begin
       execute_CsrPlugin_csr_768 <= (decode_INSTRUCTION[31 : 20] == 12'h300);
     end
-    if(when_CsrPlugin_l1669_2) begin
-      execute_CsrPlugin_csr_836 <= (decode_INSTRUCTION[31 : 20] == 12'h344);
-    end
-    if(when_CsrPlugin_l1669_3) begin
-      execute_CsrPlugin_csr_772 <= (decode_INSTRUCTION[31 : 20] == 12'h304);
-    end
-    if(when_CsrPlugin_l1669_4) begin
-      execute_CsrPlugin_csr_773 <= (decode_INSTRUCTION[31 : 20] == 12'h305);
-    end
-    if(when_CsrPlugin_l1669_5) begin
+    if(when_CsrPlugin_l1769_2) begin
       execute_CsrPlugin_csr_833 <= (decode_INSTRUCTION[31 : 20] == 12'h341);
     end
-    if(when_CsrPlugin_l1669_6) begin
-      execute_CsrPlugin_csr_834 <= (decode_INSTRUCTION[31 : 20] == 12'h342);
+    if(when_CsrPlugin_l1769_3) begin
+      execute_CsrPlugin_csr_832 <= (decode_INSTRUCTION[31 : 20] == 12'h340);
     end
-    if(when_CsrPlugin_l1669_7) begin
+    if(when_CsrPlugin_l1769_4) begin
       execute_CsrPlugin_csr_835 <= (decode_INSTRUCTION[31 : 20] == 12'h343);
     end
-    if(when_CsrPlugin_l1669_8) begin
-      execute_CsrPlugin_csr_3008 <= (decode_INSTRUCTION[31 : 20] == 12'hbc0);
+    if(when_CsrPlugin_l1769_5) begin
+      execute_CsrPlugin_csr_772 <= (decode_INSTRUCTION[31 : 20] == 12'h304);
     end
-    if(when_CsrPlugin_l1669_9) begin
-      execute_CsrPlugin_csr_4032 <= (decode_INSTRUCTION[31 : 20] == 12'hfc0);
+    if(when_CsrPlugin_l1769_6) begin
+      execute_CsrPlugin_csr_836 <= (decode_INSTRUCTION[31 : 20] == 12'h344);
     end
-    if(execute_CsrPlugin_csr_836) begin
-      if(execute_CsrPlugin_writeEnable) begin
-        CsrPlugin_mip_MSIP <= CsrPlugin_csrMapping_writeDataSignal[3];
-      end
+    if(when_CsrPlugin_l1769_7) begin
+      execute_CsrPlugin_csr_773 <= (decode_INSTRUCTION[31 : 20] == 12'h305);
     end
-    if(execute_CsrPlugin_csr_773) begin
-      if(execute_CsrPlugin_writeEnable) begin
-        CsrPlugin_mtvec_base <= CsrPlugin_csrMapping_writeDataSignal[31 : 2];
-      end
+    if(when_CsrPlugin_l1769_8) begin
+      execute_CsrPlugin_csr_775 <= (decode_INSTRUCTION[31 : 20] == 12'h307);
+    end
+    if(when_CsrPlugin_l1769_9) begin
+      execute_CsrPlugin_csr_834 <= (decode_INSTRUCTION[31 : 20] == 12'h342);
+    end
+    if(when_CsrPlugin_l1769_10) begin
+      execute_CsrPlugin_csr_4017 <= (decode_INSTRUCTION[31 : 20] == 12'hfb1);
+    end
+    if(when_CsrPlugin_l1769_11) begin
+      execute_CsrPlugin_csr_839 <= (decode_INSTRUCTION[31 : 20] == 12'h347);
+    end
+    if(when_CsrPlugin_l1769_12) begin
+      execute_CsrPlugin_csr_837 <= (decode_INSTRUCTION[31 : 20] == 12'h345);
+    end
+    if(when_CsrPlugin_l1769_13) begin
+      execute_CsrPlugin_csr_840 <= (decode_INSTRUCTION[31 : 20] == 12'h348);
+    end
+    if(when_CsrPlugin_l1769_14) begin
+      execute_CsrPlugin_csr_841 <= (decode_INSTRUCTION[31 : 20] == 12'h349);
+    end
+    if(when_CsrPlugin_l1769_15) begin
+      execute_CsrPlugin_csr_848 <= (decode_INSTRUCTION[31 : 20] == 12'h350);
+    end
+    if(when_CsrPlugin_l1769_16) begin
+      execute_CsrPlugin_csr_849 <= (decode_INSTRUCTION[31 : 20] == 12'h351);
+    end
+    if(when_CsrPlugin_l1769_17) begin
+      execute_CsrPlugin_csr_850 <= (decode_INSTRUCTION[31 : 20] == 12'h352);
+    end
+    if(when_CsrPlugin_l1769_18) begin
+      execute_CsrPlugin_csr_851 <= (decode_INSTRUCTION[31 : 20] == 12'h353);
+    end
+    if(when_CsrPlugin_l1769_19) begin
+      execute_CsrPlugin_csr_853 <= (decode_INSTRUCTION[31 : 20] == 12'h355);
+    end
+    if(when_CsrPlugin_l1769_20) begin
+      execute_CsrPlugin_csr_854 <= (decode_INSTRUCTION[31 : 20] == 12'h356);
+    end
+    if(when_CsrPlugin_l1769_21) begin
+      execute_CsrPlugin_csr_855 <= (decode_INSTRUCTION[31 : 20] == 12'h357);
     end
     if(execute_CsrPlugin_csr_833) begin
       if(execute_CsrPlugin_writeEnable) begin
         CsrPlugin_mepc <= CsrPlugin_csrMapping_writeDataSignal[31 : 0];
+      end
+    end
+    if(execute_CsrPlugin_csr_832) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        CsrPlugin_mscratch <= CsrPlugin_csrMapping_writeDataSignal[31 : 0];
+      end
+    end
+    if(execute_CsrPlugin_csr_773) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        CsrPlugin_mtvec_base <= {CsrPlugin_csrMapping_writeDataSignal[31 : 6],4'b0000};
+      end
+    end
+    if(execute_CsrPlugin_csr_775) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        CsrPlugin_clicCsr_mtvt <= CsrPlugin_csrMapping_writeDataSignal[31 : 7];
+      end
+    end
+    if(execute_CsrPlugin_csr_834) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        CsrPlugin_mcause_interrupt <= CsrPlugin_csrMapping_writeDataSignal[31];
+        CsrPlugin_mcause_exceptionCode <= CsrPlugin_csrMapping_writeDataSignal[11 : 0];
+      end
+    end
+    if(execute_CsrPlugin_csr_837) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        if(when_CsrPlugin_l1111) begin
+          CsrPlugin_mcause_exceptionCode <= {7'd0, clic_id};
+          CsrPlugin_mcause_interrupt <= 1'b1;
+        end
+      end
+    end
+    if(execute_CsrPlugin_csr_841) begin
+      if(execute_CsrPlugin_writeEnable) begin
+        if(CsrPlugin_clicCsr_swap) begin
+          CsrPlugin_mscratch <= execute_SRC1;
+        end
       end
     end
     iBusWishbone_DAT_MISO_regNext <= iBusWishbone_DAT_MISO;

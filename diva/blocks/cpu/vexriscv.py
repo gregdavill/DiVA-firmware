@@ -1,9 +1,10 @@
 """VexRiscv
-(`verilog/VexRiscv_Debug.v`, LiteX's "standard+debug": RV32IM with a barrel shifter, a
+(`verilog/VexRiscv_Clic.v`, LiteX's "standard+debug" with CLIC interrupts: RV32IM with a barrel shifter, a
 single-cycle multiplier (DSP) and an iterative divider, 4 KiB instruction cache, 4 KiB
 write-through data cache (from 0x8000_0000 uncached: the registers, the debug port), 2 hardware
 breakpoints,
-DebugPlugin), from pythondata-cpu-vexriscv `642ecfe` (VexRiscv `b6118e5c`), MIT licence.
+DebugPlugin), from pythondata-cpu-vexriscv `642ecfe` (VexRiscv `b6118e5c`), MIT licence;
+changed by `verilog/clic.patch` and made by `verilog/generate.sh`.
 
 The DebugPlugin's bus is presented as a Wishbone target (`debug`, 64 words) the way LiteX does
 it, so `wishbone-tool -s gdb` finds it at its default 0xF00F_0000 and serves GDB over the USB
@@ -17,9 +18,11 @@ from amaranth.lib import wiring
 from amaranth.lib.wiring import In, Out
 from amaranth_soc import wishbone
 
+from diva.blocks.cpu.clic import HART_SIGNATURE
+
 __all__ = ["VexRiscv", "DebugBridge", "DEBUG_SIGNATURE"]
 
-VERILOG = Path(__file__).parent / "verilog" / "VexRiscv_Debug.v"
+VERILOG = Path(__file__).parent / "verilog" / "VexRiscv_Clic.v"
 BUS_SIGNATURE = wishbone.Signature(addr_width=30, data_width=32, granularity=8)
 DEBUG_SIGNATURE = wishbone.Signature(addr_width=6, data_width=32, granularity=8)
 
@@ -73,19 +76,18 @@ class DebugBridge(wiring.Component):
 class VexRiscv(wiring.Component):
     """`ibus`/`dbus`: Wishbone initiators (classic; the instruction cache fills lines with
     incrementing bursts, holding CYC). `debug`: the DebugPlugin, as a Wishbone target.
-    `irq`: the external interrupt lines (VexRiscv's machine external interrupt array, enabled
-    and pending through its CSRs 0xBC0/0xFC0); `timer_irq`: MTIP."""
-    ibus:      Out(BUS_SIGNATURE)
-    dbus:      Out(BUS_SIGNATURE)
-    debug:     In(DEBUG_SIGNATURE)
-    irq:       In(32)
-    timer_irq: In(1)
-    reset:     In(1)
-    halted:    Out(1)
+    `clic`: its interrupt controller."""
 
     def __init__(self, *, reset_vector=0):
         self.reset_vector = reset_vector
-        super().__init__()
+        super().__init__({
+            "ibus":   Out(BUS_SIGNATURE),
+            "dbus":   Out(BUS_SIGNATURE),
+            "debug":  In(DEBUG_SIGNATURE),
+            "clic":   In(HART_SIGNATURE),
+            "reset":  In(1),
+            "halted": Out(1),
+        })
 
     def elaborate(self, platform):
         m = Module()
@@ -107,14 +109,24 @@ class VexRiscv(wiring.Component):
             m.d.sync += [ibus_err.eq(0), dbus_err.eq(0)]
 
         rst = ResetSignal("sync")
+        reset = Signal()
+        m.d.comb += reset.eq(debug_reset | self.reset)
+        hart = self.clic
         m.submodules.vexriscv = Instance("VexRiscv",
             i_clk=ClockSignal("sync"),
-            i_reset=rst | debug_reset | self.reset,
+            i_reset=rst | reset,
             i_debugReset=rst,
             i_externalResetVector=C(self.reset_vector, 32),
-            i_timerInterrupt=self.timer_irq,
-            i_softwareInterrupt=C(0, 1),
-            i_externalInterruptArray=self.irq,
+
+            i_clic_valid=hart.valid,
+            i_clic_id=hart.id,
+            i_clic_level=hart.level,
+            o_clic_claim=hart.claim,
+            o_clic_select=hart.select,
+            o_clic_write=hart.write,
+            o_clic_writeData=hart.write_data,
+            i_clic_readData0=hart.read_data[0],
+            i_clic_readData1=hart.read_data[1],
 
             i_debug_bus_cmd_valid=bridge.cmd_valid,
             o_debug_bus_cmd_ready=bridge.cmd_ready,
