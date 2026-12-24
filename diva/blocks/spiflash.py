@@ -16,7 +16,8 @@ dropped.
 
 The registers (diva/rdl/blocks/spiflash.rdl) send and receive bytes, for JEDEC IDs, status
 registers and programming. From a byte to one with `stop` chip select stays low, and XIP reads
-wait.
+wait; but one that has waited `PATIENCE` cycles with no byte sent ends the command, so that one
+left unfinished does not stop a CPU running from the flash.
 
 A reboot takes the flash for good (`take`), before any other: what is open is ended, a WREN is
 sent if the bootloader is to stay (`wren`; see reboot.py), and then `taken` is set.
@@ -42,6 +43,7 @@ class SPIFlash(RdlPeripheral):
     pins, for `SPIFlashPins`."""
 
     IDLE_RELEASE = 64   # cycles a sequential read stays open for
+    PATIENCE = 1024     # cycles a read waits for an open command's next byte
     DESELECT = 4        # cycles, at least, with chip select high (tCSH)
 
     def __init__(self, *, addr_width=22):
@@ -87,7 +89,7 @@ class SPIFlash(RdlPeripheral):
         word, word_full, rx_held = Signal(32), Signal(), Signal()
         ahead = Signal(range(3))
         begin, ack = Signal(), Signal()
-        idle = Signal(range(self.IDLE_RELEASE + 1))
+        idle = Signal(range(max(self.IDLE_RELEASE, self.PATIENCE) + 1))
         m.d.sync += [ack.eq(0), ahead.eq(ahead + begin - ack)]
         with m.If(ack):
             m.d.sync += word_full.eq(0)
@@ -123,14 +125,15 @@ class SPIFlash(RdlPeripheral):
             with m.State("BYTE"):
                 m.d.comb += [phase.data[24:].eq(byte), phase.capture.eq(1),
                              ser.phases.valid.eq(waiting & ~start & ~self.take)]
-                with m.If(self.take | (waiting & start)):
+                m.d.sync += idle.eq(Mux(req & ~bus.we, idle + 1, 0))
+                with m.If(self.take | (waiting & start) | (~waiting & (idle == self.PATIENCE))):
                     m.d.sync += self.cs.eq(0)
                     m.next = "IDLE"
                 with m.Elif(ser.phases.valid & ser.phases.ready):
                     m.d.sync += [waiting.eq(0), sending.eq(1)]
                     m.next = "SENDING"
             with m.State("SENDING"):
-                m.d.sync += [word_full.eq(0), rx_held.eq(0)]
+                m.d.sync += [word_full.eq(0), rx_held.eq(0), idle.eq(0)]
                 with m.If(ser.rx_done):
                     m.d.sync += [received.eq(ser.rx[:8]), sending.eq(0)]
                     m.next = "BYTE"

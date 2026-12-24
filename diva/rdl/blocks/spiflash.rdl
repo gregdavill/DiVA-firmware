@@ -4,8 +4,9 @@ addrmap spi_regs {
     default regwidth = 32;
 
     // A write sends a byte, on one line, and receives one. Chip select goes low for the first
-    // and stays low, until a byte with `stop`; a read of the flash's window waits meanwhile, so
-    // code running from there must send one byte with both flags, or run from elsewhere.
+    // and stays low, until a byte with `stop`; a read of the flash's window waits meanwhile, and
+    // after 1024 cycles without a byte ends the command. So code running from there must send one
+    // byte with both flags, or run from elsewhere.
     // Written while Rx.busy, it is lost.
     reg {
         default sw = w;

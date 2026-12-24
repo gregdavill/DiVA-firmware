@@ -243,6 +243,37 @@ def test_a_byte_beside_reads(quad):
 
 
 @pytest.mark.parametrize("quad", [0, 1])
+def test_a_read_waits_for_a_transfer_but_not_for_ever(quad):
+    async def body(read, ctx, dut, out):
+        await send(ctx, dut, 0x9F | START)
+        ctx.set(dut.bus.adr, 0x10)
+        ctx.set(dut.bus.cyc, 1)
+        ctx.set(dut.bus.stb, 1)
+        out["id"] = []
+        for flags in (0, 0, STOP):                      # slowly, with a read waiting
+            await ctx.tick().repeat(SPIFlash.PATIENCE - 50)
+            assert not ctx.get(dut.bus.ack)
+            out["id"].append(await send(ctx, dut, flags))
+        out["words"] = [await read(0x10)]
+        await send(ctx, dut, 0x9F | START)              # and one that nobody ends
+        await ctx.tick().repeat(3 * SPIFlash.PATIENCE)
+        assert ctx.get(dut.cs)                          # (nor does anything without a read)
+        cycles = 0
+        ctx.set(dut.bus.adr, 0x20)
+        ctx.set(dut.bus.cyc, 1)
+        ctx.set(dut.bus.stb, 1)
+        ack = 0
+        while not ack:
+            _, _, ack, dat = await ctx.tick().sample(dut.bus.ack, dut.bus.dat_r)
+            cycles += 1
+        out["words"].append(dat)
+        assert SPIFlash.PATIENCE < cycles < SPIFlash.PATIENCE + 200
+    model, out = run(body, quad)
+    assert out["id"] == [0x1F, 0x85, 0x01] and out["words"] == [word(0x40), word(0x80)]
+    assert model.transfers == [b"\x9f\0\0\0", b"\x9f"]
+
+
+@pytest.mark.parametrize("quad", [0, 1])
 @pytest.mark.parametrize("wren", [0, 1])
 @pytest.mark.parametrize("busy", ["idle", "read", "transfer"])
 def test_taken_for_a_reboot(quad, wren, busy):
