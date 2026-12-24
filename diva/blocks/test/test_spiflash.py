@@ -6,7 +6,7 @@ import random
 import pytest
 from amaranth.sim import Simulator
 
-from diva.blocks.spiflash import SPIFlash
+from diva.blocks.spiflash import PulsedClock, SPIFlash
 
 COMMAND = (0x0B, 0xEB)
 IMAGE = bytes(random.Random(2).getrandbits(8) for _ in range(4096))
@@ -22,14 +22,16 @@ class FlashModel:
 
     async def run(self, ctx):
         d = self.dut
-        prev_clk, prev_cs, drive = 0, 0, 0
+        prev_cs, drive = 0, 0
+        late = [0] * d.LATENCY       # on its way through the pins' registers
         n, cmd, addr, mode, out = 0, 0, 0, 0, []
-        async for _, _, cs, clk, o, oe in ctx.tick().sample(d.cs, d.clk, d.dq_o, d.dq_oe):
+        async for _, _, cs, clk, o, oe in ctx.tick().sample(d.cs, d.pulse, d.dq_o, d.dq_oe):
+            assert cs or not clk, "a clock with chip select high"
             if cs and not prev_cs:
                 n, cmd, addr, mode, out = 0, 0, 0, 0, []
             # `drive` is still the last cycle's: the flash lets go within a cycle of chip select.
             assert not oe & drive, "a line is driven from both ends"
-            if cs and clk and not prev_clk:          # rising: sample
+            if cs and clk:                           # rising, in mid cycle: sample
                 quad = n >= 8 and cmd == 0xEB
                 need = 0b0001 if n < 8 or not quad else 0b1111 if n < 16 else 0
                 if n < (16 if quad else 40):
@@ -58,10 +60,12 @@ class FlashModel:
             quad = cmd == 0xEB
             if not cs:
                 drive = 0
-            elif prev_clk and not clk and n >= (20 if quad else 40) and out:   # falling: shift out
+            elif clk and n >= (20 if quad else 40) and out:   # falling, at its end: shift out
                 drive = 0b1111 if quad else 0b0010
-                ctx.set(d.dq_i, out.pop(0))
-            prev_clk, prev_cs = clk, cs
+                line = out.pop(0)
+            late.append(line if drive else 0b0101)
+            ctx.set(d.dq_i, late.pop(0))
+            prev_cs = cs
 
 
 def run(body, quad=0):
@@ -171,21 +175,24 @@ def test_sequential_read_at_the_release(quad):
 
 
 def test_quad_line_fill_time():
-    """A cold cache line: 8 command, 8 address and mode, 4 dummy and 64 data clocks, and the
-    controller's own 21 cycles."""
+    """A cold cache line: 8 command, 8 address and mode, 4 dummy and 64 data clocks, one a cycle,
+    and the controller's own 10 cycles. The next line's first two words are there already."""
     async def body(read, ctx, dut, out):
         ctx.set(dut.bus.cyc, 1)
         ctx.set(dut.bus.stb, 1)
-        cycles = 0
-        for n in range(8):
-            ctx.set(dut.bus.adr, 0x40 + n)
-            ack = 0
-            while not ack:
-                _, _, ack = await ctx.tick().sample(dut.bus.ack)
-                cycles += 1
-        out["cycles"] = cycles
+        out["cycles"] = []
+        for line in range(2):
+            cycles = 0
+            for n in range(8):
+                ctx.set(dut.bus.adr, 0x40 + 8 * line + n)
+                ack = 0
+                while not ack:
+                    _, _, ack = await ctx.tick().sample(dut.bus.ack)
+                    cycles += 1
+            out["cycles"].append(cycles)
     _, out = run(body, quad=1)
-    assert out["cycles"] == 2 * (8 + 8 + 4 + 64) + 21
+    assert out["cycles"][0] == (8 + 8 + 4 + 64) + 10
+    assert out["cycles"][1] <= 64
 
 
 def test_changing_mode():
@@ -201,3 +208,51 @@ def test_changing_mode():
     model, out = run(body)
     assert out["words"] == [word(4 * (0x100 * n + i)) for n in range(3) for i in (0, 1)] + [word(0xC00)]
     assert model.commands == [(0x0B, 0), (0xEB, 0x400), (0x0B, 0x800), (0xEB, 0xC00)]
+
+
+@pytest.mark.parametrize("quad", [0, 1])
+def test_reading_ahead_with_gaps(quad):
+    """Sequential reads with gaps of all lengths, so that the words read ahead stop and start at
+    every point; now and then one elsewhere, or a write."""
+    rng = random.Random(4)
+    plan, adr = [], 0
+    for _ in range(300):
+        adr = rng.randrange(900) if rng.random() < 0.1 else adr + 1
+        plan.append((adr, rng.choice((0, 0, 0, rng.randrange(20), rng.randrange(80)))))
+
+    async def body(read, ctx, dut, out):
+        out["words"] = []
+        for adr, gap in plan:
+            for _ in range(gap):
+                await ctx.tick()
+            if gap == 7:
+                await read(adr, write=1)
+            out["words"].append(await read(adr))
+    _, out = run(body, quad)
+    assert out["words"] == [word(4 * adr) for adr, _ in plan]
+
+
+def test_pulsed_clock():
+    """High in the second half of each cycle with `pulse`, and only then; else as `level`."""
+    dut = PulsedClock()
+    sim = Simulator(dut)
+    sim.add_clock(1e-6, phase=0)            # `sync` rises at 0, 1 us, ...
+    seen = []
+    pulses = [0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0]
+
+    async def tb(ctx):
+        await ctx.tick()
+        for p in pulses:
+            ctx.set(dut.pulse, p)
+            await ctx.delay(0.25e-6)
+            first = ctx.get(dut.o)
+            await ctx.delay(0.5e-6)
+            seen.append((first, ctx.get(dut.o)))
+            await ctx.tick()
+        ctx.set(dut.pulse, 0)
+        ctx.set(dut.level, 1)
+        await ctx.delay(0.1e-6)
+        assert ctx.get(dut.o) == 1
+    sim.add_testbench(tb)
+    sim.run()
+    assert seen == [(0, p) for p in pulses]

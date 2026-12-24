@@ -12,5 +12,5 @@ addrmap spi_regs {
     } Out @ 0x00;
     reg { default sw = r; field {} miso[1] = 0; } In @ 0x04;
     // The boot program sets it, if the flash's own Quad Enable bit is set.
-    reg { default sw = rw; field {} quad[1] = 0; } Ctrl @ 0x08;   // [0] 1: read on four lines
+    reg { default sw = rw; field {} quad[1] = 0; } Ctrl @ 0x08;   // [0] 1: read on four lines, at twice the clock
 };
