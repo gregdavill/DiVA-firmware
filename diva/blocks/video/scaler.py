@@ -378,10 +378,12 @@ class ScaledCompositor(wiring.Component):
         next_x0 = Signal()
         ox_last = Signal()
         out_w_m1 = Signal(12)
+        out_w_1 = Signal()                  # the window is one pixel wide
         m.d.sync += [
             x0_prev.eq(Mux(self.x0 == 0, rs.h_total - 1, self.x0 - 1)),
             next_x0.eq((i.x == x0_prev) & (self.out_w != 0)),
             out_w_m1.eq(self.out_w - 1),
+            out_w_1.eq(self.out_w == 1),
             ox_last.eq(ox == out_w_m1),
         ]
         hpos = Signal(signed(28))
@@ -401,7 +403,7 @@ class ScaledCompositor(wiring.Component):
                 m.d.sync += [h_in.eq(0), hpos.eq(self.h_start), ox.eq(0)]
             with m.Elif(cur_in):
                 m.d.sync += [hpos.eq(hpos + self.h_step), ox.eq(ox + 1),
-                             h_in.eq(~Mux(h_in, ox_last, self.out_w == 1))]
+                             h_in.eq(~Mux(h_in, ox_last, out_w_1))]
         in_win = cur_in & v_in
         for r, ram in enumerate(inter):
             m.d.comb += ram.r_addr.eq(Cat(Mux(r < rot, b1, b0), disp_line[0]))
