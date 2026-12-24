@@ -20,6 +20,8 @@ EXPECTED = {
     "ToneLut": {"value": (7, 0), "addr": (25, 16)},
     "Palette": {"rgb": (23, 0), "addr": (31, 24)},
     "HistCtrl": {"lo": (15, 0), "shift": (19, 16)},
+    "UsbCtrl": {"boson": (0, 0)},
+    "UsbStatus": {"has_switch": (0, 0), "boson": (1, 1)},
     "BosonRx": {"data": (7, 0), "valid": (8, 8)},
     **{name: dict(zip(fields, ((15, 0), (31, 16)))) for name, fields in (
         ("VideoIngest", ("good", "bad")), ("VideoWrite", ("written", "dropped")),

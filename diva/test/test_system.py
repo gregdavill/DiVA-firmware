@@ -129,6 +129,18 @@ class SystemBusTest(unittest.TestCase):
         self.run_sim(tb, pulses)
         self.assertEqual(pulses, {"reboot": 1, "bootloader": 2})
 
+    def test_usb_switch(self):
+        async def tb(ctx, bus):
+            system = self.dut.system
+            self.assertEqual(ctx.get(system.usb_to_boson), 0)       # the FPGA's from reset
+            self.assertEqual(await access(ctx, bus, REG["UsbStatus"]), 0)
+            ctx.set(system.usb_has_switch, 1)
+            await access(ctx, bus, REG["UsbCtrl"], write=1)
+            self.assertEqual(ctx.get(system.usb_to_boson), 1)
+            ctx.set(system.usb_on_boson, 1)
+            self.assertEqual(await access(ctx, bus, REG["UsbStatus"]), 0b11)
+        self.run_sim(tb)
+
     def test_leds(self):
         dut = Harness()
         async def tb(ctx):

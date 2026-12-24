@@ -112,6 +112,9 @@ class DiVASystem(wiring.Component):
     pixel_div:    Out(8)
     boson_ext_sync: Out(2)        # [0] drive the pulses, [1] two a frame
     boson_rx:     In(1, init=1)
+    usb_to_boson: Out(1)          # give the camera the USB connector
+    usb_has_switch: In(1)
+    usb_on_boson: In(1)           # it has it (synchronised)
     i2c_scl_o:    Out(1, init=1)
     i2c_sda_o:    Out(1, init=1)
     i2c_scl_i:    In(1, init=1)
@@ -331,6 +334,10 @@ class DiVASystem(wiring.Component):
         m.d.comb += [self.boson_reset.eq(r.boson_ctrl.f.reset.data),
                      self.boson_ext_sync.eq(Cat(r.boson_ctrl.f.ext_sync.data,
                                                 r.boson_ctrl.f.double_rate.data))]
+
+        m.d.comb += [self.usb_to_boson.eq(r.usb_ctrl.f.boson.data),
+                     r.usb_status.f.has_switch.r_data.eq(self.usb_has_switch),
+                     r.usb_status.f.boson.r_data.eq(self.usb_on_boson)]
 
         # The output raster.
         h0, h1, v0, v1 = r.raster_h0.f, r.raster_h1.f, r.raster_v0.f, r.raster_v1.f

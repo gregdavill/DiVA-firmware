@@ -25,6 +25,7 @@ from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
 from diva.blocks.usb.dfu import DFURuntimeHandler
+from diva.blocks.usb.switch import USBSwitch
 from diva.blocks.wishbone_cdc import WishboneCDC
 from diva.soc.system import DiVASystem, git_rev
 
@@ -41,7 +42,7 @@ class DiVASoC(Elaboratable):
     manufacturer = "GetLabs"
     product      = "Boson DiVA r0.3"
     attach_delay = 0.5      # s off the bus after start-up, so the host sees a clean replug
-    detach_delay = 0.1      # s off the bus after DFU_DETACH before reconfiguring
+    detach_delay = 0.1      # s off the bus before reconfiguring, or giving the camera the USB
 
     # The rasters to start with, until the firmware sets one: those at the clock PixelDiv resets to.
     VIDEO_MODES = {"720p": VIDEO_720P60} | {
@@ -85,10 +86,6 @@ class DiVASoC(Elaboratable):
 
         # --- USB -----------------------------------------------------------------------
 
-        if ("usb_sw", 0) in platform.resources:
-            usb_sw = platform.request("usb_sw", 0)      # (r0.2 has no switch)
-            m.d.comb += [usb_sw.sel.o.eq(1), usb_sw.oe.o.eq(1)]
-
         m.submodules.usb = usb = USBDevice(bus=platform.request("usb", 0))
         control_ep = usb.add_standard_control_endpoint(self.usb_descriptors())
 
@@ -98,6 +95,17 @@ class DiVASoC(Elaboratable):
         # --- System bus -----------------------------------------------------------------
 
         m.submodules.system = system = DiVASystem(git_rev=git_rev(), boot_image=self.boot_image)
+
+        # The connector is the FPGA's, until the firmware gives it to the camera.
+        m.submodules.usb_switch = usb_switch = USBSwitch(
+            freq=usb_hz, attach_delay=self.attach_delay, detach_delay=self.detach_delay)
+        if ("usb_sw", 0) in platform.resources:         # (r0.2 has no switch)
+            usb_sw = platform.request("usb_sw", 0)
+            m.submodules.usb_to_boson_sync = FFSynchronizer(
+                system.usb_to_boson, usb_switch.to_boson, o_domain="usb")
+            m.submodules.usb_on_boson_sync = FFSynchronizer(~usb_switch.sel, system.usb_on_boson)
+            m.d.comb += [usb_sw.sel.o.eq(usb_switch.sel), usb_sw.oe.o.eq(1),
+                         system.usb_has_switch.eq(1)]
 
         # The CPU boots from the boot RAM (0x0); its debug port is at 0xF00F_0000.
         m.submodules.cpu = cpu = VexRiscv(reset_vector=0)
@@ -315,15 +323,11 @@ class DiVASoC(Elaboratable):
             reentry.reboot.eq(fire & ~to_bootloader),
         ]
 
-        # Attach once `attach_delay` has passed; leave the bus when a reboot is pending.
+        # Leave the bus when a reboot is pending.
         leaving_usb = Signal()
         m.submodules.leaving_sync = FFSynchronizer(leaving, leaving_usb, o_domain="usb")
-        attach_cycles = int(usb_hz * self.attach_delay)
-        attach_count = Signal(range(attach_cycles + 1))
-        with m.If(attach_count != attach_cycles):
-            m.d.usb += attach_count.eq(attach_count + 1)
         m.d.comb += [
-            usb.connect.eq((attach_count == attach_cycles) & ~dfu.detached & ~leaving_usb),
+            usb.connect.eq(usb_switch.connect & ~dfu.detached & ~leaving_usb),
             usb.full_speed_only.eq(1),
         ]
 
