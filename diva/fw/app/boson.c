@@ -274,6 +274,13 @@ int boson_setup(struct boson_info *info)
     info->width = big ? 640 : 320;
     info->height = big ? 512 : 256;
     EVENT("boson: serial %u, %ux%u", info->serial, info->width, info->height);
+    /* The camera port counts frames of another size as short or long, so it is told now, not when
+     * the video opens. Sizes change with the pipeline stopped (it may be showing the pattern). */
+    uint32_t size = VIDEO_SIZE_WIDTH(info->width) | VIDEO_SIZE_HEIGHT(info->height);
+    if (VIDEO_SIZE != size) {
+        VIDEO_CTRL = 0;
+        VIDEO_SIZE = size;
+    }
     splash_print("boson: part number %s", info->part[0] ? info->part : "not given");
     EVENT("boson: sensor serial %u", info->sensor_serial);
     splash_print("boson: sensor part number %s", info->sensor_part[0] ? info->sensor_part : "not given");
