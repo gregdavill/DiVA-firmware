@@ -59,7 +59,7 @@ class Loop(Elaboratable):
 
 def memory(bus, mem, rng):
     """A Wishbone memory that takes bursts (an ack a cycle), with random wait states. A
-    background testbench: it answers within the cycle, as a combinational slave would."""
+    background testbench: it answers within the cycle, as a combinational target would."""
     async def proc(ctx):
         while True:
             ack = ctx.get(bus.cyc) and ctx.get(bus.stb) and rng.random() < 0.7

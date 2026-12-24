@@ -1,4 +1,4 @@
-"""Wishbone master driven over USB *control* transfers (LiteX eptri protocol).
+"""Wishbone initiator driven over USB *control* transfers (LiteX eptri protocol).
 
 A vendor control-transfer debug bridge, bit-compatible with LiteX/valentyusb's
 `USBWishboneBridge` so the standard host tools (`wishbone-tool`, `litex_server
@@ -31,7 +31,7 @@ __all__ = ["VendorWishboneBridge"]
 
 
 class VendorWishboneBridge(USBRequestHandler):
-    """Serve the LiteX-eptri Wishbone debug protocol; drive `wb` (Wishbone master)."""
+    """Serve the LiteX-eptri Wishbone debug protocol; drive `wb` (Wishbone initiator)."""
 
     def __init__(self, *, addr_width):
         super().__init__()
