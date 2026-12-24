@@ -14,11 +14,11 @@ Wishbone bridge.
 from pathlib import Path
 
 from amaranth import *
-from amaranth.lib import wiring
+from amaranth.lib import data, wiring
 from amaranth.lib.wiring import In, Out
 from amaranth_soc import wishbone
 
-from diva.blocks.cpu.clic import HART_SIGNATURE
+from diva.blocks.cpu.clic import Clic
 
 __all__ = ["VexRiscv", "DebugBridge", "DEBUG_SIGNATURE"]
 
@@ -76,15 +76,16 @@ class DebugBridge(wiring.Component):
 class VexRiscv(wiring.Component):
     """`ibus`/`dbus`: Wishbone initiators (classic; the instruction cache fills lines with
     incrementing bursts, holding CYC). `debug`: the DebugPlugin, as a Wishbone target.
-    `clic`: its interrupt controller."""
+    `irq`: its CLIC's inputs, by name; `interrupts`: their numbers, by name."""
 
-    def __init__(self, *, reset_vector=0):
+    def __init__(self, *, interrupts, reset_vector=0):
+        self.interrupts = interrupts
         self.reset_vector = reset_vector
         super().__init__({
             "ibus":   Out(BUS_SIGNATURE),
             "dbus":   Out(BUS_SIGNATURE),
             "debug":  In(DEBUG_SIGNATURE),
-            "clic":   In(HART_SIGNATURE),
+            "irq":    In(data.StructLayout({name: 1 for name in interrupts})),
             "reset":  In(1),
             "halted": Out(1),
         })
@@ -111,7 +112,9 @@ class VexRiscv(wiring.Component):
         rst = ResetSignal("sync")
         reset = Signal()
         m.d.comb += reset.eq(debug_reset | self.reset)
-        hart = self.clic
+        m.submodules.clic = clic = ResetInserter(reset)(Clic(self.interrupts))
+        m.d.comb += clic.irq.eq(self.irq)
+        hart = clic.hart
         m.submodules.vexriscv = Instance("VexRiscv",
             i_clk=ClockSignal("sync"),
             i_reset=rst | reset,

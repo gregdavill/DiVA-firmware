@@ -1,8 +1,11 @@
 """The CLIC's registers and its choice of an interrupt, from the hart's side."""
 
+from amaranth import *
 from amaranth.sim import Simulator
 
 from diva.blocks.cpu.clic import Clic
+from diva.blocks.video.boson import BAUD, RX_IRQ_LEVEL, BosonControl
+from diva.soc.memory_map import memory_map
 
 CTL_ATTR, IP_IE = 0x1000, 0x1400
 LEVEL, EDGE, FALLING, LOW = 0xC0, 0xC2, 0xC6, 0xC4
@@ -59,6 +62,11 @@ def run(dut, clic, body):
 def run_clic(body):
     clic = Clic({"a": 3, "b": 7, "c": 16, "d": 19})
     run(clic, clic, body)
+
+
+def test_numbers():
+    assert memory_map().interrupts == {
+        "software": 3, "timer": 7, "frame": 16, "blit": 17, "hist": 18, "boson": 19}
 
 
 def test_registers():
@@ -146,3 +154,60 @@ def test_ranking():
             await hart.claim()
         assert order == [16, 3, 7, 19]      # by priority, then the highest numbered
     run_clic(body)
+
+
+class CameraUart(Elaboratable):
+    BIT = 4     # cycles
+
+    def __init__(self):
+        self.boson = BosonControl(sync_hz=BAUD * self.BIT)
+        self.clic = Clic(memory_map().interrupts)
+
+    def elaborate(self, platform):
+        m = Module()
+        m.submodules.boson = self.boson
+        m.submodules.clic = self.clic
+        m.d.comb += self.clic.irq.boson.eq(self.boson.rx_event)
+        return m
+
+
+def test_camera_uart():
+    """From the bytes on the camera's line to an interrupt, until they are read."""
+    dut = CameraUart()
+    RX, N = 0x8, memory_map().interrupts["boson"]
+
+    async def body(ctx, hart):
+        bus = dut.boson.csr
+
+        async def send(data):
+            for byte in data:
+                for bit in (0, *(byte >> n & 1 for n in range(8)), 1):
+                    ctx.set(dut.boson.uart_rx, bit)
+                    await ctx.tick().repeat(dut.BIT)
+            await ctx.tick().repeat(4 * dut.BIT)
+
+        async def receive():
+            value = 0
+            ctx.set(bus.r_stb, 1)
+            for n in range(4):
+                ctx.set(bus.addr, RX + n)
+                await ctx.tick()
+                value |= ctx.get(bus.r_data) << 8 * n
+            ctx.set(bus.r_stb, 0)
+            await ctx.tick()
+            return value
+
+        ctx.set(dut.boson.uart_rx, 1)
+        await hart.setup(N, LEVEL, 7)
+        await send(range(RX_IRQ_LEVEL - 1))
+        assert hart.top() is None
+        await send([RX_IRQ_LEVEL - 1])
+        assert hart.top() == N
+        await hart.claim()
+        assert hart.top() == N
+        got = []
+        while (v := await receive()) & 0x100:
+            got.append(v & 0xFF)
+        assert got == list(range(RX_IRQ_LEVEL))
+        assert hart.top() is None
+    run(dut, dut.clic, body)

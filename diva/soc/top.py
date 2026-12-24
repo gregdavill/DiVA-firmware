@@ -32,6 +32,7 @@ from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
 from diva.blocks.usb.dfu import DFURuntimeHandler
 from diva.blocks.usb.switch import USBSwitch
 from diva.blocks.wishbone_cdc import WishboneCDC
+from diva.soc.memory_map import memory_map
 from diva.soc.system import DiVASystem, git_rev
 
 __all__ = ["DiVASoC"]
@@ -128,7 +129,8 @@ class DiVASoC(Elaboratable):
                          usb_regs.status.f.has_switch.r_data.eq(1)]
 
         # The CPU boots from the boot RAM (0x0); its debug port is at 0xF00F_0000.
-        m.submodules.cpu = cpu = VexRiscv(reset_vector=0)
+        m.submodules.cpu = cpu = VexRiscv(
+            interrupts=memory_map().interrupts, reset_vector=0)
         wiring.connect(m, cpu.ibus, system.ibus)
         wiring.connect(m, cpu.dbus, system.dbus)
         wiring.connect(m, system.debug, cpu.debug)
@@ -137,6 +139,7 @@ class DiVASoC(Elaboratable):
         # bootloader.
         cpu_hold = Signal()
         m.d.comb += [
+            cpu.irq.timer.eq(system.timer_irq),
             cpu.reset.eq(system.cpu_reset | cpu_hold),
         ]
 
@@ -255,6 +258,8 @@ class DiVASoC(Elaboratable):
             boson.tx.o.eq(cam.uart_tx), cam.uart_rx.eq(boson.rx.i),
             irq.frame.eq(video.frame_event), irq.blit.eq(video.blit_event),
             irq.hist.eq(video.hist_event), irq.boson.eq(cam.rx_event),
+            cpu.irq.frame.eq(video.frame_event), cpu.irq.blit.eq(video.blit_event),
+            cpu.irq.hist.eq(video.hist_event), cpu.irq.boson.eq(cam.rx_event),
             video.cam_data.eq(boson.data.i[:16]), video.cam_vsync.eq(boson.vsync.i),
             video.cam_valid.eq(boson.valid.i),
             bars.i.eq(hdmi.core.timing),

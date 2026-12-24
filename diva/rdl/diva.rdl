@@ -7,6 +7,7 @@
 `include "blocks/sys.rdl"
 `include "blocks/fw.rdl"
 `include "blocks/timer.rdl"
+`include "blocks/clic.rdl"
 `include "blocks/irq.rdl"
 `include "blocks/spiflash.rdl"
 `include "blocks/i2c.rdl"

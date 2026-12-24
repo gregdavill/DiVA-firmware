@@ -8,6 +8,7 @@ firmware's header (`python -m diva.sw.header`) all take them from here.
     mm.registers["SysLeds"].fields["rgb"]
     mm.peripherals["timer"].base, mm.peripherals["timer"].registers["Cmp"]
     mm.constants["SYS_REBOOT_KEY_BOOTLOADER"]
+    mm.interrupts["timer"]
 
 A register in `registers` is named for its peripheral's instance and itself: `Cmp` of `timer` is
 `TimerCmp`, `Base` of `hr_test` is `HrTestBase`.
@@ -15,6 +16,8 @@ A register in `registers` is named for its peripheral's instance and itself: `Cm
 Constants (`constants`, the names the C header uses): `<BLOCK>_BASE` / `<BLOCK>_SIZE` for each
 block of the memory map, `<REG>_<FIELD>_RESET` for each field's reset value, and
 `<REG>_<FIELD>_<MEMBER>` for each member of a field's enum.
+
+`interrupts`: the numbers of the CPU's interrupts, by name (`diva/rdl/blocks/clic.rdl`).
 """
 
 from dataclasses import dataclass, field
@@ -81,13 +84,12 @@ class MemoryMap:
     peripherals: dict = field(default_factory=dict)  # name → Peripheral, those of `csr`
     registers: dict = field(default_factory=dict)    # name → Register
     constants: dict = field(default_factory=dict)    # C name → value
+    interrupts: dict = field(default_factory=dict)   # name → number
 
 
 @lru_cache(maxsize=None)
 def memory_map(path=RDL_PATH, top="diva"):
-    rdlc = RDLCompiler()
-    rdlc.compile_file(str(path))
-    root = rdlc.elaborate(top_def_name=top).top
+    root = _elaborate(path, top)
     mm = MemoryMap()
     for node in root.children():
         if isinstance(node, MemNode):
@@ -112,7 +114,15 @@ def memory_map(path=RDL_PATH, top="diva"):
             mm.constants[f"{prefix}_RESET"] = f.reset
             for member, value in f.enum.items():
                 mm.constants[f"{prefix}_{member.upper()}"] = value
+    pending = _elaborate(path, "clic_regs").get_child_by_name("Pending")
+    mm.interrupts = {f.inst_name: f.lsb for f in pending.fields()}
     return mm
+
+
+def _elaborate(path, top):
+    rdlc = RDLCompiler()
+    rdlc.compile_file(str(path))
+    return rdlc.elaborate(top_def_name=top).top
 
 
 def _register(name, node):

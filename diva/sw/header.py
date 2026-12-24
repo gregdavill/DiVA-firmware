@@ -1,5 +1,5 @@
 """The firmware's C header (`regs.h`): the memory map, the registers, their fields and constants,
-all from `diva.rdl` (through diva/soc/memory_map.py), and accessors for them. The firmware's
+the interrupts' numbers, all from `diva.rdl` (through diva/soc/memory_map.py), and accessors for them. The firmware's
 Makefile makes it at build time:
 
     python -m diva.sw.header > regs.h
@@ -50,6 +50,9 @@ def header():
             f"#define {'VIDEO_FRAME_STRIDE':24} {_hex(4 * FRAME_STRIDE)}",
             f"#define {'OVERLAY_PLANE_BASE':24} {_hex(hr + 4 * OVERLAY_BASE)}",
             f"#define {'OVERLAY_PLANE_STRIDE':24} {_hex(4 * OVERLAY_STRIDE)}"]
+
+    out += ["", "/* The CPU's interrupts: their numbers in its CLIC (common/clic.h). */"]
+    out += [f"#define {'CLIC_' + name.upper():24} {n}" for name, n in mm.interrupts.items()]
 
     for r in mm.registers.values():
         R, low = snake(r.name), snake(r.name).lower()

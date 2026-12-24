@@ -1,0 +1,33 @@
+// The CPU's interrupts (diva/blocks/cpu/clic.py). Not on the bus: the CLIC's registers are behind
+// the CPU's own `miselect` and `mireg` CSRs, and laid out by its specification. What is DiVA's is
+// here: which interrupts there are. A field's bit in `Pending` (clicintip) and in `Enable`
+// (clicintie) is its interrupt's number, the exception code in `mcause`.
+//   software  the CPU's own (MSIP): nothing drives it, but its bit can be set (edge triggered)
+//   timer     TimerUptime has passed TimerCmp: a level, until Cmp is moved on
+//   frame     the display's vertical blanking has started: the frame requested, so overlay
+//             and video settings written from here are taken at the next frame's start; a pulse
+//   blit      the blitter has finished a chain; a pulse
+//   hist      a camera frame's histogram is complete (the AGC's moment); a pulse
+//   boson     16 bytes or more wait in the camera UART's FIFO: a level, until they are read
+addrmap clic_regs {
+    default regwidth = 32;
+
+    reg {
+        default sw = rw;
+        field {} software[3:3] = 0;
+        field {} timer[7:7] = 0;
+        field {} frame[16:16] = 0;
+        field {} blit[17:17] = 0;
+        field {} hist[18:18] = 0;
+        field {} boson[19:19] = 0;
+    } Pending @ 0x00;
+    reg {
+        default sw = rw;
+        field {} software[3:3] = 0;
+        field {} timer[7:7] = 0;
+        field {} frame[16:16] = 0;
+        field {} blit[17:17] = 0;
+        field {} hist[18:18] = 0;
+        field {} boson[19:19] = 0;
+    } Enable @ 0x04;
+};
