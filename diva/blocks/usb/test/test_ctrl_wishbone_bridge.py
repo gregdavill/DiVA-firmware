@@ -7,7 +7,7 @@ from amaranth import *
 from amaranth.sim import Simulator
 from usb_protocol.types import USBRequestType
 
-from diva.blocks.reentry import RebootTimer
+from diva.blocks.reboot import RebootTimer
 from diva.blocks.usb.ctrl_wishbone_bridge import VendorWishboneBridge
 
 LATENCY = 40        # cycles the bus takes to ack

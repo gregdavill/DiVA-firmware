@@ -1,25 +1,25 @@
-"""SPI flash: execute-in-place reads on Wishbone, with bit-bang port for everything else.
+"""SPI flash: execute-in-place reads on Wishbone, and transfers through registers for everything
+else, both by way of one serialiser (spi.py).
 
 XIP reads use Fast Read (0x0B: command, 24-bit address, 8 dummy clocks) on one data line, with SCK
-at half the `sync` clock or, while `quad` is set, Fast Read Quad I/O (0xEB: the command on one
+at half the `sync` clock or, while Ctrl.quad is set, Fast Read Quad I/O (0xEB: the command on one
 line; the address, 8 mode bits, 4 dummy clocks and the data on four), with SCK at the whole `sync`
-clock. The flash's Quad Enable bit must be set for `quad`. The mode bits are 0: the flash's
+clock. The flash's Quad Enable bit must be set for it. The mode bits are 0: the flash's
 "continuous read", which takes the next read without a command, would leave it deaf to the FPGA's
 configuration after a reboot.
 
 Chip select stays low after a word, and the words after it are read ahead, up to two: an
 instruction cache line costs one command, and 32 clocks a word (8 with `quad`). A read of any
-other address, `IDLE_RELEASE` idle cycles, or the bit-bang port taking over, ends it.
+other address, `IDLE_RELEASE` idle cycles, or a byte written to Tx, ends it.
 Words are little-endian (the byte at the lowest address in bits 7:0). Writes are acked and
 dropped.
 
-While `bb_en` is set the pins follow `bb_cs`, `bb_clk` and `bb_mosi` (and `bb_miso` follows
-the flash), for JEDEC IDs, status registers and programming; XIP reads are then acked with
-zero. While `override` is set (the bootloader re-entry) the pins follow `ov_*`.
+The registers (diva/rdl/blocks/spiflash.rdl) send and receive bytes, for JEDEC IDs, status
+registers and programming. From a byte to one with `stop` chip select stays low, and XIP reads
+wait.
 
-The pins themselves are `cs`, SCK and `dq_o`, `dq_oe`, `dq_i` (IO0 is MOSI, IO1 MISO; IO2 and
-IO3, WP# and HOLD#, are held high but in quad reads). SCK is high in the second half of a cycle
-with `pulse`, and while `clk` is. `SPIFlashPins` connects them to the ECP5's configuration flash.
+A reboot takes the flash for good (`take`), before any other: what is open is ended, a WREN is
+sent if the bootloader is to stay (`wren`; see reboot.py), and then `taken` is set.
 """
 
 from amaranth import *
@@ -27,179 +27,169 @@ from amaranth.lib import io, wiring
 from amaranth.lib.wiring import In, Out
 from amaranth_soc import wishbone
 
-__all__ = ["SPIFlash", "SPIFlashPins", "PulsedClock"]
+from diva.blocks.rdl import RdlPeripheral
+from diva.blocks.spi import PulsedClock, Serialiser, SINGLE_OE
+
+__all__ = ["SPIFlash", "SPIFlashPins"]
 
 FAST_READ = 0x0B
 FAST_READ_QUAD_IO = 0xEB
+WRITE_ENABLE = 0x06
 
-SINGLE_OE = 0b1101      # which of IO3..IO0 are driven, outside quad reads
 
+class SPIFlash(RdlPeripheral):
+    """`cs`, `pulse` (SCK high in the second half of the cycle), `dq_o`, `dq_oe` and `dq_i`: the
+    pins, for `SPIFlashPins`."""
 
-class SPIFlash(wiring.Component):
     IDLE_RELEASE = 64   # cycles a sequential read stays open for
-    LATENCY = 2         # cycles from a `pulse` to the data it is for, in `dq_i`
+    DESELECT = 4        # cycles, at least, with chip select high (tCSH)
 
     def __init__(self, *, addr_width=22):
-        super().__init__({
-            "bus":     In(wishbone.Signature(addr_width=addr_width, data_width=32,
-                                             granularity=8)),
-            "quad":    In(1),
-            "bb_en":   In(1), "bb_cs": In(1), "bb_clk": In(1), "bb_mosi": In(1),
-            "bb_miso": Out(1),
-            "override": In(1), "ov_cs": In(1), "ov_clk": In(1), "ov_mosi": In(1),
-            "cs":      Out(1), "clk": Out(1), "pulse": Out(1),
-            "dq_o":    Out(4), "dq_oe": Out(4), "dq_i": In(4),
+        super().__init__("spiflash.rdl", {
+            "bus":   In(wishbone.Signature(addr_width=addr_width, data_width=32, granularity=8)),
+            "take":  In(1), "wren": In(1), "taken": Out(1),
+            "cs":    Out(1),
+            "pulse": Out(1),
+            "dq_o":  Out(4),
+            "dq_oe": Out(4),
+            "dq_i":  In(4),
         })
 
     def elaborate(self, platform):
-        m = Module()
+        m = super().elaborate(platform)
         bus = self.bus
-        aw = len(bus.adr)
+        tx, rx = self.regs.tx.f, self.regs.rx.f
 
-        x_cs = Signal()
-        x_oe = Signal(4, init=SINGLE_OE)
-        quad = Signal()                     # the read in progress is a quad one
-        wide = Signal()                     # sr_out goes out on four lines
-        sr_out = Signal(40)                 # command, address, dummy (or mode), MSB first
-        count = Signal(range(40))           # clocks, in this state or this word
+        m.submodules.serialiser = ser = Serialiser()
+        phase = ser.phases.payload
+        m.d.comb += [
+            self.pulse.eq(ser.pulse & self.cs), self.dq_o.eq(ser.dq_o), self.dq_oe.eq(ser.dq_oe),
+            ser.dq_i.eq(self.dq_i),
+            phase.oe.eq(SINGLE_OE), phase.clocks.eq(8),
+        ]
 
-        # The pins: override, then bit-bang, then XIP.
-        def single(mosi):
-            return Cat(mosi, C(0, 1), C(0b11, 2))
+        # A byte written to Tx: `waiting` to be sent, then `sending`.
+        byte, start, stop = Signal(8), Signal(), Signal()
+        waiting, sending = Signal(), Signal()
+        m.d.comb += rx.busy.r_data.eq(waiting | sending)
+        with m.If(tx.data.w_stb & ~waiting & ~sending):
+            m.d.sync += [byte.eq(tx.data.w_data), start.eq(tx.start.w_data),
+                         stop.eq(tx.stop.w_data), waiting.eq(1)]
+        received = Signal(8)
+        m.d.comb += rx.data.r_data.eq(received)
 
-        m.d.comb += self.dq_oe.eq(x_oe)     # (single once a quad read has ended)
-        with m.If(self.override):
-            m.d.comb += [self.cs.eq(self.ov_cs), self.clk.eq(self.ov_clk),
-                         self.dq_o.eq(single(self.ov_mosi))]
-        with m.Elif(self.bb_en):
-            m.d.comb += [self.cs.eq(self.bb_cs), self.clk.eq(self.bb_clk),
-                         self.dq_o.eq(single(self.bb_mosi))]
-        with m.Else():
-            m.d.comb += [self.cs.eq(x_cs),
-                         self.dq_o.eq(Mux(wide, sr_out[-4:], single(sr_out[-1])))]
-        m.d.comb += self.bb_miso.eq(self.dq_i[1])
-
-        busy_pins = self.override | self.bb_en
+        # An XIP read's words come from the serialiser to `word`; one that finds it full waits in
+        # `ser.rx`. `ahead` is the words begun and not yet acked: with two, there is room for no
+        # more.
         req = bus.cyc & bus.stb
-        byte_adr = Cat(C(0, 2), bus.adr)    # 24 bits for addr_width 22
-
-        # SCK's clocks: one a cycle, or every second cycle on one line.
-        clocking, slow, pulse = Signal(), Signal(), Signal()
-        m.d.comb += [pulse.eq(clocking & (quad | slow)), self.pulse.eq(pulse & ~busy_pins)]
-        m.d.sync += slow.eq(clocking & ~slow)
-
-        def clocks(m, n, then):
-            """`n` clocks, then `then`."""
-            m.d.comb += clocking.eq(1)
-            with m.If(pulse):
-                m.d.sync += [sr_out.eq(Mux(wide, sr_out << 4, sr_out << 1)), count.eq(count + 1)]
-                with m.If(count == n - 1):
-                    m.d.sync += count.eq(0)
-                    m.next = then
-
-        # The data, `LATENCY` behind its clocks: into `sr_in`, and from there to `word`. `ahead`
-        # is the words begun and not yet acked: with two, there is room for no more.
-        sr_in, word = Signal(32), Signal(32)
-        sr_full, word_full = Signal(), Signal()
+        quad = Signal()                     # the read in progress is a quad one
+        next_adr = Signal(len(bus.adr))     # of the word to be acked next
+        word, word_full, rx_held = Signal(32), Signal(), Signal()
         ahead = Signal(range(3))
-        word_clocks = Mux(quad, C(8, 6), C(32, 6))
-        arriving = Signal(self.LATENCY)
-        arrived = Signal(range(32))
-        next_adr = Signal(aw)               # of the word to be acked next
-        ack = Signal()
+        begin, ack = Signal(), Signal()
         idle = Signal(range(self.IDLE_RELEASE + 1))
-        begin, reading = Signal(), Signal()
+        m.d.sync += [ack.eq(0), ahead.eq(ahead + begin - ack)]
+        with m.If(ack):
+            m.d.sync += word_full.eq(0)
+        with m.If((ser.rx_done | rx_held) & (ack | ~word_full)):
+            # Bytes in arrival order: the first is the lowest address.
+            m.d.sync += [word.eq(Cat(ser.rx.word_select(n, 8) for n in reversed(range(4)))),
+                         word_full.eq(1), rx_held.eq(0)]
+        with m.Elif(ser.rx_done):
+            m.d.sync += rx_held.eq(1)
+        m.d.comb += [bus.dat_r.eq(word), bus.ack.eq(req & (ack | bus.we))]
 
-        with m.If(~reading):
-            m.d.sync += [arriving.eq(0), arrived.eq(0), sr_full.eq(0), word_full.eq(0),
-                         ahead.eq(0), idle.eq(0)]
-        with m.Else():
-            m.d.sync += [arriving.eq(Cat(pulse, arriving)), ahead.eq(ahead + begin - ack)]
-            with m.If(ack):
-                m.d.sync += word_full.eq(0)
-            with m.If(sr_full & (ack | ~word_full)):
-                # Bytes in arrival order: the first is the lowest address.
-                m.d.sync += [word.eq(Cat(sr_in[24:32], sr_in[16:24], sr_in[8:16], sr_in[0:8])),
-                             word_full.eq(1), sr_full.eq(0)]
-            with m.If(arriving[-1]):
-                m.d.sync += [
-                    sr_in.eq(Mux(quad, Cat(self.dq_i, sr_in), Cat(self.dq_i[1], sr_in))),
-                    arrived.eq(arrived + 1)]
-                with m.If(arrived == word_clocks - 1):
-                    m.d.sync += [arrived.eq(0), sr_full.eq(1)]
-
-        m.d.sync += ack.eq(0)
-        m.d.comb += bus.dat_r.eq(Mux(reading, word, 0))
-
+        high = Signal(range(self.DESELECT + 1))         # cycles chip select has been high for
         with m.FSM():
             with m.State("IDLE"):
-                m.d.sync += [count.eq(0), x_oe.eq(SINGLE_OE), wide.eq(0)]
-                with m.If(req & (busy_pins | bus.we)):
-                    m.d.comb += bus.ack.eq(1)
-                with m.Elif(req):
-                    m.next = "DESELECT"
-            with m.State("DESELECT"):   # chip select high for a few cycles (tCSH)
-                m.d.sync += [count.eq(count + 1), x_oe.eq(SINGLE_OE), wide.eq(0)]
-                with m.If(count == 3):
-                    m.d.sync += [
-                        x_cs.eq(1), quad.eq(self.quad), next_adr.eq(bus.adr), count.eq(0),
-                        sr_out.eq(Cat(C(0, 8), byte_adr[:24],
-                                      Mux(self.quad, C(FAST_READ_QUAD_IO, 8), C(FAST_READ, 8)))),
-                    ]
+                m.d.comb += ser.abort.eq(1)
+                m.d.sync += [ahead.eq(0), word_full.eq(0), rx_held.eq(0), idle.eq(0)]
+                with m.If(high != self.DESELECT):
+                    m.d.sync += high.eq(high + 1)
+                with m.Elif(self.take):
+                    m.next = "TAKEN"
+                    with m.If(self.wren):
+                        m.d.sync += self.cs.eq(1)
+                        m.next = "WRITE-ENABLE"
+                with m.Elif(waiting):
+                    m.d.sync += [self.cs.eq(1), start.eq(0), high.eq(0)]
+                    m.next = "BYTE"
+                with m.Elif(req & ~bus.we):
+                    m.d.sync += [self.cs.eq(1), quad.eq(self.regs.ctrl.f.quad.data),
+                                 next_adr.eq(bus.adr), high.eq(0)]
                     m.next = "COMMAND"
+
+            # From the registers.
+            with m.State("BYTE"):
+                m.d.comb += [phase.data[24:].eq(byte), phase.capture.eq(1),
+                             ser.phases.valid.eq(waiting & ~start & ~self.take)]
+                with m.If(self.take | (waiting & start)):
+                    m.d.sync += self.cs.eq(0)
+                    m.next = "IDLE"
+                with m.Elif(ser.phases.valid & ser.phases.ready):
+                    m.d.sync += [waiting.eq(0), sending.eq(1)]
+                    m.next = "SENDING"
+            with m.State("SENDING"):
+                m.d.sync += [word_full.eq(0), rx_held.eq(0)]
+                with m.If(ser.rx_done):
+                    m.d.sync += [received.eq(ser.rx[:8]), sending.eq(0)]
+                    m.next = "BYTE"
+                    with m.If(stop):
+                        m.d.sync += self.cs.eq(0)
+                        m.next = "IDLE"
+
+            # For a reboot.
+            with m.State("WRITE-ENABLE"):
+                m.d.comb += [phase.data[24:].eq(WRITE_ENABLE), phase.capture.eq(1),
+                             ser.phases.valid.eq(1)]
+                with m.If(ser.phases.ready):
+                    m.next = "WRITE-ENABLED"
+            with m.State("WRITE-ENABLED"):
+                with m.If(ser.rx_done):
+                    m.d.sync += self.cs.eq(0)
+                    m.next = "TAKEN"
+            with m.State("TAKEN"):
+                m.d.comb += self.taken.eq(1)
+
+            # For XIP.
             with m.State("COMMAND"):
+                m.d.comb += [phase.data[24:].eq(Mux(quad, FAST_READ_QUAD_IO, FAST_READ)),
+                             phase.fast.eq(quad), ser.phases.valid.eq(1)]
+                with m.If(ser.phases.ready):
+                    m.next = "ADDRESS"
+            with m.State("ADDRESS"):        # and the dummy clocks, or the mode bits
+                m.d.comb += [phase.data.eq(next_adr << 10), phase.fast.eq(quad),
+                             ser.phases.valid.eq(1)]
                 with m.If(quad):
-                    clocks(m, 8, "QUAD-ADDRESS")
-                    with m.If(count == 7):
-                        m.d.sync += [wide.eq(1), x_oe.eq(0b1111)]
+                    m.d.comb += [phase.wide.eq(1), phase.oe.eq(0b1111)]
                 with m.Else():
-                    clocks(m, 40, "DATA")
-            with m.State("QUAD-ADDRESS"):   # and the mode bits
-                clocks(m, 8, "QUAD-DUMMY")
-                with m.If(count == 7):
-                    m.d.sync += x_oe.eq(0)
-            with m.State("QUAD-DUMMY"):
-                clocks(m, 4, "DATA")
+                    m.d.comb += phase.clocks.eq(32)
+                with m.If(ser.phases.ready):
+                    m.next = "DATA"
+                    with m.If(quad):
+                        m.next = "TURNAROUND"
+            with m.State("TURNAROUND"):
+                m.d.comb += [phase.clocks.eq(4), phase.oe.eq(0), phase.fast.eq(1),
+                             ser.phases.valid.eq(1)]
+                with m.If(ser.phases.ready):
+                    m.next = "DATA"
             with m.State("DATA"):
-                m.d.comb += [
-                    reading.eq(1),
-                    clocking.eq((count != 0) | (ahead != 2)),
-                    begin.eq(pulse & (count == 0)),
-                ]
-                with m.If(pulse):
-                    m.d.sync += count.eq(Mux(count == word_clocks - 1, 0, count + 1))
+                m.d.comb += [phase.capture.eq(1), phase.wide_in.eq(quad), phase.fast.eq(quad),
+                             ser.phases.valid.eq(ahead != 2),
+                             begin.eq(ser.phases.valid & ser.phases.ready)]
+                with m.If(quad):
+                    m.d.comb += phase.oe.eq(0)
+                with m.Else():
+                    m.d.comb += phase.clocks.eq(32)
                 m.d.sync += idle.eq(Mux(req, 0, idle + 1))
-                m.d.comb += bus.ack.eq(req & (ack | bus.we))
                 with m.If(ack):
                     m.d.sync += next_adr.eq(next_adr + 1)
-                with m.Elif(busy_pins | (idle == self.IDLE_RELEASE)):
-                    m.d.sync += x_cs.eq(0)
+                with m.Elif(self.take | waiting | (idle == self.IDLE_RELEASE)
+                            | (req & ~bus.we & (bus.adr != next_adr))):
+                    m.d.sync += self.cs.eq(0)
                     m.next = "IDLE"
                 with m.Elif(req & ~bus.we):
-                    with m.If(bus.adr != next_adr):
-                        m.d.sync += [x_cs.eq(0), count.eq(0)]
-                        m.next = "DESELECT"
-                    with m.Else():
-                        m.d.sync += ack.eq(word_full)
-        return m
-
-
-class PulsedClock(wiring.Component):
-    """A clock pin at up to the `sync` clock itself: `o` is high in the second half of a cycle
-    with `pulse`; while there is none, it follows `level`. Two flip-flops, one on each edge of
-    `sync`, of which one changes at a time, so the XOR of them has no glitches."""
-    pulse: In(1)
-    level: In(1)
-    o:     Out(1)
-
-    def elaborate(self, platform):
-        m = Module()
-        m.domains.half = half = ClockDomain("half", local=True, clk_edge="neg")
-        m.d.comb += [half.clk.eq(ClockSignal("sync")), half.rst.eq(ResetSignal("sync"))]
-        rise, fall = Signal(), Signal()
-        m.d.half += rise.eq(rise ^ self.pulse)
-        m.d.sync += fall.eq(fall ^ self.pulse)
-        m.d.comb += self.o.eq(self.level ^ rise ^ fall)
+                    m.d.sync += ack.eq(word_full)
         return m
 
 
@@ -220,7 +210,7 @@ class SPIFlashPins(Elaboratable):
             m.submodules[f"capture{n}"] = Instance("IDDRX1F",
                 i_SCLK=ClockSignal(), i_RST=C(0), i_D=dq.i, o_Q0=f.dq_i[n])
         m.submodules.sck = sck = PulsedClock()
-        m.d.comb += [sck.pulse.eq(f.pulse), sck.level.eq(f.clk)]
+        m.d.comb += sck.pulse.eq(f.pulse)
         m.submodules.usrmclk = Instance("USRMCLK",
             i_USRMCLKI=sck.o, i_USRMCLKTS=C(0, 1), a_keep=1)
         return m

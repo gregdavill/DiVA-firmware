@@ -136,7 +136,8 @@ gdb build/diva/fw/app.elf -ex "target extended-remote :3333"
 
 Staying in the bootloader after `dfu-util -e` or `reboot --bootloader` needs the
 DiVA-bootloader (the tinybx-bootloader port), which stays when the flash Write Enable
-Latch is set. foboot only stays when the top button is held.
+Latch is set: the flash controller sets it just before the FPGA is reconfigured, whatever the CPU is
+doing. foboot only stays when the top button is held.
 
 Interrupts are a RISC-V CLIC (the `smclic` extension, specification v0.10), in place of
 VexRiscv's own: `diva/blocks/cpu/clic.py`, and the CPU's part in `verilog/clic.patch` beside it.

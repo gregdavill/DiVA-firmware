@@ -23,7 +23,7 @@ from diva.blocks.hyperram import ECP5HyperBusPHY, HyperRAMClocking, HyperRAMCore
 from diva.blocks.display import VIDEO_720P60, VIDEO_MODES, ColourBars, ECP5DVITransmitter
 from diva.blocks.display.raster import RasterControl
 from diva.blocks.display.refdiv import ECP5ReferenceDivider
-from diva.blocks.reentry import BootloaderReentry, RebootTimer
+from diva.blocks.reboot import Reboot
 from diva.blocks.video.boson import BosonControl
 from diva.blocks.video.pipeline import VideoPipeline
 from diva.platform import HDMI_INVERT
@@ -132,28 +132,12 @@ class DiVASoC(Elaboratable):
         wiring.connect(m, cpu.ibus, system.ibus)
         wiring.connect(m, cpu.dbus, system.dbus)
         wiring.connect(m, system.debug, cpu.debug)
-        # The CPU is held in reset once a reboot is pending: it runs from the flash, and a fetch
-        # cutting into the re-entry's WREN would boot the application, not stay in the
-        # bootloader.
-        cpu_hold = Signal()
-        m.d.comb += [
-            cpu.irq.timer.eq(system.timer_irq),
-            cpu.reset.eq(system.cpu_reset | cpu_hold),
-        ]
+        m.d.comb += [cpu.irq.timer.eq(system.timer_irq), cpu.reset.eq(system.cpu_reset)]
 
-        # The configuration flash: XIP reads at 0x2000_0000, the `spi` registers' bit-bang
-        # port, and the bootloader re-entry's WREN when it reboots.
-        m.submodules.flash = flash = SPIFlash()
+        # The configuration flash: XIP reads at 0x2000_0000, and transfers by its registers.
+        flash = peripheral("spi", SPIFlash())
         m.submodules.flash_pins = SPIFlashPins(flash)
         wiring.connect(m, system.flash, flash.bus)
-        spi = peripheral("spi", RdlPeripheral("spiflash.rdl")).regs
-        spi_out, spi_in = getattr(spi, "out").f, getattr(spi, "in").f
-        m.d.comb += [
-            flash.quad.eq(spi.ctrl.f.quad.data),
-            flash.bb_en.eq(spi_out.enable.data), flash.bb_cs.eq(spi_out.cs.data),
-            flash.bb_clk.eq(spi_out.clk.data), flash.bb_mosi.eq(spi_out.mosi.data),
-            spi_in.miso.r_data.eq(flash.bb_miso),
-        ]
 
         bridge = VendorWishboneBridge(addr_width=30)
         control_ep.add_request_handler(bridge)
@@ -318,35 +302,22 @@ class DiVASoC(Elaboratable):
 
         # --- Reconfiguration -----------------------------------------------------------
 
-        m.submodules.reentry = reentry = BootloaderReentry(own_pins=False)
-        m.d.comb += [
-            flash.override.eq(reentry.active), flash.ov_cs.eq(reentry.cs),
-            flash.ov_clk.eq(reentry.clk), flash.ov_mosi.eq(reentry.mosi),
-        ]
-
         # A reboot (from DFU_DETACH or the Reboot register) waits `linger_delay` so the host's
         # request finishes, drops off the bus for `detach_delay`, then reconfigures.
         detached = Signal()
         m.submodules.detach_sync = FFSynchronizer(dfu.detached, detached)
-        to_bootloader = Signal()
-        to_app        = Signal()
-        with m.If(detached | system.bootloader):
-            m.d.sync += to_bootloader.eq(1)
-        with m.If(system.reboot):
-            m.d.sync += to_app.eq(1)
-        leaving = to_bootloader | to_app
-        m.d.sync += cpu_hold.eq(leaving)
-
-        m.submodules.reboot_timer = reboot_timer = RebootTimer(
+        m.submodules.reboot = reboot = Reboot(
             linger=int(sync_hz * self.linger_delay), detach=int(sync_hz * self.detach_delay))
         m.d.comb += [
-            reboot_timer.leave.eq(leaving),
-            reentry.bootloader.eq(reboot_timer.fire & to_bootloader),
-            reentry.reboot.eq(reboot_timer.fire & ~to_bootloader),
+            reboot.reboot.eq(system.reboot),
+            reboot.bootloader.eq(detached | system.bootloader),
+            flash.take.eq(reboot.flash_take), flash.wren.eq(reboot.flash_wren),
+            reboot.flash_taken.eq(flash.taken),
+            platform.request("reconfigure", 0).o.eq(reboot.program),
         ]
 
         leaving_usb = Signal()
-        m.submodules.leaving_sync = FFSynchronizer(reboot_timer.off_bus, leaving_usb, o_domain="usb")
+        m.submodules.leaving_sync = FFSynchronizer(reboot.off_bus, leaving_usb, o_domain="usb")
         m.d.comb += [
             usb.connect.eq(usb_switch.connect & ~dfu.detached & ~leaving_usb),
             usb.full_speed_only.eq(1),

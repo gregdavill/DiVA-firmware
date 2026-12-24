@@ -154,12 +154,8 @@ static int hyperram_search(void)
 /* Read the flash on four lines, if its Quad Enable bit says that it will. */
 static void flash_quad(void)
 {
-    SPI_OUT = SPI_OUT_ENABLE(1);
-    SPI_OUT = SPI_OUT_ENABLE(1) | SPI_OUT_CS(1);
-    spi(READ_STATUS2);
-    uint32_t status = spi(0);
-    SPI_OUT = SPI_OUT_ENABLE(1);
-    SPI_OUT = 0;
+    spi(READ_STATUS2 | SPI_START);
+    uint32_t status = spi(SPI_STOP);
     int quad = (status & STATUS2_QE) != 0;
     SPI_CTRL = SPI_CTRL_QUAD(quad);
     LOG("flash: status 2 %x, quad %u\n", status, quad);

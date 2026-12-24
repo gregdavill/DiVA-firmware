@@ -6,7 +6,8 @@ import random
 import pytest
 from amaranth.sim import Simulator
 
-from diva.blocks.spiflash import PulsedClock, SPIFlash
+from diva.blocks.spi import Serialiser
+from diva.blocks.spiflash import SPIFlash
 
 COMMAND = (0x0B, 0xEB)
 IMAGE = bytes(random.Random(2).getrandbits(8) for _ in range(4096))
@@ -14,21 +15,29 @@ IMAGE = bytes(random.Random(2).getrandbits(8) for _ in range(4096))
 
 class FlashModel:
     """Samples IO on SCK rising edges, shifts data out on falling edges; records each read's
-    command, address and mode bits (None on one line). Fails if a line is ever driven from both
-    ends, or by nobody when it is sampled."""
+    command and address, and in `transfers` the bytes of anything else, answered from `ANSWERS`
+    after its header. Fails if a line is ever driven from both ends, or by nobody when it is
+    sampled."""
+    ANSWERS = {0x9F: (1, b"\x1f\x85\x01"), 0x35: (1, b"\x02"), 0x06: (1, b""),
+               0x48: (5, bytes(range(0xC0, 0x100)))}
+
     def __init__(self, dut):
         self.dut = dut
-        self.commands = []
+        self.commands, self.transfers = [], []
 
     async def run(self, ctx):
         d = self.dut
         prev_cs, drive = 0, 0
-        late = [0] * d.LATENCY       # on its way through the pins' registers
+        late = [0] * Serialiser.LATENCY       # on its way through the pins' registers
         n, cmd, addr, mode, out = 0, 0, 0, 0, []
         async for _, _, cs, clk, o, oe in ctx.tick().sample(d.cs, d.pulse, d.dq_o, d.dq_oe):
             assert cs or not clk, "a clock with chip select high"
             if cs and not prev_cs:
-                n, cmd, addr, mode, out = 0, 0, 0, 0, []
+                n, cmd, addr, mode, out, sent = 0, 0, 0, 0, [], []
+            if prev_cs and not cs and cmd in self.ANSWERS:
+                assert n % 8 == 0 and n >= 8, "part of a byte"
+                self.transfers.append(bytes(int("".join(map(str, sent[i:i + 8])), 2)
+                                            for i in range(0, n, 8)))
             # `drive` is still the last cycle's: the flash lets go within a cycle of chip select.
             assert not oe & drive, "a line is driven from both ends"
             if cs and clk:                           # rising, in mid cycle: sample
@@ -38,6 +47,7 @@ class FlashModel:
                     assert oe & need == need, "nobody drives a line"
                 if not quad and cmd != 0xEB:
                     assert oe & 0b1100 == 0b1100 and o & 0b1100 == 0b1100    # WP#, HOLD#
+                sent.append(o & 1)
                 if n < 8:
                     cmd = cmd << 1 | o & 1
                 elif quad and n < 14:
@@ -48,9 +58,13 @@ class FlashModel:
                     addr = addr << 1 | o & 1
                 n += 1
                 if n == 8:
-                    assert cmd in (0x0B, 0xEB)
+                    assert cmd in (0x0B, 0xEB) or cmd in self.ANSWERS
                 data = (IMAGE * 2)[addr % len(IMAGE):][:256]
-                if n == 32 and not quad:
+                if cmd in self.ANSWERS and n >= 8:
+                    head, answer = self.ANSWERS[cmd]
+                    if n == 8 * head:
+                        out = [(b >> (7 - i) & 1) << 1 for b in answer for i in range(8)]
+                elif n == 32 and not quad:
                     self.commands.append((cmd, addr))
                     out = [(b >> (7 - i) & 1) << 1 for b in data for i in range(8)]
                 elif n == 16 and quad:
@@ -60,7 +74,7 @@ class FlashModel:
             quad = cmd == 0xEB
             if not cs:
                 drive = 0
-            elif clk and n >= (20 if quad else 40) and out:   # falling, at its end: shift out
+            elif clk and out and n >= (20 if quad else 40 if cmd == 0x0B else 8):   # falling, at its end: shift out
                 drive = 0b1111 if quad else 0b0010
                 line = out.pop(0)
             late.append(line if drive else 0b0101)
@@ -68,16 +82,49 @@ class FlashModel:
             prev_cs = cs
 
 
-def run(body, quad=0):
+async def csr_write(ctx, dut, offset, value):
+    """A register over the peripheral's CSR bus, a byte a cycle."""
+    ctx.set(dut.csr.w_stb, 1)
+    for n in range(4):
+        ctx.set(dut.csr.addr, offset + n)
+        ctx.set(dut.csr.w_data, value >> 8 * n & 0xFF)
+        await ctx.tick()
+    ctx.set(dut.csr.w_stb, 0)
+    await ctx.tick()
+
+
+async def csr_read(ctx, dut, offset):
+    value = 0
+    ctx.set(dut.csr.r_stb, 1)
+    for n in range(4):
+        ctx.set(dut.csr.addr, offset + n)
+        await ctx.tick()
+        value |= ctx.get(dut.csr.r_data) << 8 * n
+    ctx.set(dut.csr.r_stb, 0)
+    return value
+
+
+START, STOP, BUSY = 1 << 8, 1 << 9, 1 << 8
+
+
+async def send(ctx, dut, value):
+    """A byte through Tx; returns the one that came back."""
+    await csr_write(ctx, dut, 0, value)
+    while (rx := await csr_read(ctx, dut, 4)) & BUSY:
+        pass
+    return rx & 0xFF
+
+
+def run(body, quad=0, cycles=50000):
     dut = SPIFlash(addr_width=22)
     model = FlashModel(dut)
     sim = Simulator(dut)
     sim.add_clock(1e-6)
     sim.add_process(model.run)
-    out = {}
+    out = {"model": model}
 
     async def tb(ctx):
-        ctx.set(dut.quad, quad)
+        await csr_write(ctx, dut, 8, quad)
 
         async def read(adr, write=None):
             ctx.set(dut.bus.adr, adr)
@@ -98,7 +145,7 @@ def run(body, quad=0):
             return dat
         await body(read, ctx, dut, out)
     sim.add_testbench(tb)
-    sim.run_until(0.05)
+    sim.run_until(cycles * 1e-6)
     return model, out
 
 
@@ -133,27 +180,108 @@ def test_random_reads_and_reopen(quad):
 
 
 @pytest.mark.parametrize("quad", [0, 1])
-def test_bitbang_takes_the_pins(quad):
+def test_registers(quad):
+    """Bytes through the registers: chip select by their flags, with reads before and after."""
     async def body(read, ctx, dut, out):
-        await read(0)
-        ctx.set(dut.bb_en, 1)                          # (chip select high first)
-        await ctx.tick()
-        await ctx.tick()
-        ctx.set(dut.bb_cs, 1)
-        ctx.set(dut.bb_clk, 1)
-        ctx.set(dut.bb_mosi, 1)
-        await ctx.tick()
-        out["pins"] = (ctx.get(dut.cs), ctx.get(dut.clk), ctx.get(dut.dq_o), ctx.get(dut.dq_oe))
-        out["read"] = await read(1)
-        ctx.set(dut.bb_en, 0)
-        ctx.set(dut.bb_cs, 0)
-        await ctx.tick()
-        out["after"] = await read(1)
+        out["words"] = [await read(0)]
+        await send(ctx, dut, 0x9F | START)          # (closes the read)
+        out["id"] = [await send(ctx, dut, f) for f in (0, 0, STOP)]
+        out["words"].append(await read(1))
+        await send(ctx, dut, 0x48)                  # (`start` is not needed for the first)
+        for b in (0, 1, 0, 0):
+            await send(ctx, dut, b)
+        out["security"] = [await send(ctx, dut, 0xFF) for _ in range(5)]
+        await send(ctx, dut, 0x35 | START)          # with the last left open
+        out["status"] = await send(ctx, dut, STOP)
+        out["words"].append(await read(2))
     model, out = run(body, quad)
-    assert out["pins"] == (1, 1, 0b1101, 0b1101)
-    assert out["read"] == 0
-    assert out["after"] == word(4)
-    assert model.commands[-1] == (COMMAND[quad], 4)    # the open read was closed, so a new command
+    assert out["id"] == [0x1F, 0x85, 0x01] and out["status"] == 2
+    assert out["security"] == [0xC0, 0xC1, 0xC2, 0xC3, 0xC4]
+    assert model.transfers == [b"\x9f\0\0\0", b"\x48\0\1\0\0" + b"\xff" * 5, b"\x35\0"]
+    assert out["words"] == [word(0), word(4), word(8)]
+    assert model.commands == [(COMMAND[quad], a) for a in (0, 4, 8)]
+
+
+@pytest.mark.parametrize("quad", [0, 1])
+def test_a_byte_beside_reads(quad):
+    """A command of one byte at any time in a read, waiting for its data or for the next: both
+    get through. The one that runs from the flash itself is such a one."""
+    async def body(read, ctx, dut, out):
+        out["words"] = []
+        for gap in range(0, 130, 3):
+            words = []
+
+            ctx.set(dut.bus.adr, 0x10 + gap)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+            for n in range(gap):                    # part of a read, or all of it
+                _, _, ack, dat = await ctx.tick().sample(dut.bus.ack, dut.bus.dat_r)
+                if ack:
+                    words.append(dat)
+                    ctx.set(dut.bus.cyc, 0)
+                    ctx.set(dut.bus.stb, 0)
+            ctx.set(dut.csr.w_stb, 1)
+            for n, b in enumerate((0x06, (START | STOP) >> 8, 0, 0)):
+                ctx.set(dut.csr.addr, n)
+                ctx.set(dut.csr.w_data, b)
+                _, _, ack, dat = await ctx.tick().sample(dut.bus.ack, dut.bus.dat_r)
+                if ack:
+                    words.append(dat)
+                    ctx.set(dut.bus.cyc, 0)
+                    ctx.set(dut.bus.stb, 0)
+            ctx.set(dut.csr.w_stb, 0)
+            for _ in range(400):
+                _, _, ack, dat = await ctx.tick().sample(dut.bus.ack, dut.bus.dat_r)
+                if ack:
+                    words.append(dat)
+                    ctx.set(dut.bus.cyc, 0)
+                    ctx.set(dut.bus.stb, 0)
+            assert words == [word(4 * (0x10 + gap))], gap
+        out["n"] = len(range(0, 130, 3))
+    model, out = run(body, quad)
+    assert model.transfers == [b"\x06"] * out["n"]
+
+
+@pytest.mark.parametrize("quad", [0, 1])
+@pytest.mark.parametrize("wren", [0, 1])
+@pytest.mark.parametrize("busy", ["idle", "read", "transfer"])
+def test_taken_for_a_reboot(quad, wren, busy):
+    """At any time in a read, or in a transfer that nobody ends: a WREN of its own if asked for,
+    and then nothing more, whatever else is asked for."""
+    async def take(ctx, dut, model, after):
+        if busy == "read":
+            ctx.set(dut.bus.adr, 0x10)
+            ctx.set(dut.bus.cyc, 1)
+            ctx.set(dut.bus.stb, 1)
+        elif busy == "transfer":
+            await send(ctx, dut, 0x9F | START)
+            await csr_write(ctx, dut, 0, 0)
+        await ctx.tick().repeat(after)
+        ctx.set(dut.wren, wren)
+        ctx.set(dut.take, 1)
+        for _ in range(400):
+            await ctx.tick()
+            if ctx.get(dut.taken):
+                break
+        else:
+            raise AssertionError("not taken")
+        await ctx.tick()                            # (for the model to have seen it)
+        assert not ctx.get(dut.cs)
+        sent = list(model.transfers)
+        ctx.set(dut.bus.adr, 0x99)                  # the CPU carries on
+        ctx.set(dut.bus.cyc, 1)
+        ctx.set(dut.bus.stb, 1)
+        await csr_write(ctx, dut, 0, 0x9F | START | STOP)
+        for _ in range(300):
+            await ctx.tick()
+            assert ctx.get(dut.taken) and not ctx.get(dut.cs) and not ctx.get(dut.pulse)
+        assert (sent[-1:] == [b"\x06"]) == bool(wren) and sent.count(b"\x06") == wren
+
+    for after in range(1, 130, 9):
+        async def body(read, ctx, dut, out):
+            await take(ctx, dut, out["model"], after)
+            out["done"] = True
+        assert run(body, quad, cycles=2000)[1]["done"]
 
 
 @pytest.mark.parametrize("quad", [0, 1])
@@ -176,7 +304,7 @@ def test_sequential_read_at_the_release(quad):
 
 def test_quad_line_fill_time():
     """A cold cache line: 8 command, 8 address and mode, 4 dummy and 64 data clocks, one a cycle,
-    and the controller's own 10 cycles. The next line's first two words are there already."""
+    and the controller's own 7 cycles. The next line's first two words are there already."""
     async def body(read, ctx, dut, out):
         ctx.set(dut.bus.cyc, 1)
         ctx.set(dut.bus.stb, 1)
@@ -191,7 +319,7 @@ def test_quad_line_fill_time():
                     cycles += 1
             out["cycles"].append(cycles)
     _, out = run(body, quad=1)
-    assert out["cycles"][0] == (8 + 8 + 4 + 64) + 10
+    assert out["cycles"][0] == (8 + 8 + 4 + 64) + 7
     assert out["cycles"][1] <= 64
 
 
@@ -202,7 +330,7 @@ def test_changing_mode():
         out["words"] = []
         for n, quad in enumerate((1, 0, 1)):
             out["words"].append(await read(0x100 * n))
-            ctx.set(dut.quad, quad)
+            await csr_write(ctx, dut, 8, quad)
             out["words"].append(await read(0x100 * n + 1))
         out["words"].append(await read(0x300))
     model, out = run(body)
@@ -230,29 +358,3 @@ def test_reading_ahead_with_gaps(quad):
             out["words"].append(await read(adr))
     _, out = run(body, quad)
     assert out["words"] == [word(4 * adr) for adr, _ in plan]
-
-
-def test_pulsed_clock():
-    """High in the second half of each cycle with `pulse`, and only then; else as `level`."""
-    dut = PulsedClock()
-    sim = Simulator(dut)
-    sim.add_clock(1e-6, phase=0)            # `sync` rises at 0, 1 us, ...
-    seen = []
-    pulses = [0, 1, 1, 0, 1, 0, 0, 1, 1, 1, 0, 0]
-
-    async def tb(ctx):
-        await ctx.tick()
-        for p in pulses:
-            ctx.set(dut.pulse, p)
-            await ctx.delay(0.25e-6)
-            first = ctx.get(dut.o)
-            await ctx.delay(0.5e-6)
-            seen.append((first, ctx.get(dut.o)))
-            await ctx.tick()
-        ctx.set(dut.pulse, 0)
-        ctx.set(dut.level, 1)
-        await ctx.delay(0.1e-6)
-        assert ctx.get(dut.o) == 1
-    sim.add_testbench(tb)
-    sim.run()
-    assert seen == [(0, p) for p in pulses]

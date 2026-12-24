@@ -9,27 +9,18 @@ int board_has_uuid;
 #define FAST __attribute__((section(".fast"), noinline))
 #define READ_SECURITY 0x48u
 
-/* `n` bytes of security register `reg`. The code runs from the same flash, so this is in the
- * boot RAM, with interrupts off, and touches nothing in the flash (its reads would give 0). */
+/* `n` bytes of security register `reg`. In the boot RAM, with interrupts off (their handlers are
+ * in the flash), as the flash does not answer meanwhile. */
 static FAST void security_read(uint32_t reg, volatile uint8_t *b, uint32_t n)
 {
     uint32_t mstatus = irq_off();
-    /* An instruction line may still be on its way from the flash: let it land. */
-    uint32_t t = TIMER_UPTIME;
-    while (TIMER_UPTIME - t < 6000) {}
-    SPI_OUT = SPI_OUT_ENABLE(1);
-    SPI_OUT = SPI_OUT_ENABLE(1) | SPI_OUT_CS(1);
-    spi(READ_SECURITY);
+    spi(READ_SECURITY | SPI_START);
     spi(0);
     spi(reg);
     spi(0);
     spi(0);                                 /* a dummy byte */
     for (uint32_t i = 0; i < n; i++)
-        b[i] = (uint8_t)spi(0);
-    SPI_OUT = SPI_OUT_ENABLE(1);
-    SPI_OUT = 0;
-    (void)SPI_OUT;                          /* written, before anything is fetched from it */
-    __asm__ volatile ("fence.i");
+        b[i] = (uint8_t)spi(i + 1 < n ? 0 : SPI_STOP);
     irq_restore(mstatus);
 }
 

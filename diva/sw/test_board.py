@@ -1,4 +1,4 @@
-"""The board ID's record, the flash's commands on the pins, and choosing between boards."""
+"""The board ID's record, the flash's commands, and choosing between boards."""
 
 import json
 from types import SimpleNamespace
@@ -8,47 +8,46 @@ import pytest
 from diva.sw import board, wb
 
 
-class Pins:
-    """An SPI flash's security registers behind the SpiOut / SpiIn registers."""
+class FlashRegisters:
+    """An SPI flash's security registers behind the SpiTx / SpiRx registers."""
 
     def __init__(self):
         r = wb.registers()
-        self.out, self.inp, self.cpu, self.reboot = (r[n] for n in
-                                                     ("SpiOut", "SpiIn", "SysCpuCtrl", "SysReboot"))
+        self.tx, self.rx, self.cpu, self.reboot = (r[n] for n in
+                                                   ("SpiTx", "SpiRx", "SysCpuCtrl", "SysReboot"))
         self.regs = {n: bytearray(b"\xff" * 256) for n in range(4)}
-        self.pins, self.bits, self.wel, self.halted, self.rebooted = 0, [], False, False, False
+        self.sent, self.open, self.back, self.busy = b"", False, 0, 0
+        self.wel, self.halted, self.rebooted = False, False, False
 
     def write(self, addr, v):
         if addr == self.cpu:
             self.halted = v == 1
         elif addr == self.reboot:
+            assert not self.open
             self.rebooted = True
-        elif addr == self.out:
-            assert self.halted
-            if v & 4 and not self.pins & 4 and v & 2:
-                self.bits.append(v >> 3 & 1)
-            if self.pins & 2 and not v & 2:
-                self.done(self.bytes())
-                self.bits = []
-            self.pins = v
-
-    def bytes(self):
-        b = self.bits
-        return bytes(int("".join(map(str, b[i:i + 8])), 2) for i in range(0, len(b) // 8 * 8, 8))
+        elif addr == self.tx:
+            assert self.halted and not self.busy
+            assert bool(v >> 8 & 1) != self.open        # `start` with the first byte only
+            if not self.open:
+                self.sent = b""
+            self.back = self.answer(len(self.sent))
+            self.sent += bytes([v & 0xFF])
+            self.open = not v >> 9 & 1
+            self.busy = 2                               # for a read or two
+            if not self.open:
+                self.done(self.sent)
 
     def read(self, addr):
-        assert addr == self.inp
-        n = len(self.bits) - 1
-        d = self.bytes()
-        cmd = int("".join(map(str, self.bits[:8])), 2)
-        head = {0x48: 5, 0x05: 1, 0x9F: 1}[cmd]
-        data = {0x48: lambda: self.regs[self.bits_int(16, 24)], 0x05: lambda: b"\0",
-                0x9F: lambda: b"\x1f\x85\x01"}[cmd]()
-        k = n - 8 * head
-        return data[k // 8] >> (7 - k % 8) & 1
+        assert addr == self.rx
+        if self.busy:
+            self.busy -= 1
+            return 0x100 | 0xEE
+        return self.back
 
-    def bits_int(self, a, b):
-        return int("".join(map(str, self.bits[a:b])), 2)
+    def answer(self, n):
+        head, data = {0x48: (5, lambda: self.regs[self.sent[2]]), 0x05: (1, lambda: b"\0"),
+                      0x9F: (1, lambda: b"\x1f\x85\x01")}.get(self.sent[0] if n else None, (n + 1, None))
+        return data()[n - head] if n >= head else 0xEE
 
     def done(self, d):
         if d[0] == 0x06:
@@ -64,7 +63,7 @@ class Pins:
 
 
 def test_program(monkeypatch, capsys):
-    p = Pins()
+    p = FlashRegisters()
     monkeypatch.setattr(board, "Bridge", lambda: p)
     monkeypatch.setattr(board, "reboot", lambda b: b.write(b.reboot, 0xAC))
     monkeypatch.setattr("sys.argv", ["board", "--program"])

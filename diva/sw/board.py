@@ -43,36 +43,31 @@ def find_uuid(data):
 
 
 class Flash:
-    """The configuration flash, by its pins (the SpiOut and SpiIn registers)."""
+    """The configuration flash, by its registers (SpiTx and SpiRx: rdl/blocks/spiflash.rdl)."""
+
+    START, STOP, BUSY = 1 << 8, 1 << 9, 1 << 8
 
     def __init__(self, wb):
         r = registers()
-        self.wb, self.out, self.inp, self.cpu = wb, r["SpiOut"], r["SpiIn"], r["SysCpuCtrl"]
+        self.wb, self.tx, self.rx, self.cpu = wb, r["SpiTx"], r["SpiRx"], r["SysCpuCtrl"]
 
     def __enter__(self):
         self.wb.write(self.cpu, 1)      # it runs from this flash
-        self.wb.write(self.out, 1)
         return self
 
     def __exit__(self, *exc):
-        self.wb.write(self.out, 0)
         reboot(self.wb)                 # (not just the CPU: the memory's clock has been set up)
 
     def transfer(self, data, n=0):
-        self.wb.write(self.out, 3)
+        """Send `data`, then receive `n` bytes."""
         got = bytearray()
-        for i, byte in enumerate(bytes(data) + bytes(n)):
-            v = 0
-            for bit in range(7, -1, -1):
-                pins = 3 | (byte >> bit & 1) << 3
-                self.wb.write(self.out, pins)
-                self.wb.write(self.out, pins | 4)
-                if i >= len(data):
-                    v = v << 1 | self.wb.read(self.inp) & 1
-            if i >= len(data):
-                got.append(v)
-        self.wb.write(self.out, 1)
-        return bytes(got)
+        out = bytes(data) + bytes(n)
+        for i, byte in enumerate(out):
+            self.wb.write(self.tx, byte | self.START * (i == 0) | self.STOP * (i == len(out) - 1))
+            while (v := self.wb.read(self.rx)) & self.BUSY:
+                pass
+            got.append(v & 0xFF)
+        return bytes(got[len(data):])
 
     def security_read(self, reg, n=SIZE):
         return self.transfer([SEC_READ, 0, reg, 0, 0], n)

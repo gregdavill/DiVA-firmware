@@ -1,16 +1,23 @@
-// The SPI flash's controller (diva/blocks/spiflash.py): its bit-bang port, and how it reads.
+// The SPI flash's controller (diva/blocks/spiflash.py): transfers a byte at a time, and how it
+// reads for the memory window.
 addrmap spi_regs {
     default regwidth = 32;
 
-    // The XIP window reads zero while enabled.
+    // A write sends a byte, on one line, and receives one. Chip select goes low for the first
+    // and stays low, until a byte with `stop`; a read of the flash's window waits meanwhile, so
+    // code running from there must send one byte with both flags, or run from elsewhere.
+    // Written while Rx.busy, it is lost.
     reg {
-        default sw = rw;
-        field {} enable[1] = 0;   // [0] the pins follow this register
-        field {} cs[1] = 0;       // [1] 1: selected
-        field {} clk[1] = 0;      // [2]
-        field {} mosi[1] = 0;     // [3]
-    } Out @ 0x00;
-    reg { default sw = r; field {} miso[1] = 0; } In @ 0x04;
+        default sw = w;
+        field {} data[8] = 0;     // [7:0]
+        field {} start[1] = 0;    // [8] chip select high first, if it is low: a new command
+        field {} stop[1] = 0;     // [9] chip select high after the byte
+    } Tx @ 0x00;
+    reg {
+        default sw = r;
+        field {} data[8] = 0;     // [7:0] what came back with the last byte
+        field {} busy[1] = 0;     // [8]   it is still under way
+    } Rx @ 0x04;
     // The boot program sets it, if the flash's own Quad Enable bit is set.
     reg { default sw = rw; field {} quad[1] = 0; } Ctrl @ 0x08;   // [0] 1: read on four lines, at twice the clock
 };
